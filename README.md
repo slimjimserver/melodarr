@@ -1,114 +1,100 @@
-<p align="center">
-  <img src="frontend/icons/melodarr.svg" alt="Melodarr icon" width="160">
-</p>
-
 # Melodarr
 
-**Rooms:** Host a shared jukebox from `/rooms` after starting music in a compatible
-Plex player with another song in Up Next. Guests use a public Room link to search/request
-tracks. Melodarr manages the active PMS queue; remote Plex player queue changes
-appear naturally when playback advances. See [Rooms MVP](docs/rooms.md).
+<img src="frontend/icons/melodarr.svg" alt="Melodarr logo" width="96">
 
-Melodarr is a self-hosted music discovery and request app for Lidarr. It gives users a friendly place to find artists, explore albums, get personal recommendations, and request new music without needing access to Lidarr itself.
+Melodarr is a self-hosted web app for discovering music and requesting it through Lidarr. People in your household can browse artists, ask for albums, and track their requests from their own accounts. Lidarr handles monitoring and downloads.
+
+## Quick start
+
+Start Melodarr with the included [Compose file](docker-compose.yml). It uses `slimjimserver/melodarr:latest`, serves the app on port `5056`, and stores its data in `./data`.
+
+```sh
+mkdir -p data
+docker compose up -d
+```
+
+1. Open `http://<your-server>:5056` and create the owner account.
+2. In **Settings → Services → Lidarr**, enter the hostname or IP, port, and API key. Use an address the Melodarr container can reach. Select **Test connection**, choose a root folder and request profiles, then save.
+3. If you use Plex, sign in as the Plex server owner under **Settings → Services → Plex library** and select the music libraries to scan.
+4. Open **Discover** to search for music, or share an invitation to give someone their own account.
+
+The container runs as UID and GID `1000` by default. Make sure that user can write to `./data`, or set the Compose `user` to match your host.
+
+The `latest` image tracks stable releases. Use `slimjimserver/melodarr:develop` to try features from the development branch. To update an existing install, run `docker compose pull` and then `docker compose up -d`.
+
+## What you can do
+
+- **Search and request.** Look up artists, albums, and tracks. Browse discographies, album editions, and tracklists, then request an artist or album through Lidarr. **Requests** shows what is queued, downloading, or available. Users can opt in to email or Web Push notifications when an administrator has enabled delivery.
+- **Explore an artist.** Open **Summary** for a Wikipedia biography and Deezer top tracks. You can request the album for a track that Melodarr has matched to MusicBrainz. **Similar artists** tries Last.fm, ListenBrainz, and Deezer in that order, moving to the next provider if one is unavailable or has no results.
+- **Find recommendations and charts.** Pick favorite artists, adjust how much new music you see, and tune the feed with **More like this** or **Not interested**. Browse Apple Music’s US and Japan Top 100 album charts and filter for recent releases.
+- **Find music from anime.** Search AnimeThemes for openings and endings, see where they appear in a series, and request their matched releases. Users can suggest mappings for an administrator to review.
+- **Browse your Plex library.** See which artists and releases are already in your selected libraries. Open matching music in Plex or Plexamp, and use a linked Plex account to sign in.
+
+### Listening accounts
+
+Link a ListenBrainz or Last.fm username under **Linked accounts** to get recommendations from your listening history. For Last.fm, an administrator adds a shared key under **Settings → Services → Last.fm**. The account that owns the key needs active Pro. The key also powers Last.fm’s global artist chart and recommendations based on Plex listening history and similar artists from past requests. [Last.fm’s API policy](https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030)
+
+## Rooms
+
+A Room lets friends add songs to the queue playing on your Plex server. With a linked Plex account, start music in a compatible player with another song queued in **Up Next**. Open **Rooms**, choose **Start Room**, and share the invite link or QR code. Guests can join and request tracks with an optional display name.
+
+The queue stays in sync with Plex. The host can reorder or remove upcoming songs in Melodarr and control playback from the Plex player. [Setup and supported player behavior](docs/rooms.md)
 
 ## Screenshots
 
-| Discover | Artist |
-| :---: | :---: |
-| <img src="https://raw.githubusercontent.com/slimjimserver/melodarr/main/docs/screenshots/melodarr_discover_page.png" alt="Melodarr Discover page" width="100%" /> | <img src="https://raw.githubusercontent.com/slimjimserver/melodarr/main/docs/screenshots/melodarr_artist_page.png" alt="Melodarr artist page" width="100%" /> |
-| **Release Group** | **Linked Accounts** |
-| <img src="https://raw.githubusercontent.com/slimjimserver/melodarr/main/docs/screenshots/melodarr_release_group_page.png" alt="Melodarr release group page" width="100%" /> | <img src="https://raw.githubusercontent.com/slimjimserver/melodarr/main/docs/screenshots/melodarr_linked_account_page.png" alt="Melodarr linked accounts page" width="100%" /> |
+![Discover with personalized album recommendations and the Apple Music chart](docs/screenshots/melodarr_discover_page.png)
 
-## Feature highlights
+![Ariana Grande’s artist page showing similar artists from ListenBrainz](docs/screenshots/melodarr_artist_page.png)
 
-### Find and request music
+![Room guest view showing Now Playing, the upcoming queue, and track search](docs/screenshots/melodarr_rooms_guest_page.png)
 
-Search MusicBrainz for artists and albums, browse full discographies and tracklists, then request an individual release or an artist's complete catalog through Lidarr.
+<details>
+<summary>Anime series and theme matching</summary>
 
-Melodarr keeps an eye on pending requests, queued searches, and music you already own so you always know what is available and what is on the way.
+![Re:Zero series page showing related anime and theme counts](docs/screenshots/melodarr_anime_series_page.png)
 
-### Recommendations that feel personal
+![Re:Zero openings and endings matched to music releases, with availability and search actions](docs/screenshots/melodarr_anime_themes_page.png)
 
-The Discover page brings together music related to artists you love, albums inspired by previous requests, and something new when you feel like exploring.
+</details>
 
-Connect ListenBrainz, Last.fm, or Plex to make recommendations more personal. You can also choose favorite artists, decide whether you want familiar picks or more discovery, and fine-tune the feed with **More like this** and **Not interested**.
+## Automation API
 
-### See what is popular
+Trusted clients can search the catalog, check whether a specific recording is in Plex, resolve its acquisition target, submit a recording request, or look up AnimeThemes series by MusicBrainz ID.
 
-Browse popular artists from Last.fm or check Apple Music's current Top 100 albums in the United States and Japan. Switch between recent releases and the full chart, while Melodarr filters out music already in your library or request queue.
+The instance API key is generated on first start. Copy it from **Settings → Services → Melodarr** and send it in the `X-Api-Key` header on supported routes under `/api/v1`. [API guide](docs/api.md) · [OpenAPI specification](docs/openapi.yaml)
 
-### Discover music from anime
+## Configuration and backups
 
-Search AnimeThemes for openings and endings, see where each song appears in a series, and follow related anime. Melodarr matches those songs to MusicBrainz releases so they can be requested through Lidarr, with administrator review when a match needs a second look.
+Configure service connections in the web interface. Melodarr uses the hosted MusicBrainz service by default. If you run a compatible WS2 server, set its address and request interval under **Settings → Services → MusicBrainz**.
 
-Anime discovery uses the public GraphQL API at `https://graphql.animethemes.moe/`.
-No AnimeThemes API key or additional configuration is needed. Search results are
-cached for six hours, and anime, series, and artist details for 24 hours. Existing
-AnimeThemes IDs and saved song mappings continue to work after the migration
-from the deprecated JSON API.
+The defaults below apply to the Docker setup.
 
-### Know what is already in your library
+| Variable | Docker default | Use |
+| --- | --- | --- |
+| `MELODARR_DATABASE` | `/app/data/melodarr.db` | SQLite database for accounts, requests, and queued work. |
+| `MELODARR_CACHE_DATABASE` | `/app/data/cache/metadata.db` | Rebuildable metadata cache. |
+| `MELODARR_SETTINGS` | `/app/data/settings.json` | Service configuration and credentials. |
+| `MELODARR_ARTWORK_CACHE` | `/app/data/cache/artwork` | Downloaded artist and album artwork. |
+| `MELODARR_SECRET_KEY_FILE` | `/app/data/session-secret.key` | Persistent session-signing key file. |
+| `MELODARR_SECRET_KEY` | Generated and saved to the key file | Override the session-signing key. |
+| `MELODARR_VAPID_PRIVATE_KEY_FILE` | `/app/data/vapid-private.pem` | Persistent Web Push key. |
+| `MELODARR_AUTOMATION_API_KEY` | Generated and saved to `settings.json` | Override the instance API key with a secret of at least 32 characters. |
+| `MELODARR_COOKIE_SECURE` | `false` | Set to `true` when serving Melodarr over HTTPS. |
+| `MELODARR_VERSION` | Set by published builds | Version displayed in Settings. Local builds default to `development`. |
 
-Connect Plex to browse the artists and albums you already own, open them directly in Plex, and keep duplicates out of recommendations and requests.
+To back up a default Compose install, stop Melodarr and copy `./data`. Keep the database, settings, session-signing key, and Web Push key together. For a live database backup, use SQLite’s online backup API.
 
-### Made for households
-
-Each person gets a private account, personal recommendations, and their own request history. Administrators can invite new users, choose the defaults used for Lidarr requests, and manage the service from a built-in dashboard.
-
-### Fast, tidy, and self-hosted
-
-Melodarr caches artwork and music metadata locally, refreshes the library in the background, and keeps its data on your server. It is designed to run with Docker Compose and works well alongside an existing Lidarr and Plex setup.
-
-## AnimeThemes resolver API
-
-Authenticated clients can call `POST /api/v1/animethemes/resolve` with a MusicBrainz `releaseGroupId`, a `recordingIds` array, or both. Browser clients continue to use their signed-in session and CSRF token. Trusted automation can instead send the API key shown under **Settings → Services → Melodarr** in the `X-Api-Key` header; API-key requests to this endpoint do not need a session cookie or CSRF token. Melodarr generates and securely persists this key on first start. The response contains every unique higher-level AnimeThemes series linked to the supplied music. Release-group evidence takes precedence when the same series also matches a recording, and unknown MBIDs return an empty `series` array.
-
-AnimeThemes does not assign every anime to a higher-level series. In that case, Melodarr returns the individual anime as an explicit fallback with `animeThemesSeriesId: null`, its `animeThemesAnimeId`, and `fallback: "anime"`; it never invents a series ID.
-
-See the [Melodarr API guide](docs/api.md) for authentication, request and response schemas, examples, errors, and the OpenAPI specification.
-
-The same key also authorizes `GET /api/v1/search` and recording availability,
-acquisition, and request lifecycle under `/api/v1/music/recordings/{recordingMbid}`.
-Recording request POSTs require no browser login, cookie, or CSRF token. They
-reuse the existing acquisition machinery with an explicit automation origin and
-no fake user account. Track search includes compact local recording state in
-one response; ordinary searches do not initiate acquisitions.
-
-## Building from source
-
-Local `docker build` commands use Docker Hub for the official Node and Python
-base images. The GitHub workflows use the same image tags from Docker's official
-repositories on Amazon ECR Public to avoid Docker Hub throttling on shared
-runners. They still publish Melodarr to Docker Hub after the image tests pass.
-To use that registry for a local build too:
+## Build from source
 
 ```sh
-docker build --build-arg BASE_IMAGE_REGISTRY=public.ecr.aws/docker/library --tag melodarr-local .
+docker build -t melodarr-local .
+docker run --rm melodarr-local python -m unittest discover -s tests -t . -v
 ```
 
-## Environment variables
+Local builds pull base images from Docker Hub. To use Amazon ECR Public for base images, as GitHub CI does, add `--build-arg BASE_IMAGE_REGISTRY=public.ecr.aws/docker/library` to `docker build`.
 
-The included Docker Compose setup does not require any extra environment variables. By default, it keeps the main database and metadata cache under the persistent `/app/data` mount.
-
-| Variable | Default | Purpose |
-| --- | --- | --- |
-| `MELODARR_DATABASE` | `<project>/melodarr.db` | Main SQLite database for accounts, invitations, request history, and queued work. The image and Compose file set this to `/app/data/melodarr.db`. |
-| `MELODARR_CACHE_DATABASE` | `cache/metadata.db` beside the main database | Disposable cache for external API responses. The image and Compose file set this to `/app/data/cache/metadata.db`. |
-| `MELODARR_SETTINGS` | `settings.json` beside the main database | Service settings and credentials saved through the web interface. |
-| `MELODARR_SECRET_KEY_FILE` | `session-secret.key` beside the main database | Persistent generated session-signing key. |
-| `MELODARR_VAPID_PRIVATE_KEY_FILE` | `vapid-private.pem` beside the main database | Stable Web Push/VAPID identity. Back it up and restore it with the database. |
-| `MELODARR_SECRET_KEY` | Generated and saved to the key file | Explicit session-signing secret. Normally leave this unset and let Melodarr manage the key in the data volume. |
-| `MELODARR_AUTOMATION_API_KEY` | auto-generated | Optional secret override of at least 32 characters accepted in `X-Api-Key` by machine-enabled endpoints such as the AnimeThemes resolver. When unset, Melodarr generates and persists a key in `settings.json`; an override can only be rotated by changing the environment variable. |
-| `MELODARR_VERSION` | `development` | Installed version shown in Settings. Published container images set this automatically from their branch or release tag. |
-| `MELODARR_ARTWORK_CACHE` | `<project>/data/cache/artwork` | Directory for downloaded artist and album artwork. |
-| `MELODARR_COOKIE_SECURE` | `false` | Set to `true` when serving Melodarr over HTTPS so session cookies are marked secure. |
-| `PORT` | `5056` | Port used by the local Flask development server. The production Gunicorn container listens on `5056`. |
-| `FLASK_DEBUG` | unset | Set to `1` only for the local development server. Do not enable it in production. |
-
-### Backing up your data
-
-For a consistent backup, stop Melodarr cleanly before copying the database and settings files. If the service must stay online, use SQLite's online backup API; do not make a raw copy of a live database because recent data may still be in its WAL file.
+For the local Flask server, `PORT` defaults to `5056`. Set `FLASK_DEBUG=1` for local development only.
 
 ## License
 
-Melodarr is licensed under the [GNU General Public License v3.0](LICENSE).
+[GNU General Public License v3.0](LICENSE)

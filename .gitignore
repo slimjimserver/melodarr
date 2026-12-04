@@ -43,6 +43,7 @@ docs/*
 !docs/openapi.yaml
 !docs/request-history-search.md
 !docs/rooms.md
+!docs/screenshots/
 
 # Editors / OS
 .idea/
