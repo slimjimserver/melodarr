@@ -23,6 +23,7 @@ if __package__ == "backend.routes":
         deezer_artist,
         lastfm,
         lidarr,
+        listenbrainz,
         musicbrainz,
         plex,
         recording_acquisition,
@@ -52,6 +53,7 @@ else:
         deezer_artist,
         lastfm,
         lidarr,
+        listenbrainz,
         musicbrainz,
         plex,
         recording_acquisition,
@@ -169,21 +171,32 @@ def _download_snapshot():
 
 SIMILAR_ARTIST_CANDIDATE_LIMIT = 50
 SIMILAR_ARTIST_PAGE_LIMIT = 12
+SIMILAR_ARTIST_PROVIDERS = {
+    "lastfm": "Last.fm",
+    "listenbrainz": "ListenBrainz",
+    "deezer": "Deezer",
+}
 
 
-def _similar_artist_candidates(items, current_artist_id):
-    """Normalize and deduplicate the shared Last.fm candidate set."""
+def _similar_artist_candidates(items, current_artist_id, provider):
+    """Preserve the provider's order while deduplicating navigable artists."""
+    if not isinstance(items, list):
+        raise ValueError("Invalid similar-artist list")
     candidates = []
     seen_ids = {current_artist_id.casefold()}
     seen_names = set()
-    for item in items:
+    for item in items[:SIMILAR_ARTIST_CANDIDATE_LIMIT]:
+        if not isinstance(item, dict):
+            continue
         name = " ".join(str(item.get("name") or "").strip().split())
         normalized_name = name.casefold()
         if not name or normalized_name in seen_names:
             continue
         try:
-            artist_id = str(UUID(str(item.get("mbid") or "")))
+            artist_id = str(UUID(str(item.get("mbid") or item.get("artist_mbid") or "")))
         except (TypeError, ValueError, AttributeError):
+            if provider != "lastfm":
+                continue
             artist_id = ""
         normalized_id = artist_id.casefold()
         if normalized_id and normalized_id in seen_ids:
@@ -206,12 +219,57 @@ def _similar_artist_candidates(items, current_artist_id):
     return candidates
 
 
+def _lastfm_similar_artists(artist_id, api_key):
+    return lastfm.get_public(
+        "artist.getsimilar",
+        api_key,
+        mbid=artist_id,
+        limit=SIMILAR_ARTIST_CANDIDATE_LIMIT,
+        autocorrect=1,
+    ).get("similarartists", {}).get("artist", [])
+
+
+def _load_similar_artists(artist_id, requested_provider):
+    """Select a provider for a new list or continue pagination on the same one."""
+    api_key = get_lastfm_api_key() if requested_provider in (None, "lastfm") else ""
+    providers = {
+        "listenbrainz": lambda: listenbrainz.similar_artists(artist_id),
+        "deezer": lambda: deezer_artist.related_artists(artist_id),
+    }
+    if api_key:
+        providers = {"lastfm": lambda: _lastfm_similar_artists(artist_id, api_key), **providers}
+    if requested_provider and requested_provider not in providers:
+        raise requests.RequestException("Similar-artist provider is unavailable")
+
+    failed = False
+    completed_lookup = False
+    provider_order = (requested_provider,) if requested_provider else providers
+    for provider in provider_order:
+        try:
+            items = providers[provider]()
+            if items is None:
+                continue
+            candidates = _similar_artist_candidates(items, artist_id, provider)
+        except (ValueError, requests.RequestException, TypeError, AttributeError, sqlite3.Error) as exc:
+            current_app.logger.debug("Similar artists from %s failed (%s)", provider, type(exc).__name__)
+            failed = True
+            continue
+        if candidates:
+            return provider, candidates
+        completed_lookup = True
+
+    if failed and not completed_lookup:
+        raise requests.RequestException("Similar-artist providers are unavailable")
+    return requested_provider, []
+
+
 def _similar_artist_payload(
     candidates,
     current_artist_id,
     offset,
     end,
     available_artist_ids,
+    provider,
 ):
     """Resolve one stable raw slice and deduplicate identities across pages."""
     artists = []
@@ -247,7 +305,7 @@ def _similar_artist_payload(
                 "match": match,
                 "coverArt": artist_cover_art(artist_id),
                 "availableInLidarr": normalized_id in available_artist_ids,
-                "recommendationSource": "Similar on Last.fm",
+                "recommendationSource": f"Similar on {SIMILAR_ARTIST_PROVIDERS[provider]}",
             }
         )
     return artists, pending
@@ -256,25 +314,14 @@ def _similar_artist_payload(
 @blueprint.get("/api/music/artist/<mbid>/similar")
 @login_required
 def artist_similar(mbid):
-    """Return cached Last.fm neighbors without delaying artist detail."""
+    """Return similar artists from the first available provider."""
     try:
         artist_id = str(UUID(mbid))
     except ValueError:
         return api_error("Invalid MusicBrainz artist ID.")
-    api_key = get_lastfm_api_key()
-    if not api_key:
-        return jsonify(
-            {
-                "artists": [],
-                "configured": False,
-                "offset": 0,
-                "limit": SIMILAR_ARTIST_PAGE_LIMIT,
-                "total": 0,
-                "nextOffset": None,
-                "hasMore": False,
-                "pending": 0,
-            }
-        )
+    requested_provider = request.args.get("provider") or None
+    if requested_provider and requested_provider not in SIMILAR_ARTIST_PROVIDERS:
+        return api_error("Unknown similar-artist provider.")
     offset = max(0, request.args.get("offset", 0, type=int) or 0)
     page_limit = max(
         1,
@@ -285,25 +332,15 @@ def artist_similar(mbid):
         ),
     )
     try:
-        items = (
-            lastfm.get_public(
-                "artist.getsimilar",
-                api_key,
-                mbid=artist_id,
-                limit=SIMILAR_ARTIST_CANDIDATE_LIMIT,
-                autocorrect=1,
-            )
-            .get("similarartists", {})
-            .get("artist", [])
-        )
-        candidates = _similar_artist_candidates(items, artist_id)
-    except (ValueError, requests.RequestException, TypeError, AttributeError):
-        return api_error("Last.fm could not load similar artists.", 502)
+        provider, candidates = _load_similar_artists(artist_id, requested_provider)
+    except requests.RequestException:
+        return api_error("Similar artists could not be loaded. Try again shortly.", 502)
     unresolved = [item for item in candidates if not item["id"]]
-    try:
-        similar_artist_worker.request_resolutions(unresolved)
-    except sqlite3.Error:
-        pass
+    if unresolved:
+        try:
+            similar_artist_worker.request_resolutions(unresolved)
+        except sqlite3.Error:
+            pass
     try:
         available_artist_ids = {
             str(value).casefold() for value in lidarr.cached_artist_availability()
@@ -317,6 +354,7 @@ def artist_similar(mbid):
         offset,
         end,
         available_artist_ids,
+        provider,
     )
     has_more = end < len(candidates)
     next_offset = end if has_more and not pending else None
@@ -324,6 +362,7 @@ def artist_similar(mbid):
         {
             "artists": artists,
             "configured": True,
+            "provider": provider,
             "offset": offset,
             "limit": page_limit,
             "total": len(candidates),

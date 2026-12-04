@@ -346,7 +346,7 @@ for (const viewport of [
     ))).toBe(true);
 
     const secondPage = page.waitForRequest((request) => (
-      request.url().includes("/api/music/artist/fixture-artist/similar?offset=12&limit=12")
+      request.url().includes("/api/music/artist/fixture-artist/similar?offset=12&limit=12&provider=lastfm")
     ));
     await page.getByRole("button", { name: "Show more similar artists" }).click();
     await secondPage;

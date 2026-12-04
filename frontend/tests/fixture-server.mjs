@@ -128,7 +128,7 @@ function similarArtistPage(url) {
   const limit = Number(url.searchParams.get("limit") || 12);
   const artists = similarArtists.slice(offset, offset + limit);
   const nextOffset = offset + limit < similarArtists.length ? offset + limit : null;
-  return { artists, configured: true, offset, limit, total: similarArtists.length, nextOffset, hasMore: nextOffset !== null, pending: 0 };
+  return { artists, configured: true, provider: "lastfm", offset, limit, total: similarArtists.length, nextOffset, hasMore: nextOffset !== null, pending: 0 };
 }
 
 function accountSettings(username = signedInAs) {

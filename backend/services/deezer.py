@@ -65,7 +65,7 @@ def relationship_id(relations, resource="artist"):
 def get(path, **params):
     """Bound and pace all requests, including HTTP-200 provider error objects."""
     global _next_request_at
-    if not re.fullmatch(r"/(?:artist/[1-9][0-9]*(?:/top)?|track/[1-9][0-9]*)", path):
+    if not re.fullmatch(r"/(?:artist/[1-9][0-9]*(?:/top|/related)?|track/[1-9][0-9]*)", path):
         raise ValueError("Unsupported public Deezer resource")
     with _lock:
         time.sleep(max(0, _next_request_at - time.monotonic()))
@@ -115,6 +115,15 @@ def top_tracks(artist_id):
     if not isinstance(value.get("data"), list):
         raise requests.RequestException("Deezer omitted the top tracks")
     return value["data"][:10]
+
+
+def related_artists(artist_id, limit):
+    if not valid_artist_id(artist_id):
+        raise ValueError("Invalid public Deezer artist ID")
+    value = get(f"/artist/{int(artist_id)}/related", limit=limit)
+    if not isinstance(value.get("data"), list):
+        raise requests.RequestException("Deezer omitted the related artists")
+    return value["data"][:limit]
 
 
 def track(track_id):

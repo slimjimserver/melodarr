@@ -169,3 +169,73 @@ class SimilarArtistPaginationTests(DatabaseTestCase):
         self.assertTrue(
             all(call.kwargs["limit"] == 50 for call in get_public.call_args_list)
         )
+
+
+class SimilarArtistProviderTests(DatabaseTestCase):
+    artist_id = "11111111-1111-1111-1111-111111111111"
+    first_id = "22222222-2222-2222-2222-222222222222"
+    second_id = "33333333-3333-3333-3333-333333333333"
+
+    @patch("backend.routes.music.deezer_artist.related_artists")
+    @patch("backend.routes.music.listenbrainz.similar_artists")
+    @patch("backend.routes.music.lastfm.get_public")
+    @patch("backend.routes.music.get_lastfm_api_key", return_value="shared-lastfm-key")
+    def test_lastfm_forbidden_falls_back_to_listenbrainz_and_pins_pagination(
+        self, get_key, lastfm_get, listenbrainz_similar, deezer_related,
+    ):
+        forbidden = requests.Response()
+        forbidden.status_code = 403
+        lastfm_get.side_effect = requests.HTTPError(response=forbidden)
+        listenbrainz_similar.return_value = [
+            {"artist_mbid": self.first_id, "name": "First Artist", "score": 3000},
+            {"artist_mbid": self.second_id, "name": "Second Artist", "score": 2000},
+        ]
+        self.register()
+        url = f"/api/music/artist/{self.artist_id}/similar"
+
+        first = self.client.get(f"{url}?limit=1").get_json()
+        second = self.client.get(f"{url}?offset=1&limit=1&provider=listenbrainz").get_json()
+
+        self.assertEqual(first["provider"], "listenbrainz")
+        self.assertEqual(first["nextOffset"], 1)
+        self.assertEqual(first["artists"][0]["id"], self.first_id)
+        self.assertEqual(first["artists"][0]["type"], "Similar artist")
+        self.assertEqual(first["artists"][0]["recommendationSource"], "Similar on ListenBrainz")
+        self.assertEqual(second["provider"], "listenbrainz")
+        self.assertEqual(second["artists"][0]["id"], self.second_id)
+        self.assertEqual(second["pending"], 0)
+        get_key.assert_called_once_with()
+        lastfm_get.assert_called_once()
+        deezer_related.assert_not_called()
+
+    @patch("backend.services.deezer_artist.musicbrainz.lookup_urls")
+    @patch("backend.services.deezer_artist.deezer.related_artists")
+    @patch("backend.services.deezer_artist.select", return_value={"deezer_artist_id": 42})
+    @patch("backend.routes.music.listenbrainz.similar_artists", return_value=[])
+    def test_deezer_fallback_resolves_exact_links_in_one_batch_and_caches_them(
+        self, listenbrainz_similar, select, deezer_related, lookup_urls,
+    ):
+        deezer_related.return_value = [{"id": 51}, {"id": 52}, {"id": 53}]
+        resources = [f"https://www.deezer.com/artist/{id_}" for id_ in (51, 52, 53)]
+        first = {"id": self.first_id, "name": "First Artist"}
+        second = {"id": self.second_id, "name": "Second Artist"}
+        lookup_urls.return_value = {"urls": [
+            {"resource": resources[2], "relations": [{"artist": second}]},
+            {"resource": resources[1], "relations": [{"artist": first}, {"artist": second}]},
+            {"resource": resources[0], "relations": [{"artist": first}]},
+        ]}
+        self.register()
+        url = f"/api/music/artist/{self.artist_id}/similar"
+
+        payload = self.client.get(url).get_json()
+        cached = self.client.get(f"{url}?provider=deezer").get_json()
+
+        self.assertEqual(payload, cached)
+        self.assertEqual(payload["provider"], "deezer")
+        self.assertEqual([artist["id"] for artist in payload["artists"]], [self.first_id, self.second_id])
+        self.assertTrue(all(artist["recommendationSource"] == "Similar on Deezer" for artist in payload["artists"]))
+        listenbrainz_similar.assert_called_once_with(self.artist_id)
+        select.assert_called_with(self.artist_id)
+        deezer_related.assert_called_once_with(42, 40)
+        self.assertEqual(list(lookup_urls.call_args.args[0]), resources)
+        self.assertEqual(lookup_urls.call_args.kwargs, {"inc": "artist-rels", "priority": "interactive"})

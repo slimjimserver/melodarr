@@ -1984,6 +1984,7 @@
     let loaded = false;
     let loading = false;
     let nextOffset = 0;
+    let provider = "";
 
     const requestPage = async (offset: number, pollAttempt = 0, revealNew = false) => {
       if (loading || !isCurrentDetailAction(action) || !section.isConnected) return;
@@ -1995,12 +1996,15 @@
       more.textContent = pollAttempt ? "Matching similar artists." : "Loading similar artists.";
 
       try {
+        const params = new URLSearchParams({ offset: String(offset), limit: String(pageSize) });
+        if (provider) params.set("provider", provider);
         const data = await getJson(
-          `/api/music/artist/${encodeURIComponent(artistId)}/similar?offset=${offset}&limit=${pageSize}`,
-          30_000,
+          `/api/music/artist/${encodeURIComponent(artistId)}/similar?${params}`,
+          60_000,
           detailSessionAbort.signal,
         );
         if (!isCurrentDetailAction(action) || !section.isConnected) return;
+        provider = String(data.provider || provider);
         placeholder.hidden = true;
         const fragment = document.createDocumentFragment();
         let firstNewCard: HTMLElement | undefined;
@@ -2039,7 +2043,7 @@
 
         const pending = Number(data.pending || 0);
         if (pending > 0) {
-          // The offset identifies a raw Last.fm candidate slice. Keep polling
+          // The offset identifies a candidate slice from the selected provider. Keep polling
           // that same slice until its low-priority MusicBrainz matches settle,
           // otherwise advancing could skip recommendations that resolve later.
           nextOffset = offset;
@@ -2077,9 +2081,9 @@
           if (revealNew && !firstNewCard) heading.focus();
         }
       } catch (error) {
-        if (!isCurrentDetailAction(action) || error.name === "AbortError") return;
+        if (!isCurrentDetailAction(action) || detailSessionAbort.signal.aborted) return;
         placeholder.hidden = true;
-        status.textContent = error.message;
+        status.textContent = error.name === "AbortError" ? "Similar artists took too long to load." : error.message;
         nextOffset = offset;
         more.disabled = false;
         more.hidden = false;
