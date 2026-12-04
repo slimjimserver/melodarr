@@ -82,7 +82,9 @@ The defaults below apply to the Docker setup.
 | `MELODARR_COOKIE_SECURE` | `false` | Set to `true` when serving Melodarr over HTTPS. |
 | `MELODARR_VERSION` | Set by published builds | Version displayed in Settings. Local builds default to `development`. |
 
-To back up a default Compose install, stop Melodarr and copy `./data`. Keep the database, settings, session-signing key, and Web Push key together. For a live database backup, use SQLite’s online backup API.
+To back up a default Compose install, stop Melodarr cleanly with `docker compose stop`, then copy `./data`. Keep the database, settings, session-signing key, and Web Push key together.
+
+To back up the database while Melodarr stays online, use SQLite's online backup API. Recent writes may still be in the write-ahead log (WAL), so do not make a raw copy of a live database.
 
 ## Build from source
 
