@@ -194,9 +194,14 @@ class AnimeFrontendTests(unittest.TestCase):
     def test_artist_detail_loads_paginated_similar_artists_from_the_sidebar(self):
         self.assertIn("function similarArtistsView(artistId: string)", self.discovery)
         self.assertIn(
-            "`/api/music/artist/${encodeURIComponent(artistId)}/similar?offset=${offset}&limit=${pageSize}`",
+            "`/api/music/artist/${encodeURIComponent(artistId)}/similar?${params}`",
             self.discovery,
         )
+        self.assertIn(
+            "new URLSearchParams({ offset: String(offset), limit: String(pageSize) })",
+            self.discovery,
+        )
+        self.assertIn('if (provider) params.set("provider", provider);', self.discovery)
         self.assertIn("nextOffset = offset;", self.discovery)
         self.assertIn("requestPage(offset, pollAttempt + 1", self.discovery)
         self.assertIn("card.dataset.recommendationRank", self.discovery)
