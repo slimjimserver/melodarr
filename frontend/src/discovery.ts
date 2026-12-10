@@ -4428,7 +4428,7 @@
   const searchTypeCopy = {
     artist: { placeholder: "Search artists…", noun: "artist" },
     album: { placeholder: "Search albums…", noun: "album" },
-    track: { placeholder: "Search tracks…", noun: "release group" },
+    track: { placeholder: "Search tracks…", noun: "match" },
     anime: { placeholder: "Search anime titles…", noun: "anime title" },
   } as const;
 
@@ -4465,8 +4465,8 @@
   function searchResultMessage(type: string, shown: number, total = shown) {
     if (shown < total) return `Showing ${shown} of ${total} matches`;
     const noun = copyForSearchType(type).noun;
-    const summary = `${total} ${noun}${total === 1 ? "" : "s"} found`;
-    return type === "track" ? `${summary} for matching tracks` : summary;
+    const suffix = total === 1 ? "" : type === "track" ? "es" : "s";
+    return `${total} ${noun}${suffix} found`;
   }
 
   function appendSearchResult(
@@ -4474,19 +4474,20 @@
     result: JsonObject,
     type: string,
   ) {
+    const matchedTrack = type === "track" ? String(result.matchedTrack || "").trim() : "";
+    const releaseTitle = releaseGroupDisplayTitle(result);
+    const sameTitle = matchedTrack.toLowerCase() === String(result.name || "").trim().toLowerCase();
     const description = type === "anime"
       ? [result.format, result.season, result.year].filter(Boolean).join(" · ")
       : type === "artist"
       ? [result.type, result.country, result.disambiguation].filter(Boolean).join(" · ")
       : [
-        result.artist,
+        (matchedTrack && result.matchedTrackArtist) || result.artist,
+        matchedTrack && !sameTitle ? releaseTitle : "",
         result.type,
         ...(result.secondaryTypes || []),
         result.date,
         result.disambiguation,
-        type === "track" && result.matchedTrack
-          ? `Matched track: ${result.matchedTrack}`
-          : "",
       ].filter(Boolean).join(" · ");
     if (type === "anime") {
       container.append(createCard(
@@ -4499,18 +4500,25 @@
       ));
       return;
     }
-    container.append(type === "artist"
-      ? (result.plex
+    if (type === "artist") {
+      container.append(result.plex
         ? createPlexArtistCard(result, description, result.plex)
-        : createSearchArtistCard(result, description))
-      : createCard(
-        releaseGroupDisplayTitle(result),
-        description,
-        () => showDetail("release-group", result.id),
-        result.coverArt,
-        "release-group",
-        result.id,
-      ));
+        : createSearchArtistCard(result, description));
+      return;
+    }
+    const title = matchedTrack && !sameTitle ? matchedTrack : releaseTitle;
+    const card = createCard(
+      title,
+      description,
+      () => showDetail("release-group", result.id),
+      result.coverArt,
+      "release-group",
+      result.id,
+    );
+    if (matchedTrack && description) {
+      card.querySelector(".card-open")?.setAttribute("aria-label", `${title} · ${description}`);
+    }
+    container.append(card);
   }
 
   function animeSearchResultsByFormat(results: JsonObject[]) {

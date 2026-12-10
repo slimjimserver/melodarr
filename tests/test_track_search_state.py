@@ -13,9 +13,11 @@ import time
 from contextlib import contextmanager
 from unittest.mock import patch
 
+import requests
+
 from backend import api_cache, cache_memo, storage, track_search_index
 from backend.routes import discovery
-from backend.services import lidarr, musicbrainz, plex, recording_acquisition, recording_requests, release_requests
+from backend.services import deezer, lidarr, listenbrainz, musicbrainz, plex, recording_acquisition, recording_requests, release_requests
 from backend.workers import lidarr_library, lidarr_searches, plex as plex_worker
 
 
@@ -306,6 +308,120 @@ class TrackSearchStateTests(DatabaseTestCase):
         baseline = discovery._recording_release_group_results({"recordings": self.recordings}, discovery._track_search_plan("Song"))
         enriched = self.search()
         self.assertEqual([{k: v for k, v in r.items() if k != "recordingState"} for r in enriched], baseline)
+
+    def test_plain_title_finds_and_ranks_the_popular_recording_beyond_the_first_page(self):
+        self.enterContext(patch.object(deezer, "search_tracks", return_value=[]))
+        title = "Keep on Loving You"
+        obscure = self.recording(RECORDING, GROUP, title)
+        obscure["artist-credit"] = [{"name": "The Pinkees"}]
+        karaoke = self.recording(mbid(3), mbid(1003), title)
+        karaoke["artist-credit"] = [{"name": "[unknown]", "artist": {"aliases": [{"name": "You"}]}}]
+        popular = self.recording(mbid(2), mbid(1002), title, score=90)
+        popular["artist-credit"] = [{"name": "REO Speedwagon"}]
+        popular["releases"][0].update({"title": "Hi Infidelity", "date": "1980-11-21"})
+        popular["releases"][0]["release-group"]["primary-type"] = "Album"
+        popular["releases"].insert(0, {
+            "title": "Rock Hits",
+            "release-group": {"id": mbid(1004), "primary-type": "Album", "secondary-types": ["Compilation"]},
+        })
+        primary = {"recordings": [obscure, karaoke], "count": 120}
+        expanded = {"recordings": [obscure, popular]}
+        self.search_provider.side_effect = [primary, expanded, {"release-groups": []}] * 3
+
+        with patch.object(listenbrainz.requests, "post") as post:
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = [
+                {"recording_mbid": RECORDING, "total_user_count": 10, "total_listen_count": 1000000},
+                {"recording_mbid": mbid(2), "total_user_count": 46000},
+                {"recording_mbid": mbid(3), "total_user_count": None},
+            ]
+            results = self.search(title)
+            self.assertEqual(results, self.search(title))
+        self.assertEqual([(r["matchedTrackArtist"], r["recordingMbid"]) for r in results[:2]],
+                         [("REO Speedwagon", mbid(2)), ("The Pinkees", RECORDING)])
+        self.assertEqual(results[0]["name"], "Hi Infidelity")
+        self.assertEqual([r["id"] for r in results].count(GROUP), 1)
+        self.assertEqual(self.search_provider.call_args_list[1].args, (f'recording:"{title}"', "track"))
+        self.assertEqual(self.search_provider.call_args_list[1].kwargs["limit"], 100)
+        post.assert_called_once()
+        self.assertEqual(post.call_args.kwargs["json"]["recording_mbids"], [RECORDING, mbid(2), mbid(3)])
+
+        with patch.object(listenbrainz, "recording_listener_counts", side_effect=requests.Timeout):
+            self.assertEqual(self.search(title)[0]["recordingMbid"], RECORDING)
+
+    def test_common_title_recovers_exact_musicbrainz_recordings_by_catalog_isrc(self):
+        obscure = self.recording(RECORDING, GROUP, "Hello, Hello, Hello")
+        popular = self.recording(mbid(2), mbid(1002), "Hello", score=90)
+        popular["artist-credit"] = [{"name": "Adele"}]
+        popular["isrcs"] = ["GBBKS1500214"]
+        other_title = self.recording(mbid(3), mbid(1003), "Hello Again")
+        other_artist = self.recording(mbid(4), mbid(1004), "Hello")
+        other_artist["artist-credit"] = [{"name": "Lionel Richie"}]
+        other_artist["isrcs"] = ["USMO18390012"]
+        self.search_provider.side_effect = [
+            {"recordings": [obscure], "count": 2000},
+            {"recordings": [popular, other_title, other_artist]},
+            {"release-groups": []},
+        ] * 2
+        with patch.object(deezer, "get", return_value={"data": [
+            {"title": "Hello", "isrc": "GBBKS1500214"},
+            {"title": "Hello", "isrc": "GBBKS1500214"},
+            {"title": "Hello", "isrc": "USMO18390012"},
+            {"title": "Hello Again", "isrc": "USRC17607839"},
+            {"title": "Hello", "isrc": "invalid"},
+        ]}), patch.object(listenbrainz, "recording_listener_counts") as listener_counts:
+            listener_counts.return_value = {mbid(4): 80000}
+            results = self.search("Hello")
+            self.assertEqual([r["recordingMbid"] for r in results], [mbid(4), mbid(2), RECORDING])
+            listener_counts.side_effect = requests.Timeout
+            results = self.search("Hello")
+            self.assertEqual([r["recordingMbid"] for r in results], [mbid(2), mbid(4), RECORDING])
+        self.assertEqual(self.search_provider.call_args_list[1].args,
+                         ("isrc:GBBKS1500214 OR isrc:USMO18390012", "track"))
+
+    def test_literal_title_recovers_recordings_after_an_empty_or_unusable_response(self):
+        title = "Janice STFU"
+        recording = self.recording(RECORDING, GROUP, title)
+        recording["artist-credit"] = [{"name": "Drake"}]
+        recording["releases"][0]["title"] = "ICEMAN"
+
+        for initial in ([], [{**recording, "releases": []}]):
+            with self.subTest(initial=initial):
+                self.search_provider.reset_mock()
+                self.search_provider.side_effect = [
+                    {"count": len(initial), "recordings": initial},
+                    {"count": 1, "recordings": [recording]},
+                    {"release-groups": []},
+                ]
+                result = self.search(title)[0]
+                self.assertEqual(result["recordingMbid"], RECORDING)
+                self.assertEqual(result["matchedTrackArtist"], "Drake")
+                self.assertEqual(result["name"], "ICEMAN")
+                self.assertEqual(self.search_provider.call_args_list[1].args, (f'recording:"{title}"', "track"))
+
+    def test_literal_title_survives_an_incorrect_cached_artist_split(self):
+        title = "Janice STFU"
+        other_artist = mbid(2002)
+        track_search_index.index_artist({"id": other_artist, "name": "STFU"})
+        self.local.side_effect = self.original_local_resolution
+        recording = self.recording(RECORDING, GROUP, title)
+        recording["artist-credit"] = [{"name": "Drake"}]
+        recording["releases"][0]["title"] = "ICEMAN"
+
+        for initial in ({"count": 0, "recordings": []}, requests.Timeout()):
+            with self.subTest(initial=initial):
+                self.search_provider.reset_mock()
+                self.search_provider.side_effect = [
+                    initial,
+                    {"count": 1, "recordings": [recording]},
+                    {"release-groups": []},
+                ]
+                result = self.search(title)[0]
+                self.assertEqual(result["recordingMbid"], RECORDING)
+                self.assertEqual(result["matchedTrackArtist"], "Drake")
+                self.assertEqual(result["name"], "ICEMAN")
+                self.assertIn(f"arid:{other_artist}", self.search_provider.call_args_list[0].args[0])
+                self.assertEqual(self.search_provider.call_args_list[1].args, (f'recording:"{title}"', "track"))
 
     def test_p_query_formats_preserve_provider_plan_and_state(self):
         for query in ("Song", "Song Artist", "US-RC1-76-07839", "Song live"):

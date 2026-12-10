@@ -180,8 +180,8 @@ test("a local track hit offers an explicit MusicBrainz search and keeps the hit 
       return route.fulfill({ json: {
         type: "track", source: "musicbrainz", candidateCount: 1,
         results: [{
-          id: "other-track-group", name: "Yellow (Live)", artist: "Coldplay",
-          matchedTrack: "Yellow", type: "Single",
+          id: "other-track-group", name: "Live Hits", artist: "Various Artists",
+          matchedTrack: "Yellow (Live)", matchedTrackArtist: "Coldplay", type: "Album",
         }],
       } });
     }
@@ -200,14 +200,19 @@ test("a local track hit offers an explicit MusicBrainz search and keeps the hit 
   await page.locator("#search-input").fill("Yellow Coldplay");
   await page.locator("#search-submit").click();
   const directSearch = page.getByRole("button", { name: "Search MusicBrainz for more tracks" });
-  await expect(page.locator("#results")).toContainText("Parachutes");
+  await expect(page.locator("#results").getByRole("heading", { name: "Yellow", exact: true })).toBeVisible();
+  await expect(page.locator("#results")).toContainText("Coldplay · Parachutes · Album");
   await expect(directSearch).toBeVisible();
   await directSearch.click();
   await expect(page.locator("#search-message")).toContainText("MusicBrainz is unavailable");
   await expect(page.locator("#results")).toContainText("Parachutes");
   await expect(directSearch).toBeEnabled();
   await directSearch.click();
-  await expect(page.locator("#results")).toContainText("Yellow (Live)");
+  await expect(page.locator("#results").getByRole("heading", { name: "Yellow (Live)" })).toBeVisible();
+  await expect(page.locator("#results")).toContainText("Coldplay · Live Hits · Album");
+  await expect(page.locator("#results").getByRole("link", {
+    name: "Yellow (Live) · Coldplay · Live Hits · Album",
+  })).toHaveAttribute("href", "/albums/other-track-group");
   await expect(page.locator("#results")).not.toContainText("Parachutes");
   await expect(directSearch).toBeHidden();
   expect(requests.filter(request => request === "local").length).toBeGreaterThanOrEqual(1);

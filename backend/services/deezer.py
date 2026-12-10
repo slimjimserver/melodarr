@@ -9,12 +9,16 @@ from urllib.parse import urlsplit
 import requests
 
 if __package__ == "backend.services":
+    from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
     from ..config import USER_AGENT
 else:
+    from api_cache import cache_document_lock, get_cache_document, set_cache_document
     from config import USER_AGENT
 
 _lock = Lock()
 _next_request_at = 0.0
+TRACK_SEARCH_NAMESPACE = "deezer-track-search"
+TRACK_SEARCH_TTL = 60 * 60
 
 
 class ArtistUnavailable(requests.RequestException):
@@ -62,17 +66,17 @@ def relationship_id(relations, resource="artist"):
     return next(iter(ids)) if len(ids) == 1 else None
 
 
-def get(path, **params):
+def get(path, *, timeout=(3.05, 10), **params):
     """Bound and pace all requests, including HTTP-200 provider error objects."""
     global _next_request_at
-    if not re.fullmatch(r"/(?:artist/[1-9][0-9]*(?:/top|/related)?|track/[1-9][0-9]*)", path):
+    if not re.fullmatch(r"/(?:artist/[1-9][0-9]*(?:/top|/related)?|track/[1-9][0-9]*|search/track)", path):
         raise ValueError("Unsupported public Deezer resource")
     with _lock:
         time.sleep(max(0, _next_request_at - time.monotonic()))
         _next_request_at = time.monotonic() + 0.25
         response = requests.get(
             f"https://api.deezer.com{path}", params=params,
-            headers={"User-Agent": USER_AGENT}, timeout=(3.05, 10), allow_redirects=False,
+            headers={"User-Agent": USER_AGENT}, timeout=timeout, allow_redirects=False,
         )
         if response.status_code in {404, 410} and path.startswith("/artist/"):
             raise ArtistUnavailable("Deezer artist profile is unavailable", response=response)
@@ -86,6 +90,24 @@ def get(path, **params):
         if not isinstance(value, dict) or "error" in value:
             raise requests.RequestException("Deezer returned an API error")
         return value
+
+
+def search_tracks(title):
+    """Return track titles and ISRCs for MusicBrainz candidate lookup."""
+    key = " ".join(title.casefold().split())
+    with cache_document_lock(TRACK_SEARCH_NAMESPACE, key):
+        cached = get_cache_document(TRACK_SEARCH_NAMESPACE, key)
+        if cached is not None:
+            return cached
+        rows = get("/search/track", q=title, limit=25, timeout=(2, 4)).get("data")
+        if not isinstance(rows, list):
+            raise requests.RequestException("Deezer omitted the track search results")
+        candidates = [
+            {"title": row.get("title_short") or row.get("title"), "isrc": row.get("isrc")}
+            for row in rows[:25] if isinstance(row, dict)
+        ]
+        set_cache_document(TRACK_SEARCH_NAMESPACE, key, candidates, TRACK_SEARCH_TTL)
+        return candidates
 
 
 def valid_artist_id(value):

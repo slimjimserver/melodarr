@@ -550,10 +550,13 @@ GET /api/search?type=track&q=Song%20Artist
 ```
 
 This unversioned browser route requires a signed-in Melodarr session; use
-`/api/v1/search` for automation API-key access. Existing query validation,
-MusicBrainz/local search behavior, ranking,
-ordering, and the 25-card limit are unchanged. Plain titles, title plus artist,
-ISRCs, and version intent use the existing search interpretation.
+`/api/v1/search` for automation API-key access. For plain titles with exact
+matches by multiple artists, Melodarr uses public ListenBrainz listener counts
+to rank the leading release for each recording. For broad searches, Deezer can
+supply ISRCs to find more recordings in MusicBrainz. When listener counts are
+unavailable, search uses the catalog match order and MusicBrainz relevance.
+MusicBrainz supplies the recording and release identities. Search returns up to
+25 cards.
 
 Track search still returns **release-group cards**: `id` is the release-group
 MBID, `name` is its display title, and `matchedTrack`/`matchedTrackArtist`

@@ -21,7 +21,7 @@ if __package__ == "backend.routes":
     from ..media_urls import artist_cover_art, release_group_cover_art
     from ..responses import api_error
     from ..security import current_user, login_or_api_key_required, login_required
-    from ..services import animethemes, charts, lastfm, musicbrainz, plex, recording_requests
+    from ..services import animethemes, charts, deezer, lastfm, listenbrainz, musicbrainz, plex, recording_requests
     from ..storage import (
         get_lastfm_api_key,
         get_recommendation_cache,
@@ -39,7 +39,7 @@ else:  # Support the existing `python backend/app.py` entry point.
     from media_urls import artist_cover_art, release_group_cover_art
     from responses import api_error
     from security import current_user, login_or_api_key_required, login_required
-    from services import animethemes, charts, lastfm, musicbrainz, plex, recording_requests
+    from services import animethemes, charts, deezer, lastfm, listenbrainz, musicbrainz, plex, recording_requests
     from storage import get_lastfm_api_key, get_recommendation_cache, get_service
     from workers import artist_metadata as artist_metadata_worker
     from workers import recommendations as recommendation_worker
@@ -49,6 +49,8 @@ blueprint = Blueprint("discovery", __name__)
 logger = logging.getLogger(__name__)
 
 _SEARCH_RESULT_LIMIT = 25
+_TRACK_TITLE_CANDIDATE_LIMIT = 100
+_TRACK_TITLE_ISRC_LIMIT = 10
 _DUPLICATE_TITLE_LIMIT = 2
 _INFERRED_ARTIST_QUERY_BOOST = 2
 _MAX_ALBUM_SEARCH_CHARACTERS = 200
@@ -806,6 +808,9 @@ def _recording_interpretation_quality(recording, release, plan):
         plan["literalTitle"],
     )
     best = (literal_quality, literal_quality, literal_quality, 0)
+    if not plan["artist"] and _strict_recording_title_match(recording, plan["literalTitle"]):
+        return (1, *best)
+
     for interpretation in plan["interpretations"]:
         artist_query = interpretation["artist"]
         if not artist_query:
@@ -841,13 +846,7 @@ def _recording_interpretation_quality(recording, release, plan):
                 artist_quality,
             ),
         )
-    return (
-        int(
-            not plan["artist"]
-            and _strict_recording_title_match(recording, plan["literalTitle"])
-        ),
-        *best,
-    )
+    return (0, *best)
 
 
 def _track_release_artist_quality(recording, release, plan):
@@ -1049,6 +1048,117 @@ def _has_exact_literal_recording(response, plan):
         _strict_recording_title_match(recording, plan["literalTitle"])
         for recording in response.get("recordings") or []
     )
+
+
+def _track_title_can_use_popularity(plan):
+    return not (plan["artist"] or plan["resolvedArtists"] or plan["versions"] or plan["isrc"])
+
+
+def _search_literal_recording_title(plan):
+    return musicbrainz.search(
+        f"recording:{_lucene_phrase(plan['literalTitle'])}",
+        "track",
+        limit=_TRACK_TITLE_CANDIDATE_LIMIT,
+    )
+
+
+def _recording_has_release_group(recording):
+    return any((release.get("release-group") or {}).get("id")
+               for release in recording.get("releases") or [])
+
+
+def _catalog_recordings_for_title(title):
+    """Use catalog ISRCs to recover recordings outside MusicBrainz's title results."""
+    try:
+        tracks = deezer.search_tracks(title)
+        normalized_title = _normalize_search_text(title)
+        isrcs = list(dict.fromkeys(
+            isrc for track in tracks
+            if _normalize_search_text(track.get("title")) == normalized_title
+            and (isrc := _normalized_isrc(track.get("isrc")))
+        ))[:_TRACK_TITLE_ISRC_LIMIT]
+        if isrcs:
+            query = " OR ".join(f"isrc:{isrc}" for isrc in isrcs)
+            response = musicbrainz.search(query, "track", limit=50)
+            recordings = [
+                recording for recording in response.get("recordings") or []
+                if _strict_recording_title_match(recording, title)
+            ]
+            catalog_order = {isrc: len(isrcs) - index for index, isrc in enumerate(isrcs)}
+            priority = {
+                _recording_mbid(recording.get("id")): max(
+                    (catalog_order.get(isrc, 0) for isrc in recording.get("isrcs") or []),
+                    default=0,
+                )
+                for recording in recordings if recording.get("id")
+            }
+            return recordings, priority
+    except requests.RequestException:
+        pass
+    return [], {}
+
+
+def _widen_track_title_candidates(response, plan):
+    """Recover exact recordings when the broad search misses usable matches."""
+    recordings = response.get("recordings") or []
+    count = response.get("count")
+    truncated = isinstance(count, int) and count > len(recordings)
+    has_releases = any(_recording_has_release_group(recording) for recording in recordings)
+    if has_releases:
+        if not truncated:
+            return response, {}
+        if not _has_exact_literal_recording(response, plan) and _has_strong_recording_match(response, plan):
+            return response, {}
+
+    extra_recordings = []
+    catalog_priority = {}
+    if truncated and count > _TRACK_TITLE_CANDIDATE_LIMIT:
+        extra_recordings, catalog_priority = _catalog_recordings_for_title(plan["literalTitle"])
+    if not extra_recordings:
+        try:
+            title_results = _search_literal_recording_title(plan)
+        except requests.RequestException:
+            return response, {}
+        extra_recordings = [
+            recording for recording in title_results.get("recordings") or []
+            if _strict_recording_title_match(recording, plan["literalTitle"])
+        ]
+
+    if not has_releases and extra_recordings:
+        return {**response, "recordings": extra_recordings}, catalog_priority
+
+    seen = {recording.get("id") for recording in recordings}
+    return {
+        **response,
+        "recordings": [
+            *recordings,
+            *(recording for recording in extra_recordings if recording.get("id") not in seen),
+        ],
+    }, catalog_priority
+
+
+def _track_listener_counts(recordings, plan):
+    if not _track_title_can_use_popularity(plan):
+        return {}
+
+    artists = set()
+    recording_ids = set()
+    for recording in recordings:
+        recording_id = _recording_mbid(recording.get("id"))
+        if not recording_id or not _strict_recording_title_match(recording, plan["literalTitle"]):
+            continue
+        if not _recording_has_release_group(recording):
+            continue
+        artist = _normalize_search_text(_artist_credit_name(recording))
+        if artist:
+            artists.add(artist)
+            recording_ids.add(recording_id)
+    if len(artists) < 2:
+        return {}
+    try:
+        return listenbrainz.recording_listener_counts(recording_ids)
+    except (requests.RequestException, ValueError):
+        return {}
 
 
 def _romanized_release_group_title_quality(group, title_query):
@@ -1270,7 +1380,7 @@ def _track_release_rank(
     release_position,
     plan,
 ):
-    """Prefer title/artist intent before score, then useful official editions."""
+    """Keep text relevance ahead of popularity and edition preferences."""
     group = release.get("release-group") or {}
     secondary_types = [
         str(name).casefold() for name in group.get("secondary-types") or []
@@ -1290,10 +1400,15 @@ def _track_release_rank(
         release,
         plan,
     )
+    release_artist_quality = (
+        0 if interpretation_quality[0] else _track_release_artist_quality(recording, release, plan)
+    )
     return (
-        *(-value for value in interpretation_quality),
-        -_track_release_artist_quality(recording, release, plan),
-        -_track_version_quality(recording, release, plan["versions"]),
+        (
+            *(-value for value in interpretation_quality),
+            -release_artist_quality,
+            -_track_version_quality(recording, release, plan["versions"]),
+        ),
         -_recording_score(recording),
         secondary_type_rank,
         status_rank,
@@ -1307,7 +1422,12 @@ def _track_release_rank(
 def _recording_release_group_candidates(response, plan):
     """Flatten recording releases and retain the best edition per release group."""
     candidates = {}
-    for recording_position, recording in enumerate(response.get("recordings") or []):
+    recordings = response.get("recordings") or []
+    popularity = _track_listener_counts(recordings, plan) or plan.get("catalogPriority", {})
+    for recording_position, recording in enumerate(recordings):
+        recording_id = _recording_mbid(recording.get("id"))
+        recording_popularity = popularity.get(recording_id, 0)
+        ranked_releases = []
         for release_position, release in enumerate(recording.get("releases") or []):
             group = release.get("release-group") or {}
             group_id = str(group.get("id") or "").strip()
@@ -1321,6 +1441,15 @@ def _recording_release_group_candidates(response, plan):
                 release_position,
                 plan,
             )
+            ranked_releases.append((rank, release, group, group_id))
+
+        if recording_popularity:
+            ranked_releases.sort(key=lambda item: item[0])
+        for position, (rank, release, group, group_id) in enumerate(ranked_releases):
+            relevance, *edition_rank = rank
+            # Boost one release per recording so a popular track's compilations
+            # do not fill the first page.
+            rank = (relevance, -recording_popularity if position == 0 else 0, *edition_rank)
             existing = candidates.get(group_id)
             if existing and existing["rank"] <= rank:
                 continue
@@ -1352,7 +1481,7 @@ def _recording_release_group_candidates(response, plan):
                 "score": _recording_score(recording),
                 "matchedTrack": recording.get("title") or "Untitled track",
                 "matchedTrackArtist": _artist_credit_name(recording),
-                "recordingMbid": _recording_mbid(recording.get("id")),
+                "recordingMbid": recording_id,
                 "rank": rank,
             }
 
@@ -1756,6 +1885,7 @@ def _search_response(*, query=None, search_type=None):
     search_query = query
     plain_search = True
     track_plan = None
+    literal_track_plan = None
     if search_type == "album":
         if request.args.get("musicbrainz") != "1":
             local_resolution = _local_album_resolution(query)
@@ -1772,6 +1902,8 @@ def _search_response(*, query=None, search_type=None):
         search_query, plain_search = _album_musicbrainz_query(query)
     elif search_type == "track":
         track_plan = _track_search_plan(query)
+        if _track_title_can_use_popularity(track_plan):
+            literal_track_plan = track_plan
         local_resolution = _local_track_resolution(track_plan)
         track_plan = local_resolution["plan"]
         if (
@@ -1806,17 +1938,50 @@ def _search_response(*, query=None, search_type=None):
             **search_options,
         )
     except requests.RequestException as exc:
-        message = musicbrainz.search_error_message(exc)
-        return api_error(
-            message or "MusicBrainz could not be reached. Try again shortly.",
-            502,
-        )
+        try:
+            if literal_track_plan is None:
+                raise
+            response = _search_literal_recording_title(literal_track_plan)
+            track_plan = literal_track_plan
+        except requests.RequestException:
+            message = musicbrainz.search_error_message(exc)
+            return api_error(
+                message or "MusicBrainz could not be reached. Try again shortly.",
+                502,
+            )
+    if track_plan is not None and _track_title_can_use_popularity(track_plan):
+        response, catalog_priority = _widen_track_title_candidates(response, track_plan)
+        if catalog_priority:
+            track_plan = {**track_plan, "catalogPriority": catalog_priority}
 
-    if (
-        search_type == "track"
-        and not _has_strong_recording_match(response, track_plan)
-        and not _has_exact_literal_recording(response, track_plan)
-    ):
+    inferred_artist = literal_track_plan is not None and bool(track_plan["resolvedArtists"])
+    matching_response = response
+    if inferred_artist:
+        matching_response = {"recordings": [
+            recording for recording in response.get("recordings") or []
+            if _recording_has_release_group(recording)
+        ]}
+    needs_track_recovery = (
+        track_plan is not None
+        and not _has_strong_recording_match(matching_response, track_plan)
+        and not _has_exact_literal_recording(matching_response, track_plan)
+    )
+    if needs_track_recovery and inferred_artist:
+        # A cached artist name only suggests a split of the query. Try the
+        # full title when the artist-scoped search finds no usable match.
+        try:
+            literal_response = _search_literal_recording_title(literal_track_plan)
+            if any(
+                _recording_has_release_group(recording)
+                and _strict_recording_title_match(recording, literal_track_plan["literalTitle"])
+                for recording in literal_response.get("recordings") or []
+            ):
+                response, track_plan = literal_response, literal_track_plan
+                needs_track_recovery = False
+        except requests.RequestException:
+            # Continue with the artist and release alias fallbacks.
+            pass
+    if needs_track_recovery:
         try:
             alias_results = _track_release_group_alias_results(track_plan)
             if alias_results:

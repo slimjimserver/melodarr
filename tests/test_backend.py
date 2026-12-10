@@ -2259,9 +2259,8 @@ class DeploymentConfigTests(unittest.TestCase):
 
         self.assertIn('<option value="track">Tracks</option>', frontend)
         self.assertIn('track: { placeholder: "Search tracks…"', discovery_typescript)
-        self.assertIn('"release group"', discovery_typescript)
-        self.assertIn("for matching tracks", discovery_typescript)
-        self.assertIn("Matched track:", discovery_typescript)
+        self.assertIn("result.matchedTrack", discovery_typescript)
+        self.assertIn("result.matchedTrackArtist", discovery_typescript)
         self.assertIn(
             'showDetail("release-group", result.id)',
             discovery_typescript,
@@ -7880,6 +7879,7 @@ class ReleaseGroupRankingTests(unittest.TestCase):
         )
         search.side_effect = [
             {"recordings": []},
+            {"recordings": []},
             {"release-groups": [target]},
         ]
         app = Flask(__name__)
@@ -7894,9 +7894,10 @@ class ReleaseGroupRankingTests(unittest.TestCase):
             "bc465d63-9087-4707-ab43-c01bdad7dc0a",
         )
         self.assertEqual(response.get_json()["source"], "musicbrainz")
-        self.assertEqual(search.call_count, 2)
+        self.assertEqual(search.call_count, 3)
         self.assertEqual(search.call_args_list[0].args[1], "track")
-        self.assertEqual(search.call_args_list[1].args[1], "album")
+        self.assertEqual(search.call_args_list[1].args[1], "track")
+        self.assertEqual(search.call_args_list[2].args[1], "album")
         release_group_results.assert_not_called()
 
     def test_track_version_intent_beats_a_generic_higher_score(self):
@@ -8151,14 +8152,15 @@ class ReleaseGroupRankingTests(unittest.TestCase):
             response = discovery.search.__wrapped__()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(search.call_count, 2)
+        self.assertEqual(search.call_count, 3)
         self.assertEqual(
             search.call_args_list[0].kwargs,
             {"plain_search": False, "limit": 50},
         )
-        self.assertEqual(search.call_args_list[1].args[1], "album")
+        self.assertEqual(search.call_args_list[1].args, ('recording:"Yellow Coldplay"', "track"))
+        self.assertEqual(search.call_args_list[2].args[1], "album")
         self.assertEqual(
-            search.call_args_list[1].kwargs,
+            search.call_args_list[2].kwargs,
             {"plain_search": False, "limit": 100},
         )
         plan = release_group_results.call_args.args[1]
@@ -8695,6 +8697,7 @@ class LocalTrackSearchIndexTests(unittest.TestCase):
         ))
         search.side_effect = [
             {"recordings": []},
+            {"recordings": []},
             {"release-groups": []},
             {"artists": [self._artist(), self._artist(self.second_artist_mbid)]},
         ]
@@ -8706,9 +8709,9 @@ class LocalTrackSearchIndexTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         self.assertNotIn("arid:", search.call_args_list[0].args[0])
-        self.assertEqual(len(search.call_args_list), 3)
-        self.assertEqual(search.call_args_list[1].args[1], "album")
-        self.assertEqual(search.call_args_list[2].args[1], "artist")
+        self.assertEqual(len(search.call_args_list), 4)
+        self.assertEqual(search.call_args_list[2].args[1], "album")
+        self.assertEqual(search.call_args_list[3].args[1], "artist")
         release_results.assert_called_once()
 
     @patch(
@@ -8730,11 +8733,12 @@ class LocalTrackSearchIndexTests(unittest.TestCase):
             response = discovery.search.__wrapped__()
 
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(search.call_count, 2)
+        self.assertEqual(search.call_count, 3)
         self.assertIn(f"arid:{self.artist_mbid}", search.call_args_list[0].args[0])
         self.assertEqual(search.call_args_list[0].args[1], "track")
-        self.assertIn(f"arid:{self.artist_mbid}", search.call_args_list[1].args[0])
-        self.assertEqual(search.call_args_list[1].args[1], "album")
+        self.assertEqual(search.call_args_list[1].args, ('recording:"more than words Hitsujibungaku"', "track"))
+        self.assertIn(f"arid:{self.artist_mbid}", search.call_args_list[2].args[0])
+        self.assertEqual(search.call_args_list[2].args[1], "album")
         release_results.assert_called_once()
 
     @patch(
@@ -8749,6 +8753,7 @@ class LocalTrackSearchIndexTests(unittest.TestCase):
     ):
         search.side_effect = [
             {"recordings": []},
+            {"recordings": []},
             {"release-groups": []},
             {"artists": [self._artist()]},
             {"recordings": []},
@@ -8759,9 +8764,9 @@ class LocalTrackSearchIndexTests(unittest.TestCase):
             first = discovery.search.__wrapped__()
 
         self.assertEqual(first.status_code, 200)
-        self.assertEqual(len(search.call_args_list), 4)
-        self.assertEqual(search.call_args_list[1].args[1], "album")
-        self.assertEqual(search.call_args_list[2].args[1], "artist")
+        self.assertEqual(len(search.call_args_list), 5)
+        self.assertEqual(search.call_args_list[2].args[1], "album")
+        self.assertEqual(search.call_args_list[3].args[1], "artist")
 
         search.reset_mock()
         search.side_effect = None
@@ -8770,9 +8775,10 @@ class LocalTrackSearchIndexTests(unittest.TestCase):
             second = discovery.search.__wrapped__()
 
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(search.call_count, 2)
+        self.assertEqual(search.call_count, 3)
         self.assertIn(f"arid:{self.artist_mbid}", search.call_args_list[0].args[0])
-        self.assertIn(f"arid:{self.artist_mbid}", search.call_args_list[1].args[0])
+        self.assertEqual(search.call_args_list[1].args, ('recording:"more than words Hitsujibungaku"', "track"))
+        self.assertIn(f"arid:{self.artist_mbid}", search.call_args_list[2].args[0])
         release_results.assert_called()
 
 
