@@ -88,7 +88,7 @@ def migrate(connection):
         """CREATE TABLE IF NOT EXISTS room_choices (
             id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
             recording_mbid TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL,
-            release_group_mbid TEXT, expires_at REAL NOT NULL)""",
+            release_group_mbid TEXT, expires_at REAL NOT NULL, plex_choice_rating_key TEXT)""",
         "CREATE INDEX IF NOT EXISTS room_choices_room ON room_choices(room_id,expires_at)",
         """CREATE TABLE IF NOT EXISTS room_entries (
             id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -98,7 +98,8 @@ def migrate(connection):
             created_at REAL NOT NULL, state TEXT NOT NULL DEFAULT 'requested',
             playback TEXT NOT NULL DEFAULT 'upcoming' CHECK(playback IN ('upcoming','playing','played')),
             rating_key TEXT, queue_item_id TEXT, add_before TEXT,
-            removed INTEGER NOT NULL DEFAULT 0, error TEXT, deferred_until TEXT)""",
+            removed INTEGER NOT NULL DEFAULT 0, error TEXT, deferred_until TEXT,
+            plex_choice_rating_key TEXT)""",
         "CREATE INDEX IF NOT EXISTS room_entries_order ON room_entries(room_id,position)",
         """CREATE TABLE IF NOT EXISTS room_rate_limits (
             identity TEXT NOT NULL, action TEXT NOT NULL, window INTEGER NOT NULL,
@@ -168,3 +169,7 @@ def migrate(connection):
         entry_columns["recording_mbid"][3] or entry_columns["requester"][3]
     ):
         connection.execute("ALTER TABLE room_entries ADD COLUMN deferred_until TEXT")
+    for table in ("room_choices", "room_entries"):
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        if "plex_choice_rating_key" not in columns:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN plex_choice_rating_key TEXT")

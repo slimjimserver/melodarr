@@ -15,9 +15,13 @@ from unittest.mock import Mock, patch
 import requests
 
 from backend import api_cache, cache_memo, room_storage, storage, track_search_index
+from backend.routes import discovery
 from backend.routes import rooms as routes
 from backend.services import (
+    deezer,
+    deezer_artist,
     lidarr,
+    musicbrainz,
     plex_rooms,
     recording_acquisition,
     recording_requests,
@@ -1766,6 +1770,7 @@ class RoomTests(RoomTestCase):
         )
 
     def test_guest_rate_limit_and_search_allowlist(self):
+        self.enterContext(patch.object(routes.time, "time", return_value=routes.time.time()))
         room = self.start()
         client, _, _ = self.guest(room)
         payload = {
@@ -1774,7 +1779,7 @@ class RoomTests(RoomTestCase):
                     "id": RELEASE,
                     "recordingMbid": RECORDING,
                     "name": "Album",
-                    "matchedTrack": "Track",
+                    "matchedTrack": "Song",
                     "plex": {"token": "secret", "ratingKey": "1"},
                     "recordingState": {
                         "status": "ready",
@@ -1792,13 +1797,167 @@ class RoomTests(RoomTestCase):
                 f"/api/rooms/{room['code']}/search?q=song&type=artist"
             )
             self.assertEqual(response.status_code, 200)
-            search.assert_called_once_with(query="song", search_type="track")
+            search.assert_called_once_with(query="song", search_type="track", artist_tracks_on_miss=True)
             self.assertNotIn("secret", response.get_data(as_text=True))
             self.assertNotIn("/private/music", response.get_data(as_text=True))
             for _ in range(12):
                 response = client.get(f"/api/rooms/{room['code']}/search?q=song")
             self.assertEqual(response.status_code, 429)
             self.assertEqual(response.headers["Retry-After"], "60")
+
+    def test_artist_search_ranks_distinct_songs_and_lists_plex_versions_first(self):
+        room = self.start()
+        artist_id = "d1393ecb-431b-4fde-a6ea-d769f2f040cb"
+        artist = {"id": artist_id, "name": "Kacey Musgraves"}
+        credit = [{"name": artist["name"], "artist": artist}]
+        track_search_index.index_artist(artist)
+        track_search_index.index_plex_library({"serverId": "server", "tracks": [{
+            "ratingKey": "501", "key": "/library/metadata/501", "librarySectionId": "1",
+            "title": "Butterflies", "trackArtist": artist["name"], "albumTitle": "Golden Hour",
+            "musicbrainzRecordingId": MISSING_RECORDING, "musicbrainzReleaseGroupId": RELEASE,
+        }]})
+        tracks = [
+            (RECORDING, "Rainbow", "USUM71800139", 700, 400),
+            (OTHER, "Slow Burn", "USUM71800128", 900, 400),
+            (MISSING_RECORDING, "Butterflies", "USUM71800130", 600, 400),
+            ("3acc5cad-f9d7-4299-b979-769218b97dee", "Unrelated cover", "USUM71800131", 999, 999),
+        ]
+        deezer_rows = [
+            {"title": title, "isrc": isrc, "rank": rank, "artist": {"id": artist_deezer_id},
+             "album": {"title": "Golden Hour"}}
+            for _, title, isrc, rank, artist_deezer_id in tracks
+        ]
+        group = {"id": RELEASE, "title": "Golden Hour", "primary-type": "Album", "artist-credit": credit}
+        recordings = [{
+            "id": mbid, "title": title, "isrcs": [code], "artist-credit": credit,
+            "releases": [{"title": "Golden Hour", "status": "Official", "release-group": group}],
+        } for mbid, title, code, _, _ in tracks]
+        recordings[1]["releases"].append({
+            "title": "Another track",
+            "status": "Official",
+            "release-group": {**group, "id": "37c5ce90-d01e-4899-af21-09a2d86cde79",
+                              "title": "Another track", "primary-type": "Single"},
+        })
+        with (
+            patch.object(deezer_artist, "select", return_value={"deezer_artist_id": 400}),
+            patch.object(deezer_artist, "artist_metadata", return_value=artist),
+            patch.object(deezer, "get", return_value={"data": deezer_rows}),
+            patch.object(musicbrainz, "search", return_value={"recordings": recordings}) as search,
+            patch.object(recording_requests, "recording_states", side_effect=self.real_states),
+            patch.object(routes, "_search_response", side_effect=AssertionError("Generic track search")),
+        ):
+            response = self.client.get(
+                f"/api/rooms/{room['code']}/search", query_string={"q": artist["name"]},
+            )
+        self.assertEqual(response.status_code, 200)
+        rows = response.get_json()["results"]
+        self.assertEqual([(row["title"], row["album"]) for row in rows], [
+            ("Butterflies", "Golden Hour"), ("Slow Burn", "Golden Hour"), ("Rainbow", "Golden Hour"),
+        ])
+        self.assertEqual(rows[0]["state"], "ready")
+        search.assert_called_once_with(
+            "isrc:(USUM71800128 OR USUM71800139 OR USUM71800130)", "track",
+            limit=100,
+        )
+
+    def test_uncached_artist_search_skips_release_enrichment_for_unrelated_tracks(self):
+        room = self.start()
+        artist_id = "aa0587cb-8697-402c-8f75-0889b23bf00a"
+        artist = {"id": artist_id, "name": "Room Artist Fixture"}
+        partial = {"recordings": [{
+            "id": RECORDING, "title": "Live Intro", "artist-credit": [{"artist": artist}],
+            "releases": [{"release-group": {"id": RELEASE, "title": "Live Album"}}],
+        }]}
+        popular = {
+            "id": RELEASE, "recordingMbid": OTHER, "name": "Studio Album",
+            "matchedTrack": "Popular Song", "matchedTrackArtist": artist["name"],
+        }
+        with (
+            patch.object(musicbrainz, "search", side_effect=[partial, {"artists": [artist]}]) as search,
+            patch.object(discovery, "_popular_artist_track_results", return_value=[popular]) as ranking,
+        ):
+            response = self.client.get(
+                f"/api/rooms/{room['code']}/search", query_string={"q": artist["name"]},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([row["title"] for row in response.get_json()["results"]], ["Popular Song"])
+        self.assertEqual([call.args[1] for call in search.call_args_list], ["track", "artist"])
+        ranking.assert_called_once_with(artist_id, artist["name"])
+
+    def test_search_queues_plex_version_before_catalog_download(self):
+        room = self.start()
+        title = "Tell It to My Heart"
+        album = "Tell It to My Heart (deluxe anniversary edition)"
+        deluxe_group = "d9c04505-e7a5-4bef-9009-c049de943261"
+        track_search_index.index_plex_library({"serverId": "server", "tracks": [{
+            "ratingKey": "501", "key": "/library/metadata/501", "librarySectionId": "1",
+            "title": title, "trackArtist": "Taylor Dayne", "albumTitle": album,
+            "musicbrainzRecordingId": RECORDING, "musicbrainzReleaseGroupId": deluxe_group,
+        }]})
+        original = {
+            "id": RELEASE, "recordingMbid": OTHER, "name": title,
+            "matchedTrack": title, "matchedTrackArtist": "Taylor Dayne",
+            "recordingState": {"status": "downloading"},
+        }
+        with patch.object(routes, "_search_response", side_effect=lambda **kw:
+                          self.app.json.response({"results": [
+                              original,
+                              {**original, "id": deluxe_group, "recordingMbid": RECORDING},
+                          ]})):
+            response = self.client.get(
+                f"/api/rooms/{room['code']}/search", query_string={"q": "Tell it to my heart"},
+            )
+        self.assertEqual(response.status_code, 200)
+        ready, remote = response.get_json()["results"]
+        self.assertEqual((ready["album"], ready["state"]), (album, "ready"))
+        self.assertEqual((remote["album"], remote["state"]), (title, "downloading"))
+        self.assertNotIn("ratingKey", ready)
+
+        response = self.post(f"/api/rooms/{room['code']}/entries", {"choiceId": ready["id"]})
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(self.pms.items[-1]["ratingKey"], "501")
+        self.assertEqual(self.request_queue(response.get_json()["room"])[0]["state"], "ready")
+        worker.tick()
+        track_search_index.index_plex_library({"serverId": "server", "tracks": []})
+        stale = self.post(f"/api/rooms/{room['code']}/entries", {"choiceId": ready["id"]})
+        self.assertEqual(stale.status_code, 409)
+        self.acquire.assert_not_called()
+
+    def test_guest_can_queue_unmapped_plex_track_during_catalog_outage(self):
+        room = self.start()
+        client, _, headers = self.guest(room)
+        storage.save_service("plex", {**CONFIG, "librarySectionIds": ["1"]})
+        local_track = {
+            "ratingKey": "501", "key": "/library/metadata/501", "librarySectionId": "1",
+            "title": "Tell It to My Heart", "trackArtist": "Taylor Dayne",
+            "albumTitle": "Deluxe anniversary edition",
+        }
+        track_search_index.index_plex_library({"serverId": "server", "tracks": [
+            local_track,
+            {**local_track, "ratingKey": "502", "librarySectionId": "2"},
+            {**local_track, "ratingKey": "503", "trackArtist": "Other Artist"},
+        ]})
+        track_search_index.index_plex_library({"serverId": "other", "tracks": [
+            {**local_track, "ratingKey": "504"},
+        ]})
+        with patch.object(routes, "_search_response", side_effect=lambda **kw: ("", 502)):
+            response = client.get(
+                f"/api/rooms/{room['code']}/search",
+                query_string={"q": "Tell It to My Heart - Taylor Dayne"},
+            )
+        self.assertEqual(response.status_code, 200)
+        choices = response.get_json()["results"]
+        self.assertEqual([(item["artist"], item["state"]) for item in choices], [
+            ("Taylor Dayne", "ready"),
+        ])
+        with patch.object(self.pms, "load", side_effect=plex_rooms.QueueError("Safe PMS outage")):
+            submitted = self.post(
+                f"/api/rooms/{room['code']}/entries", {"choiceId": choices[0]["id"]}, client, headers,
+            )
+        self.assertEqual(submitted.status_code, 502, submitted.get_json())
+        worker.tick()
+        self.assertEqual(self.pms.items[-1]["ratingKey"], "501")
+        self.acquire.assert_not_called()
 
     def test_sse_authorization_update_and_clean_closure(self):
         room = self.add(self.add(self.start()), OTHER)

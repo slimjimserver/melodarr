@@ -259,7 +259,10 @@ for (const width of [320, 390]) {
     await expect(page.locator(".room-queue li").last()).toContainText("Requested");
     await expect(page.locator(".room-queue")).not.toContainText("Downloading");
     await page.route("**/api/rooms/ABCDEFGHJK/search?*", route => route.fulfill({ json: {
-      results: [{ id: "opaque-choice", title: "Search song", artist: "Guest artist", album: "Album", state: "not_requested" }],
+      results: [
+        { id: "plex-choice", title: "Owned song", artist: "Guest artist", album: "Deluxe edition", state: "ready" },
+        { id: "opaque-choice", title: "Search song", artist: "Guest artist", album: "Album", state: "not_requested" },
+      ],
     } }));
     await page.route("**/api/rooms/ABCDEFGHJK/entries", async route => {
       expect(route.request().headers()["x-room-csrf"]).toBe("guest-csrf");
@@ -270,6 +273,7 @@ for (const width of [320, 390]) {
     });
     await page.getByLabel("Track or artist").fill("search song");
     await page.getByRole("button", { name: "Search", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Add Owned song to queue" })).toHaveText("Add to queue");
     await page.getByRole("button", { name: "Request Search song" }).click();
     await expect(page.locator(".room-queue li").last()).toContainText("Search song");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBeTruthy();

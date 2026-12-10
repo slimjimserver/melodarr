@@ -21,17 +21,18 @@ from flask import (
 )
 
 if __package__ == "backend.routes":
-    from .. import storage
+    from .. import storage, track_search_index
     from ..artwork_cache import cached_artwork, serve_cached_artwork
     from ..responses import api_error
     from ..security import current_user, login_required
     from ..services import musicbrainz, plex_rooms, room_diagnostics, rooms
-    from .discovery import _search_response
+    from .discovery import _find_exact_search_artist, _popular_artist_track_results, _search_response, _track_search_plan
 else:
     import storage
+    import track_search_index
     from artwork_cache import cached_artwork, serve_cached_artwork
     from responses import api_error
-    from routes.discovery import _search_response
+    from routes.discovery import _find_exact_search_artist, _popular_artist_track_results, _search_response, _track_search_plan
     from security import current_user, login_required
     from services import musicbrainz, plex_rooms, room_diagnostics, rooms
 
@@ -303,6 +304,31 @@ def state(code):
     )
 
 
+def _room_catalog_search(query, plan):
+    artist_lookup = None
+    if not (plan["artist"] or plan["versions"] or plan["isrc"]):
+        artist_lookup = track_search_index.resolve_artist(query)
+        if artist_lookup["status"] == "unique":
+            results = _popular_artist_track_results(artist_lookup["mbid"], query)
+            if results:
+                return results, 200, True
+
+    artist_tracks_on_miss = bool(artist_lookup and artist_lookup["status"] == "miss")
+    response = current_app.make_response(_search_response(
+        query=query, search_type="track", artist_tracks_on_miss=artist_tracks_on_miss,
+    ))
+    if response.status_code == 200:
+        payload = response.get_json()
+        return payload.get("results", []), 200, payload.get("source") == "artist_tracks"
+    if artist_tracks_on_miss:
+        artist_mbid = _find_exact_search_artist(query)
+        if artist_mbid:
+            popular = _popular_artist_track_results(artist_mbid, query)
+            if popular:
+                return popular, 200, True
+    return [], response.status_code, False
+
+
 @blueprint.get("/api/rooms/<code>/search")
 @boundary
 def search(code):
@@ -313,16 +339,14 @@ def search(code):
     query = request.args.get("q", "").strip()
     if not 2 <= len(query) <= 200:
         raise rooms.RoomError("Search for tracks using 2 to 200 characters.")
-    # Same implementation as /api/v1/search?type=track, with an allowlist at
-    # the public boundary. Plex availability details never reach guests.
-    response = current_app.make_response(
-        _search_response(query=query, search_type="track")
-    )
-    if response.status_code != 200:
+    plan = _track_search_plan(query)
+    results, status, artist_search = _room_catalog_search(query, plan)
+    plex_tracks = rooms.search_plex_tracks(room, plan, results, artist_search=artist_search)
+    if status != 200 and not plex_tracks:
         return api_error(
-            "Track search could not be completed. Retry shortly.", response.status_code
+            "Track search could not be completed. Retry shortly.", status
         )
-    choices = rooms.save_choices(room, response.get_json().get("results", []))
+    choices = rooms.save_choices(room, results, plex_tracks=plex_tracks)
     if not person["host"]:
         choices = [
             {**choice, "state": "ready" if choice["state"] == "ready" else "requested"}

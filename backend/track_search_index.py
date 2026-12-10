@@ -239,6 +239,10 @@ def initialize():
             "CREATE INDEX IF NOT EXISTS idx_track_search_plex_recording "
             "ON track_search_plex_tracks (server_id, recording_mbid)"
         )
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS idx_track_search_plex_title "
+            "ON track_search_plex_tracks (server_id, title COLLATE NOCASE)"
+        )
         connection.execute("""
             CREATE TABLE IF NOT EXISTS track_search_plex_isrcs (
                 server_id TEXT NOT NULL, rating_key TEXT NOT NULL, isrc TEXT NOT NULL,
@@ -1736,7 +1740,7 @@ def plex_recording_mbids_by_rating_key(server_id, rating_keys):
     return result
 
 
-def plex_tracks_by_rating_key(server_id, rating_keys):
+def plex_tracks_by_rating_key(server_id, rating_keys, *, section_ids=None):
     """Resolve queue artwork identities locally, in bounded primary-key batches."""
     identities = list(dict.fromkeys(str(value) for value in rating_keys if value))
     result = {}
@@ -1746,10 +1750,42 @@ def plex_tracks_by_rating_key(server_id, rating_keys):
             server_id,
             f"t.rating_key IN ({', '.join('?' for _ in batch)})",
             batch,
-            None,
+            section_ids,
         )
         result.update((track["ratingKey"], track) for track in tracks)
     return result
+
+
+def plex_tracks_by_title(server_id, titles_and_artists, *, section_ids=None):
+    """Find playable Plex tracks for exact title and optional artist queries."""
+    if not titles_and_artists or (section_ids is not None and not section_ids):
+        return []
+    initialize()
+    titles = list(dict.fromkeys(title for title, _ in titles_and_artists))
+    title_filter = f"title COLLATE NOCASE IN ({', '.join('?' for _ in titles)})"
+    conditions = []
+    parameters = [server_id, *titles]
+    for title, artist in titles_and_artists:
+        conditions.append(
+            "(title = ? COLLATE NOCASE AND (track_artist = ? COLLATE NOCASE "
+            "OR (track_artist = '' AND album_artist = ? COLLATE NOCASE)))"
+            if artist else "title = ? COLLATE NOCASE"
+        )
+        parameters.extend((title, artist, artist) if artist else (title,))
+    scope = ""
+    if section_ids is not None:
+        scope = f"AND section_id IN ({', '.join('?' for _ in section_ids)}) "
+        parameters.extend(str(value) for value in section_ids)
+    with cache_db() as connection:
+        rows = connection.execute(
+            "SELECT rating_key FROM track_search_plex_tracks INDEXED BY idx_track_search_plex_title "
+            f"WHERE server_id = ? AND {title_filter} AND plex_key != '' "
+            f"AND ({' OR '.join(conditions)}) {scope}ORDER BY rating_key LIMIT 100",
+            parameters,
+        ).fetchall()
+    return list(plex_tracks_by_rating_key(
+        server_id, [row["rating_key"] for row in rows], section_ids=section_ids,
+    ).values())
 
 
 def plex_recording_copy_counts(server_id, recording_mbids, *, section_ids=None):

@@ -161,7 +161,8 @@ class RoomHardeningTests(RoomTestCase):
         with storage.db() as connection:
             room_id = rooms.room_by_code(room["code"])["id"]
             connection.executemany(
-                "INSERT INTO room_choices VALUES (?,?,?,?,?,?,?)",
+                "INSERT INTO room_choices (id,room_id,recording_mbid,title,artist,release_group_mbid,expires_at) "
+                "VALUES (?,?,?,?,?,?,?)",
                 [
                     (str(i), room_id, RECORDING, "Song", "Artist", RELEASE, 0)
                     for i in range(rooms.CLEANUP_CHOICE_BATCH_SIZE + 2)
@@ -400,6 +401,7 @@ class RoomHardeningTests(RoomTestCase):
                             "recordingMbid": OTHER,
                             "id": RELEASE,
                             "name": "Song",
+                            "matchedTrack": "Song",
                             "recordingState": {"status": "downloading"},
                         }
                     ]

@@ -18,6 +18,7 @@ else:
 _lock = Lock()
 _next_request_at = 0.0
 TRACK_SEARCH_NAMESPACE = "deezer-track-search"
+ARTIST_TRACK_RANKING_NAMESPACE = "deezer-artist-track-ranking"
 TRACK_SEARCH_TTL = 60 * 60
 
 
@@ -108,6 +109,27 @@ def search_tracks(title):
         ]
         set_cache_document(TRACK_SEARCH_NAMESPACE, key, candidates, TRACK_SEARCH_TTL)
         return candidates
+
+
+def ranked_artist_tracks(artist_name, artist_id):
+    """Cache ranked catalog tracks credited to a verified Deezer artist."""
+    cache_id = f"{artist_id}:{artist_name.casefold()}"
+    with cache_document_lock(ARTIST_TRACK_RANKING_NAMESPACE, cache_id):
+        cached = get_cache_document(ARTIST_TRACK_RANKING_NAMESPACE, cache_id)
+        if cached is not None:
+            return cached
+        rows = get("/search/track", q=artist_name, order="RANKING", limit=35, timeout=(2, 4)).get("data")
+        if not isinstance(rows, list):
+            raise requests.RequestException("Deezer omitted the ranked track results")
+        tracks = [
+            row for row in rows[:35]
+            if isinstance(row, dict) and isinstance(row.get("artist"), dict)
+            and str(row["artist"].get("id")) == str(artist_id)
+            and type(row.get("rank")) is int
+        ]
+        tracks.sort(key=lambda row: row["rank"], reverse=True)
+        set_cache_document(ARTIST_TRACK_RANKING_NAMESPACE, cache_id, tracks, TRACK_SEARCH_TTL)
+        return tracks
 
 
 def valid_artist_id(value):

@@ -349,12 +349,14 @@ function setupSearch() {
         const artwork = createArtwork(); artwork.update(choice); row.append(artwork.frame);
         const detail = element("div", "", "room-entry-detail");
         detail.append(element("strong", choice.title), element("p", choice.artist), element("p", choice.album || ""), element("span", stateLabels[choice.state] || "Request to acquire"));
-        const add = button("Request track", async () => {
+        const ready = choice.state === "ready";
+        const add = button(ready ? "Add to queue" : "Request track", async () => {
           const requestGeneration = generation;
           await mutate("entries", "POST", { choiceId: choice.id });
           if (generation === requestGeneration) notify(`${choice.title} added to the Room.`, "success");
         });
-        add.setAttribute("aria-label", `Request ${choice.title}`); row.append(detail, add); results.append(row);
+        add.setAttribute("aria-label", ready ? `Add ${choice.title} to queue` : `Request ${choice.title}`);
+        row.append(detail, add); results.append(row);
       });
     } catch (error) { if (generation === requestGeneration) notify(error.message, "error"); }
     finally { submit.disabled = false; results.removeAttribute("aria-busy"); }

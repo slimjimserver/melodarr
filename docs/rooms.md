@@ -39,6 +39,17 @@ the host can reorder, remove, retry synchronization, or end the Room. Ending
 leaves the selected Plex player and its queue running; Rooms remain active until
 ended.
 
+Track search lists exact matches from the Room's selected Plex libraries
+first. **Add to queue** plays the displayed Plex copy, including a version on
+another release or a track without a MusicBrainz mapping. **Request track**
+can acquire a specific catalog recording. The album label distinguishes
+versions of the same song.
+
+An exact artist-name search can list up to 15 popular tracks using Deezer's
+popularity scores and MusicBrainz recording identities. Playable Plex copies
+appear first. Use a song title or a title with an artist to search for a
+specific track.
+
 The current item comes from the original player's active music stream and
 recent PMS playback notification. Up Next is the first item immediately after
 it in the complete PMS queue. Both are protected from normal Melodarr edits.
@@ -312,7 +323,9 @@ needs verification against the actual PMS version.
 
 `backend/room_storage.py` runs through the normal `storage.init_db` migration.
 The idempotent migration adds `rooms.write_pending`, `rooms.write_intent`,
-`room_entries.album`, and `room_entries.deferred_until`.
+`room_entries.album`, and `room_entries.deferred_until`. A Plex search choice
+stores its selected Plex rating key in `room_choices.plex_choice_rating_key`
+and retains that identity in the Room entry until playback.
 `recording_mbid` and `requester` now allow NULL. SQLite requires a transactional
 child-table rebuild to relax the old NOT NULL constraints; saved IDs, MBIDs,
 requesters, guest foreign keys, playback, tombstones, append journals, and the

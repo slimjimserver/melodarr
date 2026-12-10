@@ -22,6 +22,7 @@ if __package__ == "backend.routes":
     from ..responses import api_error
     from ..security import current_user, login_or_api_key_required, login_required
     from ..services import animethemes, charts, deezer, lastfm, listenbrainz, musicbrainz, plex, recording_requests
+    from ..services import artist_summary, deezer_artist
     from ..storage import (
         get_lastfm_api_key,
         get_recommendation_cache,
@@ -40,6 +41,7 @@ else:  # Support the existing `python backend/app.py` entry point.
     from responses import api_error
     from security import current_user, login_or_api_key_required, login_required
     from services import animethemes, charts, deezer, lastfm, listenbrainz, musicbrainz, plex, recording_requests
+    from services import artist_summary, deezer_artist
     from storage import get_lastfm_api_key, get_recommendation_cache, get_service
     from workers import artist_metadata as artist_metadata_worker
     from workers import recommendations as recommendation_worker
@@ -51,6 +53,7 @@ logger = logging.getLogger(__name__)
 _SEARCH_RESULT_LIMIT = 25
 _TRACK_TITLE_CANDIDATE_LIMIT = 100
 _TRACK_TITLE_ISRC_LIMIT = 10
+_ARTIST_POPULAR_TRACK_LIMIT = 15
 _DUPLICATE_TITLE_LIMIT = 2
 _INFERRED_ARTIST_QUERY_BOOST = 2
 _MAX_ALBUM_SEARCH_CHARACTERS = 200
@@ -1543,6 +1546,93 @@ def _recording_release_group_results(response, plan):
     return results
 
 
+def _find_exact_search_artist(query):
+    """Accept an artist interpretation only when the full name or alias is unique."""
+    phrase = _lucene_phrase(query)
+    normalized = _normalize_search_text(query)
+    try:
+        response = musicbrainz.search(f"artist:{phrase} OR alias:{phrase}", "artist", limit=25)
+    except requests.RequestException:
+        return ""
+    matches = {
+        mbid: artist
+        for artist in response.get("artists") or []
+        if (mbid := _recording_mbid(artist.get("id")))
+        and any(
+            _normalize_search_text(name) == normalized
+            for name in [artist.get("name"), *(alias.get("name") for alias in artist.get("aliases") or [])]
+        )
+    }
+    if len(matches) != 1:
+        return ""
+    artist_mbid, artist = next(iter(matches.items()))
+    track_search_index.cache_aliases(artist, query)
+    return artist_mbid
+
+
+def _popular_artist_track_results(artist_mbid, query):
+    """Resolve popular Deezer tracks to requestable MusicBrainz recordings."""
+    try:
+        selection = deezer_artist.select(artist_mbid)
+        deezer_id = selection.get("deezer_artist_id")
+        if not deezer_id:
+            return []
+        metadata = deezer_artist.artist_metadata(artist_mbid, cache_only=True) or {}
+        tracks = deezer.ranked_artist_tracks(metadata.get("name") or query, deezer_id)
+        ranked = {}
+        for track in tracks:
+            isrc = _normalized_isrc(track.get("isrc"))
+            if isrc:
+                ranked.setdefault(isrc, track)
+        if not ranked:
+            return []
+        codes = list(ranked)[:_ARTIST_POPULAR_TRACK_LIMIT + 1]
+        code_query = " OR ".join(codes)
+        response = musicbrainz.search(f"isrc:({code_query})", "track", limit=100)
+    except requests.RequestException:
+        return []
+
+    recordings_by_isrc = {}
+    recordings_by_id = {}
+    for recording in response.get("recordings") or []:
+        if artist_mbid not in _artist_credit_ids(recording) or not _recording_has_release_group(recording):
+            continue
+        recording_id = _recording_mbid(recording.get("id"))
+        if recording_id:
+            recordings_by_id[recording_id] = recording
+            for isrc in track_search_index.normalize_isrcs(recording.get("isrcs")):
+                recordings_by_isrc.setdefault(isrc, []).append(recording)
+
+    candidates, seen_titles = [], set()
+    for code in codes:
+        recording_id, _ = artist_summary.select_recording(
+            ranked[code], recordings_by_isrc.get(code, []), artist_mbid,
+        )
+        if not recording_id:
+            continue
+        recording = recordings_by_id[recording_id]
+        title = recording.get("title")
+        normalized_title = _normalize_search_text(title)
+        if not normalized_title or normalized_title in seen_titles:
+            continue
+        releases = [
+            release for release in _recording_release_group_candidates(
+                {"recordings": [recording]}, _track_search_plan(title),
+            ) if _recording_mbid(release["id"])
+        ]
+        if releases:
+            album_title = _normalize_search_text((ranked[code].get("album") or {}).get("title"))
+            preferred = next((
+                release for release in releases
+                if album_title and _normalize_search_text(release["name"]) == album_title
+            ), releases[0])
+            candidates.append(preferred)
+            seen_titles.add(normalized_title)
+        if len(candidates) == _ARTIST_POPULAR_TRACK_LIMIT:
+            break
+    return _enrich_track_recording_states(candidates)
+
+
 def _recording_mbid(value):
     """Only a resolved recording identity, never a release-group/track ID."""
     try:
@@ -1854,7 +1944,7 @@ def machine_search():
     return _search_response()
 
 
-def _search_response(*, query=None, search_type=None):
+def _search_response(*, query=None, search_type=None, artist_tracks_on_miss=False):
     query = request.args.get("q", "").strip() if query is None else query
     search_type = request.args.get("type", "artist") if search_type is None else search_type
     if len(query) < 2:
@@ -1981,6 +2071,21 @@ def _search_response(*, query=None, search_type=None):
         except requests.RequestException:
             # Continue with the artist and release alias fallbacks.
             pass
+    if (
+        artist_tracks_on_miss
+        and track_plan is not None
+        and not _has_exact_literal_recording(response, track_plan)
+    ):
+        artist_mbid = _find_exact_search_artist(query)
+        if artist_mbid:
+            popular = _popular_artist_track_results(artist_mbid, query)
+            if popular:
+                return jsonify({
+                    "results": popular,
+                    "type": "track",
+                    "candidateCount": len(popular),
+                    "source": "artist_tracks",
+                })
     if needs_track_recovery:
         try:
             alias_results = _track_release_group_alias_results(track_plan)
