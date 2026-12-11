@@ -430,6 +430,11 @@ h1 em { font-style: normal; }
 .library-filter label, .discography-filter label { grid-column: 1 / -1; color: var(--foreground-muted); font-size: 12px; font-weight: 650; }
 .library-filter input, .discography-filter input { width: 100%; background: rgba(15, 15, 18, .88); }
 .library-filter span, .discography-filter span { min-width: 92px; color: var(--foreground-muted); padding-bottom: 12px; font-size: 12px; text-align: right; white-space: nowrap; }
+.discography-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px 22px; margin: 4px 0 22px; }
+.discography-controls .discography-filter { flex: 1 1 320px; min-width: 0; margin: 0; }
+.discography-sort { display: grid; gap: 6px; color: var(--foreground-muted); font-size: 12px; font-weight: 650; }
+.discography-sort-status { margin: -12px 0 18px; color: var(--foreground-muted); font-size: 13px; }
+.discography-sort-status:empty { display: none; }
 .library-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 12px; }
 .library-render-sentinel { grid-column: 1 / -1; height: 1px; }
 .library-card { display: flex; min-width: 0; flex-direction: column; overflow: hidden; border-radius: 14px; color: inherit; padding: 0; content-visibility: auto; contain-intrinsic-size: 260px; text-decoration: none; transition: transform .25s var(--ease-out), border-color .25s var(--ease-out); }

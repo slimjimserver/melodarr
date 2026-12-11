@@ -165,6 +165,7 @@
   let detailNavigationGeneration = 0;
   let detailSessionAbort = new AbortController();
   let artistRevalidation: ArtistRevalidation | undefined;
+  let artistReleaseSort: "newest" | "deezer" = "newest";
   let detailAvailabilityWatcher: DetailAvailabilityWatcher | undefined;
   let animeResolutionWatcher: AnimeResolutionWatcher | undefined;
   const animeDetailUi = new Map<string, AnimeDetailUiState>();
@@ -2430,6 +2431,9 @@
     let trackSearchVersion = 0;
     let trackSearchPending = false;
     let trackSearchFailed = false;
+    let albumFanCounts: Map<string, number> | undefined;
+    let releaseSortVersion = 0;
+    let albumFanCountsRequest: Promise<Map<string, number> | undefined> | undefined;
 
     const primaryType = (group: JsonObject) => (
       primaryOrder.includes(String(group.type)) ? String(group.type) : "Other"
@@ -2448,11 +2452,6 @@
         });
       });
     });
-    // Newest first: an artist's recent work is what a requester looks for, and
-    // undated entries stay at the end rather than leading the list.
-    byPrimary.forEach((groups) => groups.sort(
-      (first, second) => (second.date || "").localeCompare(first.date || ""),
-    ));
     const totalReleaseCount = [...byPrimary.values()]
       .reduce((count, groups) => count + groups.length, 0);
 
@@ -2469,6 +2468,8 @@
     container.className = "artist-discography";
     const tools = document.createElement("div");
     tools.className = "discography-tools";
+    const controls = document.createElement("div");
+    controls.className = "discography-controls";
     const filter = document.createElement("div");
     filter.className = "discography-filter";
     const filterLabel = document.createElement("label");
@@ -2485,7 +2486,23 @@
     const filterMessage = document.createElement("p");
     filterMessage.className = "message";
     filterMessage.setAttribute("aria-live", "polite");
-    tools.append(filter, filterMessage);
+    const sortField = document.createElement("label");
+    sortField.className = "discography-sort";
+    const sort = document.createElement("select");
+    sort.append(
+      new Option("Newest first", "newest"),
+      new Option("Popular albums (Deezer)", "deezer"),
+    );
+    sort.value = artistReleaseSort;
+    sortField.append("Sort releases", sort);
+    const sortStatus = document.createElement("p");
+    sortStatus.className = "discography-sort-status";
+    sortStatus.id = "discography-sort-status";
+    sortStatus.setAttribute("role", "status");
+    sort.setAttribute("aria-describedby", sortStatus.id);
+    controls.append(filter);
+    if (!data.libraryOnly && totalReleaseCount) controls.append(sortField);
+    tools.append(controls, sortStatus, filterMessage);
 
     const layout = document.createElement("div");
     layout.className = "discography-layout";
@@ -2514,14 +2531,16 @@
 
     function visibleSectionGroups(section: (typeof sections)[number]) {
       const visible = section.groups.filter(isVisible);
-      if (!releaseQuery) return visible;
-      const supplemental = [...trackMatches.values()].filter((group) => (
-        !canonicalGroupIds.has(String(group.id))
-        && primaryType(group) === section.primary
+      if (releaseQuery) {
+        visible.push(...[...trackMatches.values()].filter(group => (
+          !canonicalGroupIds.has(String(group.id)) && primaryType(group) === section.primary
+        )));
+      }
+      const counts = sort.value === "deezer" ? albumFanCounts : undefined;
+      return visible.sort((first, second) => (
+        (counts?.get(String(second.id)) || 0) - (counts?.get(String(first.id)) || 0)
+        || (second.date || "").localeCompare(first.date || "")
       ));
-      return [...visible, ...supplemental].sort(
-        (first, second) => (second.date || "").localeCompare(first.date || ""),
-      );
     }
 
     function renderSection(
@@ -2744,6 +2763,42 @@
       }
     }
 
+    const popularityAction = captureDetailActionContext();
+    async function applyReleaseSort() {
+      const version = ++releaseSortVersion;
+      if (sort.value === "newest") {
+        sortStatus.textContent = "";
+        refreshSections();
+        return;
+      }
+
+      sortStatus.textContent = "Loading Deezer album fan counts…";
+      albumFanCountsRequest ??= getJson(
+        `/api/music/artist/${encodeURIComponent(String(data.id))}/release-popularity`,
+        15_000,
+        detailSessionAbort.signal,
+      ).then(payload => new Map<string, number>(Object.entries(payload.fanCounts || {})))
+        .catch(() => {
+          albumFanCountsRequest = undefined;
+          return undefined;
+        });
+      const counts = await albumFanCountsRequest;
+      if (version !== releaseSortVersion || !container.isConnected || !isCurrentDetailAction(popularityAction)) return;
+      if (counts && [...counts.keys()].some(id => canonicalGroupIds.has(id))) {
+        albumFanCounts = counts;
+        sortStatus.textContent = "Album fan counts from Deezer";
+      } else {
+        sort.value = "newest";
+        sortStatus.textContent = "Deezer album rankings are unavailable. Showing newest first.";
+      }
+      refreshSections();
+    }
+
+    sort.addEventListener("change", () => {
+      artistReleaseSort = sort.value === "deezer" ? "deezer" : "newest";
+      void applyReleaseSort();
+    });
+
     filterInput.addEventListener("input", () => {
       if (filterFrame !== undefined) return;
       filterFrame = window.requestAnimationFrame(() => {
@@ -2877,6 +2932,7 @@
     layout.append(sidebar, content);
     container.append(tools, layout);
     refreshSections();
+    if (!data.libraryOnly && totalReleaseCount && sort.value !== "newest") void applyReleaseSort();
     return container;
   }
 
@@ -4811,6 +4867,7 @@
     stopDetailAvailability();
     stopAnimeResolution();
     animeDetailUi.clear();
+    artistReleaseSort = "newest";
     currentDetail = null;
     currentDetailData = undefined;
     detailHistory.length = 0;

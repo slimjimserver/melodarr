@@ -2109,6 +2109,18 @@ def search_release_groups(title, artist_mbid="", limit=250):
     return results
 
 
+def artist_discography_albums(artist_mbid):
+    """Read the artist's indexed MusicBrainz albums without refreshing the catalog."""
+    with cache_db() as connection:
+        return connection.execute(
+            "SELECT album.release_group_mbid, album.title, album.first_release_date "
+            "FROM track_search_artist_discography_groups AS discography "
+            "JOIN track_search_release_groups AS album USING (release_group_mbid) "
+            "WHERE discography.artist_mbid = ? AND album.primary_type = 'Album'",
+            (artist_mbid,),
+        ).fetchall()
+
+
 def cached_release_groups(group_ids):
     """Read group display metadata from raw or compact cached metadata."""
     wanted = {str(group_id).casefold() for group_id in group_ids if group_id}

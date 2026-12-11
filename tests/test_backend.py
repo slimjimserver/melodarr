@@ -227,8 +227,8 @@ class ApplicationFactoryTests(DatabaseTestCase):
             for method in rule.methods
             if method not in {"HEAD", "OPTIONS"}
         }
-        self.assertEqual(len(rules), 136)
-        self.assertEqual(len(route_methods), 136)
+        self.assertEqual(len(rules), 137)
+        self.assertEqual(len(route_methods), 137)
         self.assertIn(("/api/rooms/sessions", "GET"), route_methods)
         self.assertIn(("/api/rooms/<code>/diagnostics", "GET"), route_methods)
         self.assertIn(("/api/rooms/<code>/plex-artwork/<cache_key>", "GET"), route_methods)
@@ -236,6 +236,7 @@ class ApplicationFactoryTests(DatabaseTestCase):
                       ("/api/discover/preferences", "POST"), ("/api/discover/request-influence", "POST")):
             self.assertIn(route, route_methods)
         self.assertIn(("/api/music/artist/<mbid>/similar", "GET"), route_methods)
+        self.assertIn(("/api/music/artist/<mbid>/release-popularity", "GET"), route_methods)
         self.assertIn(("/api/music/recording/<mbid>/acquisition", "GET"), route_methods)
         self.assertIn(
             ("/api/music/release-groups/availability", "GET"),
@@ -9517,6 +9518,51 @@ class DiscoveryRoutesTests(DatabaseTestCase):
 
 
 class MusicRoutesTests(DatabaseTestCase):
+    @patch("backend.services.deezer.get")
+    @patch("backend.routes.music.deezer_artist.select", return_value={"deezer_artist_id": 399990})
+    def test_deezer_album_popularity_matches_and_caches_the_verified_artists_albums(self, select, get):
+        artist_id = "d1393ecb-431b-4fde-a6ea-d769f2f040cb"
+        album_id = "42ef0ba4-111c-4b2b-86f2-a5831d72244e"
+        duplicate_id = "f0387d06-86d9-40e6-9bb3-c82de9002006"
+        track_search_index.replace_musicbrainz_artist_discography(artist_id, [({
+            "release-groups": [
+                _release_group_fixture(album_id, "Golden Hour", date="2018-03-30"),
+                _release_group_fixture(duplicate_id, "Golden Hour", date="2020-03-30"),
+            ],
+        }, None)])
+        get.side_effect = [
+            {"next": "next page", "data": [
+                {"id": 1, "record_type": "single", "title": "Golden Hour", "fans": 9000,
+                 "release_date": "2018-03-30"},
+                {"id": 2, "record_type": "album", "title": "Golden Hour", "fans": 8000},
+            ]},
+            {"data": [
+                {"id": 3, "record_type": "album", "title": "Golden—Hour", "fans": 1300,
+                 "release_date": "2018-03-30"},
+                {"id": 4, "record_type": "album", "title": "Unmatched Album", "fans": 2900},
+            ]},
+        ]
+        self.register()
+        url = f"/api/music/artist/{artist_id}/release-popularity"
+        for _ in range(2):
+            response = self.client.get(url)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json(), {"fanCounts": {album_id: 1300}})
+        self.assertEqual([call.args[0] for call in get.call_args_list], ["/artist/399990/albums"] * 2)
+        self.assertEqual([call.kwargs["index"] for call in get.call_args_list], [0, 2])
+        select.assert_called_with(artist_id)
+
+    @patch("backend.routes.music._deezer_album_fan_counts", side_effect=requests.Timeout)
+    def test_artist_release_popularity_handles_unavailable_deezer_rankings(self, counts):
+        self.register()
+        response = self.client.get("/api/music/artist/not-an-id/release-popularity")
+        self.assertEqual(response.status_code, 400)
+        counts.assert_not_called()
+
+        response = self.client.get("/api/music/artist/d1393ecb-431b-4fde-a6ea-d769f2f040cb/release-popularity")
+        self.assertEqual(response.status_code, 502)
+        counts.assert_called_once()
+
     @staticmethod
     def spotify_relation_cases(kind):
         valid = f"https://open.spotify.com/{kind}/valid-id?si=example"

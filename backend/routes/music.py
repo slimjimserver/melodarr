@@ -1,6 +1,7 @@
 """MusicBrainz artist, release-group, and release detail routes."""
 
 import sqlite3
+from collections import defaultdict
 from contextlib import nullcontext
 from urllib.parse import quote, urlsplit
 from uuid import UUID
@@ -20,6 +21,7 @@ if __package__ == "backend.routes":
     from ..services import (
         anime_artist_links,
         anime_theme_links,
+        deezer,
         deezer_artist,
         lastfm,
         lidarr,
@@ -50,6 +52,7 @@ else:
     from services import (
         anime_artist_links,
         anime_theme_links,
+        deezer,
         deezer_artist,
         lastfm,
         lidarr,
@@ -373,6 +376,47 @@ def artist_similar(mbid):
     )
     response.headers["Cache-Control"] = "no-store" if pending else "private, max-age=60"
     return response
+
+
+def _deezer_album_fan_counts(artist_id):
+    albums = defaultdict(list)
+    for album in track_search_index.artist_discography_albums(artist_id):
+        albums[track_search_index.normalize_text(album["title"])].append(album)
+    if not albums:
+        return {}
+    deezer_id = deezer_artist.select(artist_id).get("deezer_artist_id")
+    if not deezer_id:
+        return {}
+
+    counts = {}
+    for album in deezer.artist_album_fans(deezer_id):
+        title = track_search_index.normalize_text(album["title"])
+        matches = albums.get(title, []) if title else []
+        if len(matches) > 1 and album["date"]:
+            matches = [
+                match for match in matches
+                if (match["first_release_date"] or "")[:4] == album["date"][:4]
+            ]
+        if len(matches) == 1:
+            group_id = matches[0]["release_group_mbid"]
+            counts[group_id] = max(counts.get(group_id, 0), album["fans"])
+    return counts
+
+
+@blueprint.get("/api/music/artist/<mbid>/release-popularity")
+@login_required
+def artist_release_popularity(mbid):
+    """Load Deezer album fan counts on demand for discography sorting."""
+    try:
+        artist_id = str(UUID(mbid))
+    except ValueError:
+        return api_error("Invalid MusicBrainz artist ID.")
+    if musicbrainz.is_library_only_artist(artist_id):
+        return jsonify({"fanCounts": {}})
+    try:
+        return jsonify({"fanCounts": _deezer_album_fan_counts(artist_id)})
+    except (requests.RequestException, ValueError, sqlite3.Error):
+        return api_error("Deezer album rankings are unavailable.", 502)
 
 
 @blueprint.get("/api/music/artist/<mbid>/availability")

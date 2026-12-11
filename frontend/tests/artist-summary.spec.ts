@@ -10,11 +10,18 @@ const tracks = [
 ];
 const bio = { text: "A short artist biography.", sourceUrl: "https://en.wikipedia.org/wiki/Artist" };
 
-async function openArtist(page: Page, canonicalGroup = group, artistLinks: { spotify?: string; deezer?: string } = {}) {
+async function openArtist(
+  page: Page,
+  canonicalGroup = group,
+  artistLinks: { spotify?: string; deezer?: string } = {},
+  albums: { id: string; title: string; date: string }[] = [],
+) {
   await page.route("**/api/artwork/**", route => route.fulfill({ path: "icons/melodarr-512.png", contentType: "image/png" }));
   // Canonical display metadata wins over provider album context.
   await page.route("**/api/music/artist/fixture-artist", route => route.fulfill({ json: {
-    id: "fixture-artist", name: "Fixture Artist", sections: { Album: [{ ...canonicalGroup, type: "Album", date: "2026-01-01" }] },
+    id: "fixture-artist", name: "Fixture Artist", sections: {
+      Album: [{ ...canonicalGroup, date: "2026-01-01" }, ...albums].map(album => ({ ...album, type: "Album" })),
+    },
     ...artistLinks,
   } }));
   await page.route("**/api/music/artist/fixture-artist/availability*", route => route.fulfill({ json: { settled: true, releaseGroups: {} } }));
@@ -76,15 +83,53 @@ for (const [name, payload] of [
   });
 }
 
-test("ordering and canonical context survive; unresolved rows have no request", async ({ page }) => {
-  await page.route("**/api/music/artist/fixture-artist/summary", route => route.fulfill({ json: { bio: null, topTracks: tracks, releaseGroups: { [group.id]: group }, pending: false } }));
+test("Deezer top tracks remain in Summary with canonical release context", async ({ page }) => {
+  await page.route("**/api/music/artist/fixture-artist/summary", route => route.fulfill({ json: { bio, topTracks: tracks, releaseGroups: { [group.id]: group }, pending: false } }));
   await openArtist(page);
+  await expect(page.getByRole("button", { name: "Top tracks", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "Summary", exact: true }).click();
   const view = page.locator("#artist-summary-view");
+  await expect(view.getByRole("heading", { name: "Top Tracks", exact: true })).toBeVisible();
+  await expect(view.getByRole("region", { name: "Biography" })).toBeVisible();
   await expect(view.locator(".artist-top-track h2")).toHaveText(["Sativa", "Nothing Nice to Say", "Unresolved"]);
   await expect(view.locator(".artist-top-track .artist-info p")).toHaveText(["Canonical Album", "Canonical Album", "Unmapped Album"]);
   await expect(view.locator("li").last().getByRole("button")).toHaveCount(0);
   await expect(view.locator(".artist-top-track").first().locator("img")).toHaveAttribute("src", /\/api\/artwork\/release-group\/fixture-album/);
+});
+
+test("discography sorts by Deezer album fans and falls back to release dates", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 850 });
+  let requests = 0;
+  await page.route("**/api/music/artist/fixture-artist/release-popularity", route => {
+    requests++;
+    if (requests === 1) return route.fulfill({ status: 502, json: { error: "Unavailable" } });
+    return route.fulfill({ json: { fanCounts: { "second-album": 500, "popular-album": 3000 } } });
+  });
+  await openArtist(page, group, {}, [
+    { id: "popular-album", title: "Most Popular", date: "2018" },
+    { id: "second-album", title: "Second Most Popular", date: "2022" },
+    { id: "newest-album", title: "Newest Album", date: "2026-12-01" },
+  ]);
+  const sort = page.getByLabel("Sort releases");
+  const headings = page.locator("#release-type-0 .release-card h2");
+  const newestFirst = ["Newest Album", "Canonical Album", "Second Most Popular", "Most Popular"];
+  await expect(sort.locator("option")).toHaveText(["Newest first", "Popular albums (Deezer)"]);
+  await expect(headings).toHaveText(newestFirst);
+  expect(requests).toBe(0);
+
+  await sort.selectOption("deezer");
+  await expect(sort).toHaveValue("newest");
+  await expect(page.locator("#discography-sort-status")).toContainText("Showing newest first");
+  await expect(headings).toHaveText(newestFirst);
+
+  await sort.selectOption("deezer");
+  await expect(headings).toHaveText(["Most Popular", "Second Most Popular", "Newest Album", "Canonical Album"]);
+  await expect(page.locator("#discography-sort-status")).toHaveText("Album fan counts from Deezer");
+  await sort.selectOption("newest");
+  await expect(headings).toHaveText(newestFirst);
+  await sort.selectOption("deezer");
+  await expect(headings.first()).toHaveText("Most Popular");
+  expect(requests).toBe(2);
 });
 
 test("request targets RG and duplicate tracks share pending and canonical state", async ({ page }) => {
