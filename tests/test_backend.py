@@ -7858,6 +7858,10 @@ class ReleaseGroupRankingTests(unittest.TestCase):
             "bc465d63-9087-4707-ab43-c01bdad7dc0a",
         )
         self.assertEqual(results[0]["matchedTrack"], "Sekai wa Koi ni Ochiteiru")
+        self.assertEqual(
+            results[0]["coverArt"],
+            "/api/artwork/release-group/bc465d63-9087-4707-ab43-c01bdad7dc0a?size=thumb",
+        )
 
     @patch(
         "backend.routes.discovery._recording_release_group_results",
@@ -8634,6 +8638,11 @@ class LocalTrackSearchIndexTests(unittest.TestCase):
             responses[0]["results"][0]["name"],
             "12 hugs (like butterflies)",
         )
+        self.assertTrue(all(
+            payload["results"][0]["coverArt"]
+            == f"/api/artwork/release-group/{self.release_group_mbid}?size=thumb"
+            for payload in responses
+        ))
         self.assertTrue(all(payload["source"] == "local" for payload in responses))
         search.assert_not_called()
         stats = track_search_index.stats()
@@ -9322,6 +9331,10 @@ class DiscoveryRoutesTests(DatabaseTestCase):
         album = response.get_json()["results"][0]
         self.assertEqual(album["name"], "極彩")
         self.assertEqual(album["romanizedTitle"], "In Full Color")
+        self.assertEqual(
+            album["coverArt"],
+            "/api/artwork/release-group/42ef0ba4-111c-4b2b-86f2-a5831d72244e?size=thumb",
+        )
 
     @patch("backend.routes.discovery.musicbrainz.search")
     def test_track_search_ranks_and_deduplicates_release_groups(self, search):
@@ -9441,6 +9454,10 @@ class DiscoveryRoutesTests(DatabaseTestCase):
         self.assertEqual(
             payload["results"][0]["matchedTrack"],
             "Example Song",
+        )
+        self.assertEqual(
+            payload["results"][0]["coverArt"],
+            "/api/artwork/release-group/group-single?size=thumb",
         )
         self.assertEqual(
             payload["results"][1]["secondaryTypes"],

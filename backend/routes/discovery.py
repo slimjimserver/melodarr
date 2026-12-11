@@ -994,6 +994,7 @@ def _local_track_resolution(plan):
             ],
             "disambiguation": group.get("disambiguation") or "",
             "score": 100,
+            "coverArt": release_group_cover_art(group_id),
             "matchedTrack": chosen_interpretation["title"],
             "matchedTrackArtist": artist_name,
             **({"recordingMbid": recording_ids[group_id]} if group_id in recording_ids else {}),
@@ -1276,6 +1277,7 @@ def _track_release_group_alias_results(plan):
             ],
             "disambiguation": group.get("disambiguation") or "",
             "score": _release_group_search_score(group),
+            "coverArt": release_group_cover_art(group["id"]),
             "matchedTrack": interpretation["title"],
             "matchedTrackArtist": _artist_credit_name(group),
             "_rank": (
@@ -1539,6 +1541,7 @@ def _recording_release_group_results(response, plan):
                 group.get("disambiguation") or candidate["disambiguation"]
             ),
             "score": candidate["score"],
+            "coverArt": release_group_cover_art(candidate["id"]),
             "matchedTrack": candidate["matchedTrack"],
             "matchedTrackArtist": candidate["matchedTrackArtist"],
             **({"recordingMbid": candidate["recordingMbid"]} if candidate["recordingMbid"] else {}),
@@ -2157,6 +2160,7 @@ def _search_response(*, query=None, search_type=None, artist_tracks_on_miss=Fals
                 ],
                 "disambiguation": album.get("disambiguation", ""),
                 "score": album.get("score", 0),
+                "coverArt": release_group_cover_art(album["id"]),
             }
             for album in ranked_albums
         ]
