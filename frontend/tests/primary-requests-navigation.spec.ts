@@ -24,6 +24,40 @@ async function expectRequestsActive(page: Page) {
   }
 }
 
+test("iPad mini keeps navigation between the logo and right-aligned account controls after rotation", async ({ page }) => {
+  await page.route("**/api/health", route => route.fulfill({ json: { lidarr: true, plex: true } }));
+  await page.setViewportSize({ width: 744, height: 1133 });
+  await page.goto("/");
+  await expect(page.locator("#status")).toContainText("Plex connected");
+  const header = page.locator("header");
+  for (const [width, height] of [[744, 1133], [1133, 744], [768, 1024], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator("#status")).toBeHidden();
+    await expect(header.locator(".nav-link:visible")).toHaveCount(5);
+    const layout = await header.evaluate(bar => {
+      const box = (selector: string) => bar.querySelector(selector)!.getBoundingClientRect();
+      const logo = box(".brand"), nav = box(".header-nav"), theme = box("#theme-toggle");
+      const labels = [...bar.querySelectorAll(".nav-link, .logout-label")];
+      return {
+        left: logo.left, right: bar.getBoundingClientRect().right - box("#logout").right,
+        beforeNav: nav.left - logo.right, afterNav: theme.left - nav.right,
+        wrapped: labels.filter(label => {
+          if (label.getBoundingClientRect().width <= 1) return false;
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          return range.getClientRects().length > 1;
+        }).map(label => label.textContent),
+      };
+    });
+    expect(layout.right, `account controls at ${width}px`).toBeCloseTo(layout.left, 0);
+    expect(layout.beforeNav).toBeGreaterThanOrEqual(8);
+    expect(Math.abs(layout.beforeNav - layout.afterNav)).toBeLessThan(1);
+    expect(layout.wrapped).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.locator("#status")).toBeVisible();
+});
+
 for (const theme of ["midnight", "warm"]) {
   for (const width of [1440, 900, 768, 701, 390, 320]) {
     test(`primary Requests navigation works in ${theme} at ${width}px`, async ({ page }, testInfo) => {
