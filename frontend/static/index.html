@@ -430,14 +430,14 @@
             <button id="refresh-admin-requests" class="outline" type="button">Refresh</button>
           </div>
           <div class="user-stats" aria-label="Request summary">
-            <div><strong id="admin-requests-total">—</strong><span>Total requests</span></div>
+            <div><strong id="admin-requests-total">—</strong><span id="admin-requests-total-label">Total requests</span></div>
             <div><strong id="admin-requests-artists">—</strong><span>Artists on page</span></div>
             <div><strong id="admin-requests-releases">—</strong><span>Releases on page</span></div>
           </div>
           <div class="admin-request-filters">
             <label class="users-filter" for="admin-requests-search">
               <span>Find a request</span>
-              <input id="admin-requests-search" type="search" placeholder="Search music or requester…" autocomplete="off">
+              <input id="admin-requests-search" type="search" placeholder="Search music or requester…" maxlength="500" autocomplete="off">
             </label>
             <label class="users-filter" for="admin-requests-type">
               <span>Request type</span>

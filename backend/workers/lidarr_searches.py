@@ -51,20 +51,42 @@ def status():
 
 
 def _defer_jobs(jobs, error, *, reset_refresh=False):
+    # Provider exceptions can contain the request URL or returned data.
+    if isinstance(error, requests.HTTPError) and error.response is not None:
+        error = f"Lidarr HTTP {error.response.status_code}"
+    elif isinstance(error, requests.RequestException):
+        error = type(error).__name__
     for job in jobs:
         logger.warning("Lidarr follow-up for %s will retry: %s", job["name"], error)
         defer_lidarr_search(job["id"], error, reset_refresh=reset_refresh)
 
 
+def _command_response(response):
+    response.raise_for_status()
+    try:
+        payload = response.json()
+    except (ValueError, RecursionError) as exc:
+        raise ValueError("Invalid Lidarr command JSON.") from exc
+    if isinstance(payload, dict):
+        return payload
+    raise ValueError("Invalid Lidarr command response.")
+
+
+def _start_command(values):
+    """Only persist a positive command ID that fits a SQLite integer."""
+    command_id = _command_response(lidarr.start_command(values)).get("id")
+    if type(command_id) is not int or not 0 < command_id < 2**63:
+        raise ValueError("Invalid Lidarr command ID.")
+    return command_id
+
+
 def _start_album_refresh(job):
     """Refresh one release group's metadata before searching it."""
     try:
-        response = lidarr.start_command({
+        command_id = _start_command({
             "name": "RefreshAlbum",
             "albumId": job["album_id"],
         })
-        response.raise_for_status()
-        command_id = response.json()["id"]
         set_lidarr_refresh_command([job["id"]], command_id)
         logger.info(
             "Started Lidarr album refresh for %s",
@@ -78,12 +100,11 @@ def _start_album_search(job):
     try:
         monitor = lidarr.monitor_albums([job["album_id"]])
         monitor.raise_for_status()
-        search = lidarr.start_command({
+        command_id = _start_command({
             "name": "AlbumSearch",
             "albumIds": [job["album_id"]],
         })
-        search.raise_for_status()
-        set_lidarr_search_command(job["id"], search.json()["id"])
+        set_lidarr_search_command(job["id"], command_id)
         lidarr_downloads.request_poll()
         logger.info(
             "Monitored and queued Lidarr album search for %s after metadata "
@@ -98,9 +119,10 @@ def _poll_album_refresh(jobs):
     """Poll one album refresh, then advance every dependent album search."""
     command_id = jobs[0]["refresh_command_id"]
     try:
-        response = lidarr.command(command_id)
-        response.raise_for_status()
-        status = response.json().get("status", "").lower()
+        status = _command_response(lidarr.command(command_id)).get("status")
+        if not isinstance(status, str) or not status.strip():
+            raise ValueError("Invalid Lidarr command status.")
+        status = status.strip().lower()
     except requests.HTTPError as exc:
         reset_refresh = exc.response is not None and exc.response.status_code == 404
         _defer_jobs(jobs, exc, reset_refresh=reset_refresh)

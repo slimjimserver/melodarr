@@ -240,14 +240,10 @@ let maintenanceRefreshTimer: number | undefined;
 let maintenanceRefreshInFlight = false;
 let adminUsers: AdminUser[] = [];
 let adminUsersRequest = 0;
-let adminRequests: AdminRequest[] = [];
-let adminRequestsRequest = 0;
-let adminRequestsPagination: AdminRequestPagination = {
-  page: 1,
-  pageSize: 100,
-  total: 0,
-  totalPages: 0,
-};
+let adminRequestsAbort: AbortController | undefined;
+let adminRequestsTimer: number | undefined;
+const emptyAdminPage: AdminRequestPagination = { page: 1, pageSize: 100, total: 0, totalPages: 0 };
+let adminRequestsPagination = emptyAdminPage;
 let discoveryLoad: Promise<void> | undefined;
 let discoverySession: CurrentUser | undefined;
 let accountRenderGeneration = 0;
@@ -374,22 +370,33 @@ function loadDiscovery() {
 }
 
 async function activateDiscovery() {
-  if (!currentUser) return;
+  const user = currentUser;
+  if (!user) return false;
   await loadDiscovery();
-  if (discoverySession !== currentUser) {
-    discoverySession = currentUser;
+  if (user !== currentUser) return false;
+  if (discoverySession !== user) {
+    discoverySession = user;
     window.dispatchEvent(new Event("melodarr-authenticated"));
   }
+  return true;
+}
+
+function isDetailPath(pathname: string) {
+  return /^\/(?:artists|albums|releases|anime|series)\/[^/]+\/?$/.test(pathname);
 }
 
 function pathNeedsDiscovery(pathname = window.location.pathname) {
-  return pathname === "/"
-    || pathname === "/discover"
-    || /^\/(?:artists|albums|releases|anime|series)\/[^/]+\/?$/.test(pathname);
+  return pathname === "/" || pathname === "/discover" || isDetailPath(pathname);
 }
 
 function startDiscovery() {
-  void activateDiscovery().catch((error) => showToast(error.message, true));
+  const path = window.location.pathname;
+  void activateDiscovery().then(active => {
+    // Back/Forward can reach a detail route before the lazy bundle has a popstate listener.
+    if (active && path === window.location.pathname && isDetailPath(path)) {
+      window.dispatchEvent(new Event("melodarr-restore-detail"));
+    }
+  }).catch((error) => showToast(error.message, true));
 }
 
 async function copyInputValue(input: HTMLInputElement) {
@@ -2152,8 +2159,9 @@ async function applyCurrentUser(user: CurrentUser) {
   updateSessionChrome();
   if (pathNeedsDiscovery()) {
     try {
-      await activateDiscovery();
+      if (!await activateDiscovery()) return;
     } catch (error) {
+      if (user !== currentUser) return;
       showToast(error.message, true);
     }
   }
@@ -2324,11 +2332,12 @@ function createAdminRequestItem(item: AdminRequest) {
   return row;
 }
 
-function setAdminRequestStats() {
+function setAdminRequestStats(requests: AdminRequest[], filtered: boolean) {
   $("#admin-requests-total").textContent = adminRequestsPagination.total.toLocaleString();
-  $("#admin-requests-artists").textContent = adminRequests
+  $("#admin-requests-total-label").textContent = filtered ? "Matching requests" : "Total requests";
+  $("#admin-requests-artists").textContent = requests
     .filter((item) => item.kind === "artist").length.toLocaleString();
-  $("#admin-requests-releases").textContent = adminRequests
+  $("#admin-requests-releases").textContent = requests
     .filter((item) => item.kind === "release-group").length.toLocaleString();
 }
 
@@ -2344,84 +2353,84 @@ function renderAdminRequestPagination() {
   pageLabel.textContent = `Page ${page.toLocaleString()} of ${Math.max(totalPages, 1).toLocaleString()}`;
 }
 
-function renderAdminRequests() {
+function renderAdminRequests(requests: AdminRequest[], filtered: boolean) {
   const list = $("#admin-requests-list");
-  const search = $<HTMLInputElement>("#admin-requests-search");
-  const kind = $<HTMLSelectElement>("#admin-requests-type").value;
-  const query = normalizeSearch(search.value);
-  const visibleRequests = adminRequests.filter((item) => {
-    if (kind !== "all" && item.kind !== kind) return false;
-    if (!query) return true;
-    return normalizeSearch([
-      item.name,
-      item.artist_name,
-      item.release_type,
-      item.release_date,
-      adminRequestDisplayName(item),
-      item.requester.userType !== "automation" ? item.requester.localUsername : "",
-      item.requester.userType !== "automation" ? item.requester.plexEmail : "",
-    ].filter(Boolean).join(" ")).includes(query);
-  });
   list.replaceChildren();
-
-  if (!visibleRequests.length) {
+  if (!requests.length) {
     const empty = document.createElement("p");
     empty.className = "message admin-request-empty";
-    empty.textContent = adminRequests.length
+    empty.textContent = filtered
       ? "No requests match the current filters."
       : "No requests yet. Requests from users and automation will appear here.";
     list.append(empty);
   } else {
-    visibleRequests.forEach((item) => list.append(createAdminRequestItem(item)));
+    requests.forEach((item) => list.append(createAdminRequestItem(item)));
   }
 
-  const filtered = query || kind !== "all";
   const { page, pageSize, total } = adminRequestsPagination;
-  const firstResult = total ? ((page - 1) * pageSize) + 1 : 0;
-  const lastResult = total ? firstResult + adminRequests.length - 1 : 0;
-  setMessage(
-    $("#admin-requests-message"),
-    filtered
-      ? `${visibleRequests.length.toLocaleString()} of ${adminRequests.length.toLocaleString()} requests on this page.`
-      : total
-        ? `Showing ${firstResult.toLocaleString()}–${lastResult.toLocaleString()} of ${total.toLocaleString()} requests.`
-        : "No requests.",
-  );
+  const firstResult = (page - 1) * pageSize + 1;
+  const lastResult = firstResult + requests.length - 1;
+  const noun = filtered ? "matching request" : "request";
+  const message = total > 1
+    ? `Showing ${firstResult.toLocaleString()}–${lastResult.toLocaleString()} of ${total.toLocaleString()} ${noun}s.`
+    : total === 1 ? `1 ${noun}.` : `No ${noun}s.`;
+  setMessage($("#admin-requests-message"), message);
+  setAdminRequestStats(requests, filtered);
+  renderAdminRequestPagination();
+}
+
+function cancelAdminRequests() {
+  window.clearTimeout(adminRequestsTimer);
+  adminRequestsAbort?.abort();
+  adminRequestsAbort = undefined;
+}
+
+function resetAdminRequests() {
+  cancelAdminRequests();
+  adminRequestsPagination = emptyAdminPage;
+  $("#admin-requests-search").value = "";
+  $("#admin-requests-type").value = "all";
+  $("#admin-requests-list").replaceChildren();
+  $("#admin-requests-list").removeAttribute("aria-busy");
+  setMessage($("#admin-requests-message"), "");
+  setAdminRequestStats([], false);
   renderAdminRequestPagination();
 }
 
 async function refreshAdminRequests(page = adminRequestsPagination.page) {
-  const request = ++adminRequestsRequest;
+  cancelAdminRequests();
+  if (currentUser?.role !== "admin") return;
+  const controller = new AbortController();
+  adminRequestsAbort = controller;
+  const { signal } = controller;
+  const query = $("#admin-requests-search").value.trim();
+  const kind = $("#admin-requests-type").value;
+  const filtered = Boolean(query) || kind !== "all";
+  const params = new URLSearchParams({ page: String(page) });
+  if (query) params.set("q", query);
+  if (kind !== "all") params.set("kind", kind);
   const list = $("#admin-requests-list");
+  list.setAttribute("aria-busy", "true");
   list.replaceChildren(skeletonBlock("admin-request-item", 6));
-  setMessage($("#admin-requests-message"), "Loading requests…");
-  $<HTMLButtonElement>("#admin-requests-previous").disabled = true;
-  $<HTMLButtonElement>("#admin-requests-next").disabled = true;
+  setMessage($("#admin-requests-message"), filtered ? "Searching…" : "Loading requests…");
+  $("#admin-requests-previous").disabled = true;
+  $("#admin-requests-next").disabled = true;
   try {
     const result = await api<{
       requests: AdminRequest[];
       pagination: AdminRequestPagination;
-    }>(`/api/admin/requests?page=${encodeURIComponent(page)}`);
-    if (request !== adminRequestsRequest) return;
-    adminRequests = result.requests || [];
-    adminRequestsPagination = result.pagination || {
-      page,
-      pageSize: 100,
-      total: adminRequests.length,
-      totalPages: adminRequests.length ? 1 : 0,
-    };
-    setAdminRequestStats();
-    renderAdminRequests();
+    }>(`/api/admin/requests?${params}`, { signal });
+    if (signal.aborted) return;
+    if (page > Math.max(1, result.pagination.totalPages)) {
+      // A refresh may follow a deletion that removed the last page.
+      return refreshAdminRequests(1);
+    }
+    adminRequestsPagination = result.pagination;
+    renderAdminRequests(result.requests, filtered);
   } catch (error) {
-    if (request !== adminRequestsRequest) return;
-    adminRequests = [];
-    adminRequestsPagination = {
-      page,
-      pageSize: 100,
-      total: 0,
-      totalPages: 0,
-    };
-    setAdminRequestStats();
+    if (signal.aborted) return;
+    adminRequestsPagination = { ...emptyAdminPage, page };
+    setAdminRequestStats([], filtered);
     renderAdminRequestPagination();
     list.replaceChildren();
     const errorState = document.createElement("div");
@@ -2437,10 +2446,31 @@ async function refreshAdminRequests(page = adminRequestsPagination.page) {
     errorState.append(copy, retry);
     list.append(errorState);
     setMessage($("#admin-requests-message"), "Requests could not be loaded.", true);
+  } finally {
+    if (!signal.aborted) list.removeAttribute("aria-busy");
   }
 }
 
 function setupAdminRequests() {
+  const search = $<HTMLInputElement>("#admin-requests-search");
+  let composing = false;
+  const scheduleSearch = () => {
+    // Cancel immediately, including while the next query is being typed.
+    cancelAdminRequests();
+    adminRequestsPagination = emptyAdminPage;
+    $("#admin-requests-pagination").hidden = true;
+    if (!composing) adminRequestsTimer = window.setTimeout(() => refreshAdminRequests(1), 250);
+  };
+  search.addEventListener("compositionstart", () => { composing = true; scheduleSearch(); });
+  search.addEventListener("compositionend", () => { composing = false; scheduleSearch(); });
+  search.addEventListener("input", scheduleSearch);
+  search.addEventListener("keydown", event => {
+    if (event.key === "Enter" && !event.isComposing && !composing) {
+      event.preventDefault();
+      void refreshAdminRequests(1);
+    }
+  });
+  $("#admin-requests-type").addEventListener("change", () => refreshAdminRequests(1));
   $("#refresh-admin-requests").addEventListener("click", () => refreshAdminRequests());
   $("#admin-requests-previous").addEventListener("click", () => {
     if (adminRequestsPagination.page <= 1) return;
@@ -2450,14 +2480,6 @@ function setupAdminRequests() {
     if (adminRequestsPagination.page >= adminRequestsPagination.totalPages) return;
     refreshAdminRequests(adminRequestsPagination.page + 1);
   });
-  $<HTMLInputElement>("#admin-requests-search").addEventListener(
-    "input",
-    () => renderAdminRequests(),
-  );
-  $<HTMLSelectElement>("#admin-requests-type").addEventListener(
-    "change",
-    () => renderAdminRequests(),
-  );
 }
 
 function updateSessionChrome() {
@@ -2722,7 +2744,10 @@ async function showAuth({ resetPath = false } = {}) {
   accountRenderAbort?.abort();
   accountRenderAbort = undefined;
   adminUsersRequest += 1;
-  adminRequestsRequest += 1;
+  resetAdminRequests();
+  // The form can accept text before the lazy script has registered its sign-out handler.
+  if (!discoverySession) $("#search-form").reset();
+  discoverySession = undefined;
   if (maintenanceRefreshTimer !== undefined) window.clearInterval(maintenanceRefreshTimer);
   maintenanceRefreshTimer = undefined;
   currentUser = undefined;
@@ -3411,7 +3436,7 @@ function setupLibrary() {
       card.href = `/artists/${encodeURIComponent(String(artist.musicbrainzId))}`;
       const openArtist = async () => {
         try {
-          await activateDiscovery();
+          if (!await activateDiscovery()) return;
           window.dispatchEvent(new CustomEvent(
             "melodarr-open-detail",
             { detail: { kind: "artist", id: artist.musicbrainzId } },

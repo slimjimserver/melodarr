@@ -379,17 +379,39 @@ def save_user_preferences(user, values):
     return user_preferences(user)
 
 
+def delivery_email(pref):
+    """Return the current opted-in email destination, including the Plex fallback."""
+    target = str(pref["notification_email"] or pref["plex_email"] or "").strip()
+    return target if pref["email_enabled"] and valid_email(target) else None
+
+
+def wants_availability(connection, pref, release_mbid, artist_mbid):
+    """Use the same request and mute rules at queue time and at delivery."""
+    targets = (pref["user_id"], release_mbid, artist_mbid)
+    if not pref["all_new_music"]:
+        requested = pref["requested_available"] and connection.execute("""
+            SELECT 1 FROM request_history WHERE user_id=? AND
+                ((kind='release-group' AND lower(mbid)=lower(?))
+                 OR (kind='artist' AND lower(mbid)=lower(?))) LIMIT 1
+        """, targets).fetchone()
+        if not requested:
+            return False
+    return connection.execute("""
+        SELECT 1 FROM notification_mutes WHERE user_id=? AND
+            ((kind='release-group' AND lower(mbid)=lower(?))
+             OR (kind='artist' AND lower(mbid)=lower(?))) LIMIT 1
+    """, targets).fetchone() is None
+
+
 def _queue_deliveries(connection, event_id, pref, email_on, push_on, due, now):
     """Store one target snapshot per enabled recipient/channel for this event."""
     count = 0
-    if email_on and pref["email_enabled"]:
-        target = str(pref["notification_email"] or pref["plex_email"] or "").strip()
-        if valid_email(target):
-            count += connection.execute("""
-                INSERT OR IGNORE INTO notification_deliveries
-                    (event_id,user_id,channel,email_target,status,attempts,next_attempt_at,created_at,updated_at)
-                VALUES (?,?,'email',?,'pending',0,?,?,?)
-            """, (event_id, pref["user_id"], target, due, now, now)).rowcount
+    if email_on and (target := delivery_email(pref)):
+        count += connection.execute("""
+            INSERT OR IGNORE INTO notification_deliveries
+                (event_id,user_id,channel,email_target,status,attempts,next_attempt_at,created_at,updated_at)
+            VALUES (?,?,'email',?,'pending',0,?,?,?)
+        """, (event_id, pref["user_id"], target, due, now, now)).rowcount
     if push_on and pref["web_push_enabled"]:
         count += connection.execute("""
             INSERT OR IGNORE INTO notification_deliveries
@@ -555,13 +577,7 @@ def observe_availability(albums):
             preferences = connection.execute("""SELECT p.*, u.plex_email, u.username FROM user_notification_preferences p
                 JOIN users u ON u.id=p.user_id WHERE p.enabled=1""").fetchall()
             for pref in preferences:
-                requested = pref["requested_available"] and connection.execute("""SELECT 1 FROM request_history WHERE user_id=? AND
-                    ((kind='release-group' AND lower(mbid)=lower(?)) OR (kind='artist' AND lower(mbid)=lower(?))) LIMIT 1""", (pref["user_id"], release_mbid, artist_mbid)).fetchone()
-                if not pref["all_new_music"] and not requested:
-                    continue
-                muted = connection.execute("SELECT 1 FROM notification_mutes WHERE user_id=? AND ((kind='release-group' AND lower(mbid)=lower(?)) OR (kind='artist' AND lower(mbid)=lower(?))) LIMIT 1", (pref["user_id"], release_mbid, artist_mbid)).fetchone()
-                if muted:
-                    continue
-                _queue_deliveries(connection, event_id, pref, email_on, push_on, available_at, now)
+                if wants_availability(connection, pref, release_mbid, artist_mbid):
+                    _queue_deliveries(connection, event_id, pref, email_on, push_on, available_at, now)
             events += 1
     return events

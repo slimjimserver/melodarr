@@ -141,22 +141,30 @@ def _explicit_anime_history_link(item):
     }
 
 
-def _profile_history_item(row, plex_index, anime_link_cache=None, *, local_only=False, metadata_cache=None):
-    item = dict(row)
-    explicit_anime_link = _explicit_anime_history_link(item)
-    if explicit_anime_link:
-        anime_links = [explicit_anime_link]
-    elif item["kind"] == "release-group":
-        anime_link_cache = anime_link_cache if anime_link_cache is not None else {}
-        if item["mbid"] not in anime_link_cache:
-            anime_link_cache[item["mbid"]] = (
-                anime_theme_links.links_for_release_group(item["mbid"])
-            )
-        anime_links = anime_link_cache[item["mbid"]]
-    else:
-        anime_links = []
-    item["animeThemes"] = anime_links
-    item["animePath"] = anime_links[0]["animePath"] if anime_links else ""
+def _history_anime_links(rows):
+    """Load inferred AnimeThemes links only for the current page."""
+    mbids = {
+        row["mbid"] for row in rows
+        if row["kind"] == "release-group" and not _explicit_anime_history_link(row)
+    }
+    links = anime_theme_links.links_for_release_groups(mbids)
+    return {mbid: links.get(str(mbid).casefold(), []) for mbid in mbids}
+
+
+def _needs_history_metadata(row):
+    return row["kind"] == "release-group" and not (
+        row["artist_name"] and row["release_type"] and row["release_date"]
+    )
+
+
+def _history_metadata(rows, *, allow_expired):
+    """Batch only the legacy release cards with incomplete snapshots."""
+    mbids = {row["mbid"] for row in rows if _needs_history_metadata(row)}
+    return local_release_group_metadata_batch(mbids, allow_expired=allow_expired) if mbids else {}
+
+
+def _apply_history_metadata(item, plex_index, *, local_only=False, metadata_cache=None):
+    """Fill missing display fields and return the associated Plex copy."""
     plex_item = None
     if item["kind"] == "artist":
         plex_item = plex_index.get("artistsByMbid", {}).get(item["mbid"])
@@ -168,10 +176,7 @@ def _profile_history_item(row, plex_index, anime_link_cache=None, *, local_only=
             (entry for entry in plex_items if entry.get("url")),
             plex_items[0] if plex_items else None,
         )
-        if not all(
-            item.get(field)
-            for field in ("artist_name", "release_type", "release_date")
-        ):
+        if _needs_history_metadata(item):
             cached = metadata_cache.get(item["mbid"], {}) if metadata_cache is not None else (
                 local_release_group_metadata(item["mbid"]) if local_only else _cached_release_group_metadata(item["mbid"])
             )
@@ -192,6 +197,26 @@ def _profile_history_item(row, plex_index, anime_link_cache=None, *, local_only=
                 or cached.get("release_date")
                 or str((plex_item or {}).get("year") or "")
             )
+    return plex_item
+
+
+def _profile_history_item(row, plex_index, anime_link_cache=None, *, local_only=False, metadata_cache=None):
+    item = dict(row)
+    explicit_anime_link = _explicit_anime_history_link(item)
+    if explicit_anime_link:
+        anime_links = [explicit_anime_link]
+    elif item["kind"] == "release-group":
+        anime_link_cache = anime_link_cache if anime_link_cache is not None else {}
+        if item["mbid"] not in anime_link_cache:
+            anime_link_cache[item["mbid"]] = (
+                anime_theme_links.links_for_release_group(item["mbid"])
+            )
+        anime_links = anime_link_cache[item["mbid"]]
+    else:
+        anime_links = []
+    item["animeThemes"] = anime_links
+    item["animePath"] = anime_links[0]["animePath"] if anime_links else ""
+    plex_item = _apply_history_metadata(item, plex_index, local_only=local_only, metadata_cache=metadata_cache)
     item.update({
         "availableInPlex": bool(plex_item),
         "plexUrl": (plex_item or {}).get("url") or "",
@@ -346,12 +371,9 @@ def account_profile():
         availability=available,
     )]
     apply_release_group_lifecycle(rows, snapshots=snapshots)
-    link_mbids = {row["mbid"] for row in rows if row["kind"] == "release-group" and not _explicit_anime_history_link(row)}
-    links = anime_theme_links.links_for_release_groups(link_mbids)
-    anime_link_cache = {mbid: links.get(str(mbid).casefold(), []) for mbid in link_mbids}
-    metadata_mbids = {row["mbid"] for row in rows if row["kind"] == "release-group" and not all(row.get(field) for field in ("artist_name", "release_type", "release_date"))}
+    anime_link_cache = _history_anime_links(rows)
     local_only = bool(query) or "status" in request.args
-    metadata_cache = local_release_group_metadata_batch(metadata_mbids, allow_expired=local_only)
+    metadata_cache = _history_metadata(rows, allow_expired=local_only)
     for row in rows:
         history[row["kind"]].append(
             _profile_history_item(row, plex_index, anime_link_cache, local_only=local_only, metadata_cache=metadata_cache)

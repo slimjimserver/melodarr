@@ -14,6 +14,8 @@ else:
 
 logger = logging.getLogger(__name__)
 MAINTENANCE_INTERVAL_SECONDS = 60 * 60
+POLL_INTERVAL_SECONDS = 5
+MAX_RETRY_SECONDS = 60
 _next_cleanup_at = 0
 
 
@@ -44,6 +46,17 @@ def tick():
 
 def run():
     sleeper = Event()
+    retry_delay = POLL_INTERVAL_SECONDS
     while True:
-        tick()
-        sleeper.wait(5)
+        try:
+            tick()
+        except Exception as exc:  # noqa: BLE001 - keep the sole sync loop alive on a failed pass.
+            logger.warning(
+                "Room synchronization pass failed (%s), retrying in %s seconds",
+                type(exc).__name__, retry_delay,
+            )
+            sleeper.wait(retry_delay)
+            retry_delay = min(retry_delay * 2, MAX_RETRY_SECONDS)
+            continue
+        retry_delay = POLL_INTERVAL_SECONDS
+        sleeper.wait(POLL_INTERVAL_SECONDS)

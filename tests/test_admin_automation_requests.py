@@ -123,6 +123,102 @@ class AdminAutomationRequestTests(DatabaseTestCase):
         self.assertEqual(sum(item["source"] == "automation" for item in rows), 101)
         self.assertEqual(self.client.get("/api/admin/requests?page=4").get_json()["requests"], [])
 
+    def test_global_search_and_type_filter_paginate_matches_from_both_sources(self):
+        self.automation_history(created_at=0)
+        self.user_history(created_at=1)
+        with storage.db() as connection:
+            connection.executemany(
+                "INSERT INTO request_history (user_id, kind, mbid, name, created_at) "
+                "VALUES (?, 'artist', ?, ?, ?)",
+                [
+                    (self.user_id, f"artist-{i}", "Album Artist" if i < 99 else "Other", i + 2)
+                    for i in range(505)
+                ],
+            )
+
+        def history(**args):
+            response = self.client.get("/api/admin/requests", query_string=args)
+            self.assertEqual(response.status_code, 200)
+            return response.get_json()
+
+        first = history(q="  ALBUM  ")
+        self.assertEqual(first["pagination"], {
+            "page": 1, "pageSize": 100, "total": 101, "totalPages": 2,
+        })
+        self.assertEqual(len(first["requests"]), 100)
+        self.assertEqual(first["requests"][-1]["mbid"], "user-group")
+        second = history(q="album", kind="all", page=2)
+        self.assertEqual(second["pagination"]["total"], 101)
+        self.assertEqual([row["mbid"] for row in second["requests"]], ["automation-group"])
+        beyond = history(q="album", page=3)
+        self.assertEqual(beyond["pagination"]["total"], 101)
+        self.assertEqual(beyond["requests"], [])
+        releases = history(q="album", kind="release-group")
+        self.assertEqual(releases["pagination"]["total"], 2)
+        self.assertEqual([row["source"] for row in releases["requests"]], ["user", "automation"])
+        self.assertEqual(history(q="album", kind="artist")["pagination"]["total"], 99)
+        self.assertEqual(history(kind="artist", page=6)["pagination"]["total"], 505)
+        self.assertEqual(history(q="   ", kind="release-group"), releases)
+        automation = history(q="automation api")
+        self.assertEqual([row["mbid"] for row in automation["requests"]], ["automation-group"])
+        empty = history(q="automation api", kind="artist")
+        self.assertEqual(empty["requests"], [])
+        self.assertEqual(empty["pagination"]["total"], 0)
+        self.assertEqual(empty["pagination"]["totalPages"], 0)
+
+    def test_search_uses_displayed_metadata_and_requester_with_literal_punctuation(self):
+        self.automation_history()
+        self.user_history()
+        with storage.db() as connection:
+            connection.execute(
+                "UPDATE users SET plex_id='hidden-id', plex_username='Léa', "
+                "plex_email='lea@example.test', plex_avatar='hidden-avatar' WHERE id=?",
+                (self.user_id,),
+            )
+            connection.execute("UPDATE request_history SET name='Café 100%_Live'")
+        for query in ("lea", "test-user", "LEA@EXAMPLE.TEST", "cafe", "%_", "user artist album 2026"):
+            with self.subTest(query=query):
+                data = self.client.get("/api/admin/requests", query_string={"q": query}).get_json()
+                self.assertEqual([row["mbid"] for row in data["requests"]], ["user-group"])
+        for query in ("hidden-id", "hidden-avatar", "100__Live", "100% Live"):
+            with self.subTest(query=query):
+                data = self.client.get("/api/admin/requests", query_string={"q": query}).get_json()
+                self.assertEqual(data["requests"], [])
+        data = self.client.get("/api/admin/requests", query_string={"q": "2026-10"}).get_json()
+        self.assertEqual([row["mbid"] for row in data["requests"]], ["automation-group"])
+
+    def test_legacy_search_batches_local_metadata_and_enriches_only_matching_page(self):
+        with storage.db() as connection:
+            connection.executemany(
+                "INSERT INTO request_history (user_id, kind, mbid, name, created_at) "
+                "VALUES (?, 'release-group', ?, 'Legacy', ?)",
+                [(self.user_id, f"group-{i}", i) for i in range(110)],
+            )
+        self.plex.return_value = {"releaseGroupsByMbid": {
+            "group-2": [{"artistName": "Plex Artist", "releaseType": "EP", "year": 2019}],
+        }}
+        with (
+            patch("backend.routes.account.local_release_group_metadata_batch", return_value={
+                "group-1": {"artist_name": "Cached Artist", "release_type": "EP", "release_date": "2023"},
+            }) as metadata,
+            patch("backend.routes.account.anime_theme_links.links_for_release_groups", return_value={}) as links,
+            patch("backend.routes.account.pending_lidarr_search_mbids", return_value=set()) as pending,
+        ):
+            payload = self.client.get("/api/admin/requests", query_string={"q": "artist ep"}).get_json()
+        self.assertEqual([row["artist_name"] for row in payload["requests"]], ["Plex Artist", "Cached Artist"])
+        self.assertEqual(payload["pagination"]["total"], 2)
+        metadata.assert_called_once_with({f"group-{i}" for i in range(110)}, allow_expired=False)
+        links.assert_called_once_with({"group-2", "group-1"})
+        pending.assert_called_once_with(["group-2", "group-1"])
+
+    def test_invalid_global_filters_are_rejected_before_loading_the_library(self):
+        for params in ({"q": "x" * 501}, {"kind": "album"}, {"kind": ""}):
+            with self.subTest(params=params):
+                response = self.client.get("/api/admin/requests", query_string=params)
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("error", response.get_json())
+        self.plex.assert_not_called()
+
     def test_automation_uses_shared_safe_lifecycle_and_plex_badges(self):
         self.automation_history()
         self.downloads.return_value = {

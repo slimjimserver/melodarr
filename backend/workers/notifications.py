@@ -8,26 +8,37 @@ this is the intentional recoverable at-least-once tradeoff.
 import html
 import json
 import logging
+import re
 import secrets
 import smtplib
 import ssl
 import time
-import re
-from email.utils import formataddr
 from email.message import EmailMessage
+from email.utils import formataddr
 from pathlib import Path
 from threading import Event
+
 import requests
 
 if __package__ == "backend.workers":
     from ..artist_follows import ALERT_GRACE_DAYS
     from ..config import VAPID_PRIVATE_KEY_FILE
-    from ..notifications import global_channels, notification_config
+    from ..notifications import (
+        delivery_email,
+        global_channels,
+        notification_config,
+        wants_availability,
+    )
     from ..storage import db
 else:
     from artist_follows import ALERT_GRACE_DAYS
     from config import VAPID_PRIVATE_KEY_FILE
-    from notifications import global_channels, notification_config
+    from notifications import (
+        delivery_email,
+        global_channels,
+        notification_config,
+        wants_availability,
+    )
     from storage import db
 
 
@@ -74,9 +85,8 @@ def claim_due_delivery():
             (token, now + LEASE_SECONDS, now, row["id"], MAX_ATTEMPTS, now, now))
         if not cursor.rowcount:
             return None
-        return connection.execute("""SELECT d.*, e.release_mbid, e.artist_name, e.release_title,
-            e.event_type, e.requester_username, u.username,
-            d.push_endpoint, d.push_p256dh, d.push_auth FROM notification_deliveries d
+        return connection.execute("""SELECT d.*, e.release_mbid, e.artist_mbid, e.artist_name, e.release_title,
+            e.event_type, e.requester_username, u.username FROM notification_deliveries d
             JOIN notification_events e ON e.id=d.event_id
             JOIN users u ON u.id=d.user_id
             WHERE d.id=?""", (row["id"],)).fetchone()
@@ -216,31 +226,59 @@ def complete_delivery(delivery, *, error=None, expired_subscription=False):
             next_attempt_at=?, last_error=?, updated_at=? WHERE id=? AND lease_token=?""",
             ("dead" if terminal else "pending", now if terminal else now + delay, type(error).__name__[:120], now, delivery["id"], delivery["lease_token"]))
         if updated.rowcount and expired_subscription and delivery["subscription_id"]:
-            connection.execute("DELETE FROM web_push_subscriptions WHERE id=? AND user_id=? AND endpoint=?", (delivery["subscription_id"], delivery["user_id"], delivery["push_endpoint"]))
+            # A device can renew its keys while the provider call is in flight.
+            connection.execute("""
+                DELETE FROM web_push_subscriptions
+                WHERE id=? AND user_id=? AND endpoint=? AND p256dh=? AND auth=?
+            """, (delivery["subscription_id"], delivery["user_id"], delivery["push_endpoint"],
+                  delivery["push_p256dh"], delivery["push_auth"]))
 
 
-def _cancel_obsolete_follow_alert(delivery):
-    """Recheck the recipient after an offline period or a delivery retry."""
+def _recipient_eligible(connection, delivery, pref):
+    if not pref["enabled"]:
+        return False
+    if delivery["channel"] == "email":
+        if not delivery["email_target"] or delivery_email(pref) != delivery["email_target"]:
+            return False
+    elif not pref["web_push_enabled"] or not pref["matching_subscription"]:
+        return False
+
+    if delivery["event_type"] == "request":
+        return pref["role"] == "admin" and pref["admin_request_notifications"]
+    if delivery["event_type"] == "availability":
+        return wants_availability(connection, pref, delivery["release_mbid"], delivery["artist_mbid"])
+    if delivery["event_type"] != "followed-release" or not pref["followed_releases"]:
+        return False
+    # A collaboration can still qualify through another followed artist.
+    return connection.execute("""
+        SELECT 1 FROM artist_follows f
+        JOIN followed_artist_releases r ON r.artist_mbid=f.artist_mbid
+        WHERE f.user_id=? AND r.release_mbid=?
+        AND r.earliest_date=r.available_date AND r.available_date BETWEEN date('now', ?) AND date('now')
+        AND date(f.followed_at, 'unixepoch') <= r.release_date
+        AND NOT EXISTS (
+            SELECT 1 FROM notification_mutes m WHERE m.user_id=f.user_id
+            AND ((m.kind='artist' AND lower(m.mbid)=f.artist_mbid) OR (m.kind='release-group' AND lower(m.mbid)=r.release_mbid))
+        ) LIMIT 1
+    """, (delivery["user_id"], delivery["release_mbid"], f"-{ALERT_GRACE_DAYS - 1} days")).fetchone() is not None
+
+
+def _cancel_obsolete_delivery(delivery):
+    """Check the lease and current opt-in together. Never retarget queued content."""
     with db() as connection:
-        eligible = connection.execute("""
-            SELECT 1 FROM user_notification_preferences p
-            JOIN users u ON u.id=p.user_id
-            JOIN artist_follows f ON f.user_id=p.user_id
-            JOIN followed_artist_releases r ON r.artist_mbid=f.artist_mbid
-            WHERE p.user_id=? AND r.release_mbid=? AND p.enabled=1 AND p.followed_releases=1
-            AND r.earliest_date=r.available_date AND r.available_date BETWEEN date('now', ?) AND date('now')
-            AND date(f.followed_at, 'unixepoch') <= r.release_date
-            AND ((?='email' AND p.email_enabled=1 AND trim(coalesce(nullif(p.notification_email,''), u.plex_email))=?)
-                OR (?='web-push' AND p.web_push_enabled=1 AND EXISTS (
-                    SELECT 1 FROM web_push_subscriptions s WHERE s.user_id=p.user_id AND s.id=? AND s.endpoint=?
-                )))
-            AND NOT EXISTS (
-                SELECT 1 FROM notification_mutes m WHERE m.user_id=p.user_id
-                AND ((m.kind='artist' AND lower(m.mbid)=f.artist_mbid) OR (m.kind='release-group' AND lower(m.mbid)=r.release_mbid))
-            ) LIMIT 1
-        """, (delivery["user_id"], delivery["release_mbid"], f"-{ALERT_GRACE_DAYS - 1} days", delivery["channel"], delivery["email_target"],
-              delivery["channel"], delivery["subscription_id"], delivery["push_endpoint"])).fetchone()
-        if eligible:
+        connection.execute("BEGIN IMMEDIATE")
+        pref = connection.execute("""
+            SELECT p.*, u.plex_email, u.role, s.id AS matching_subscription
+            FROM notification_deliveries d
+            JOIN users u ON u.id=d.user_id
+            LEFT JOIN user_notification_preferences p ON p.user_id=d.user_id
+            LEFT JOIN web_push_subscriptions s ON s.id=d.subscription_id AND s.user_id=d.user_id
+                AND s.endpoint=d.push_endpoint AND s.p256dh=d.push_p256dh AND s.auth=d.push_auth
+            WHERE d.id=? AND d.lease_token=? AND d.status='leased' AND d.lease_until>?
+        """, (delivery["id"], delivery["lease_token"], time.time())).fetchone()
+        if pref is None:
+            return True  # Already removed, expired or reclaimed by another worker.
+        if _recipient_eligible(connection, delivery, pref):
             return False
         connection.execute("""
             DELETE FROM notification_deliveries WHERE id=? AND lease_token=?
@@ -255,7 +293,7 @@ def process_one():
     if not _channel_enabled(delivery["channel"]):
         pause_delivery(delivery)
         return False
-    if delivery["event_type"] == "followed-release" and _cancel_obsolete_follow_alert(delivery):
+    if _cancel_obsolete_delivery(delivery):
         return True
     try:
         if delivery["channel"] == "email":

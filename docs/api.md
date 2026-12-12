@@ -311,6 +311,19 @@ no user-profile link. Their entry IDs use `automation:<audit-id>` so they cannot
 collide with the existing numeric user-history IDs. This view remains restricted
 to signed-in administrators; the automation key does not grant admin access.
 
+Administrators can filter the combined history before pagination. For example,
+`GET /api/admin/requests?q=Automation%20API&kind=release-group&page=1` returns
+the first page of matching release requests. Each page holds up to 100 entries.
+`pagination.total` and `pagination.totalPages` describe all matches across both
+sources. Pages start at 1.
+
+The optional `kind` filter accepts `all` (the default), `artist`, or
+`release-group`. The optional `q` filter matches a literal substring of the
+music title, artist, release type or date, requester name, local username, or
+Plex email. It ignores case and accents. A blank query clears the text filter.
+Invalid page numbers, unknown kinds, and queries over 500 characters return
+HTTP 400.
+
 Enabled administrator request notifications label the requester **Automation
 API** and can reach every opted-in admin. There is no machine recipient for
 personal "requested music available" alerts; existing general new-music alerts
@@ -320,6 +333,12 @@ audit, or request notifications. A later UI user attaches to an automation
 acquisition, and automation can attach to a user's acquisition. Automation
 associations keep pending work alive after user deletion and across restarts.
 Already-READY POSTs perform no acquisition/requester/audit writes, as before.
+
+Before sending or retrying a queued alert, Melodarr checks the recipient's
+current preferences and the saved email address or Web Push subscription.
+It discards an alert if the destination changed or the recipient no longer
+qualifies. Request alerts also require the recipient to still be an administrator.
+Disabling a delivery channel for the whole instance pauses that channel's queue.
 
 Neither the key nor requester identities are included in recording/search
 responses; only the existing lifecycle fields and compact target snapshots are

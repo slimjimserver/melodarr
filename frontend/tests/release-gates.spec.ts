@@ -18,6 +18,47 @@ async function openProposalReview(page: import("@playwright/test").Page) {
   await summary.click();
 }
 
+for (const pending of [false, true]) {
+  test(`account switching clears a ${pending ? "pending" : "completed"} Discover search`, async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/search?*", async route => {
+      if (pending) await gate;
+      await route.fulfill({ json: { type: "track", source: "local", results: [{
+        id: "fixture-album", name: "Fixture Album", matchedTrack: "First listener's song",
+      }] } });
+    });
+    await page.goto("/");
+    await signIn(page, "ada");
+    await expect(page.locator("#followed-release-message")).toContainText("Find an artist");
+    await page.locator("#search-type").selectOption("track");
+    const input = page.locator("#search-input");
+    const search = page.waitForRequest("**/api/search?*");
+    await input.fill("First listener's song");
+    await input.press("Enter");
+    await search;
+    if (pending) {
+      await expect(page.locator("#results")).toHaveAttribute("aria-busy", "true");
+    } else {
+      await expect(page.locator("#search-message")).toHaveText("1 match found");
+      await expect(page.locator("#search-musicbrainz")).toBeVisible();
+    }
+    await page.locator("#logout").click();
+    await signIn(page, "bea");
+    release();
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue("");
+    await expect(input).toHaveAccessibleName("Search artists");
+    await expect(page.locator("#search-type")).toHaveValue("artist");
+    await expect(page.locator("#search-submit")).toBeDisabled();
+    await expect(page.locator("#search-form")).not.toHaveClass(/searching/);
+    await expect(page.locator("#search-message")).toBeEmpty();
+    await expect(page.locator("#search-musicbrainz")).toBeHidden();
+    await expect(page.locator("#results")).not.toHaveAttribute("aria-busy", "true");
+    await expect(page.locator("#results")).toBeEmpty();
+  });
+}
+
 test("account switching refetches anime detail without leaking prior proposals", async ({ page }) => {
   await page.goto("/anime/switching-anime");
   await signIn(page, "ada");

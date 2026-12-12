@@ -4579,7 +4579,6 @@ import { createArtistFollows } from "./followed-artists";
   const searchInput = $<HTMLInputElement>("#search-input");
   const searchSubmit = $<HTMLButtonElement>("#search-submit");
   const searchMusicBrainz = $<HTMLButtonElement>("#search-musicbrainz");
-  let activeSearchType = searchType.value;
   let searchTypePointerActive = false;
 
   function updateSearchSubmitState() {
@@ -4597,7 +4596,24 @@ import { createArtistFollows } from "./followed-artists";
     updateSearchSubmitState();
   }
 
-  applySearchMode(activeSearchType);
+  applySearchMode(searchType.value);
+
+  function resetSearch() {
+    searchRequestVersion += 1;
+    clearTimeout(searchDebounce);
+    searchAbort?.abort();
+    searchAbort = undefined;
+    searchTypePointerActive = false;
+    $("#search-form").classList.remove("searching");
+    $("#search-form").reset();
+    applySearchMode(searchType.value);
+    $("#search-message").textContent = "";
+    $("#results").replaceChildren();
+    $("#results").removeAttribute("aria-busy");
+    $("#results").setAttribute("aria-label", "Search results");
+    searchMusicBrainz.hidden = true;
+    searchMusicBrainz.disabled = false;
+  }
 
   const searchResultPageSize = 25;
 
@@ -4691,7 +4707,6 @@ import { createArtistFollows } from "./followed-artists";
 
   searchType.addEventListener("change", (event) => {
     const type = (event.target as HTMLSelectElement).value;
-    activeSearchType = type;
     searchRequestVersion += 1;
     searchAbort?.abort();
     searchAbort = undefined;
@@ -4992,18 +5007,11 @@ import { createArtistFollows } from "./followed-artists";
     $("#recommendation-preferences").replaceChildren();
     recommendationFeedback.clear();
     clearRecommendationObservers();
-    searchRequestVersion += 1;
     recommendationAbort?.abort();
-    searchAbort?.abort();
     clearTimeout(recommendationPoll);
-    clearTimeout(searchDebounce);
+    resetSearch();
     invalidateAuthenticatedDetailState();
     $("#recommendation-results").replaceChildren();
-    $("#results").replaceChildren();
-    searchMusicBrainz.hidden = true;
-    searchMusicBrainz.disabled = false;
-    $("#results").removeAttribute("aria-busy");
-    $("#results").setAttribute("aria-label", "Search results");
   });
 
   $("#back-to-search").addEventListener("click", () => {
@@ -5039,25 +5047,13 @@ import { createArtistFollows } from "./followed-artists";
     currentDetailData = undefined;
     stopDetailAvailability();
     detailHistory.length = 0;
-    searchRequestVersion += 1;
-    clearTimeout(searchDebounce);
-    searchAbort?.abort();
-    $("#search-form").classList.remove("searching");
-    $("#search-form").reset();
-    activeSearchType = "artist";
-    applySearchMode(activeSearchType);
-    $("#search-message").textContent = "";
-    $("#results").replaceChildren();
-    searchMusicBrainz.hidden = true;
-    searchMusicBrainz.disabled = false;
-    $("#results").removeAttribute("aria-busy");
-    $("#results").setAttribute("aria-label", "Search results");
+    resetSearch();
     // Recommendation cards remain current through their own refresh events.
     // Keeping them mounted avoids refetching every thumbnail on navigation.
   });
 
   function showDetailFromLocation() {
-    const match = window.location.pathname.match(/^\/(artists|albums|releases|anime|series)\/([^/]+)$/);
+    const match = window.location.pathname.match(/^\/(artists|albums|releases|anime|series)\/([^/]+)\/?$/);
     if (!match) return false;
     const routes: Record<string, DetailKind> = {
       artists: "artist",
@@ -5088,7 +5084,7 @@ import { createArtistFollows } from "./followed-artists";
   }
 
   window.addEventListener("popstate", () => {
-    if (showDetailFromLocation()) return;
+    if (currentUser && discoverySession === currentUser && showDetailFromLocation()) return;
     invalidateDetailNavigation();
     currentDetail = null;
     currentDetailData = undefined;
@@ -5100,7 +5096,8 @@ import { createArtistFollows } from "./followed-artists";
     const detail = (event as CustomEvent<{ kind: DetailKind; id: string }>).detail;
     if (detail?.kind && detail?.id) showDetail(detail.kind, detail.id);
   });
-  showDetailFromLocation();
+  // Initial bookmarks are restored by applyCurrentUser's popstate after authentication.
+  window.addEventListener("melodarr-restore-detail", showDetailFromLocation);
 
   const backToTop = $("#back-to-top");
   backToTop.addEventListener("click", () => window.scrollTo({
