@@ -1022,10 +1022,13 @@ def init_db():
             "ON users(plex_id) WHERE plex_id IS NOT NULL"
         )
         if __package__:
+            from .artist_follows import migrate as migrate_follows
             from .room_storage import migrate as migrate_rooms
         else:
+            from artist_follows import migrate as migrate_follows
             from room_storage import migrate as migrate_rooms
         migrate_rooms(connection)
+        migrate_follows(connection)
         plex_flow_schema = connection.execute(
             "SELECT sql FROM sqlite_master "
             "WHERE type = 'table' AND name = 'plex_auth_flows'"
@@ -1138,6 +1141,7 @@ def init_db():
                 web_push_enabled INTEGER NOT NULL DEFAULT 0 CHECK(web_push_enabled IN (0, 1)),
                 requested_available INTEGER NOT NULL DEFAULT 1 CHECK(requested_available IN (0, 1)),
                 all_new_music INTEGER NOT NULL DEFAULT 0 CHECK(all_new_music IN (0, 1)),
+                followed_releases INTEGER NOT NULL DEFAULT 0 CHECK(followed_releases IN (0, 1)),
                 admin_request_notifications INTEGER NOT NULL DEFAULT 1
                     CHECK(admin_request_notifications IN (0, 1)),
                 updated_at REAL NOT NULL
@@ -1154,6 +1158,11 @@ def init_db():
                 "ALTER TABLE user_notification_preferences ADD COLUMN "
                 "admin_request_notifications INTEGER NOT NULL DEFAULT 1 "
                 "CHECK(admin_request_notifications IN (0, 1))"
+            )
+        if "followed_releases" not in preference_columns:
+            connection.execute(
+                "ALTER TABLE user_notification_preferences ADD COLUMN "
+                "followed_releases INTEGER NOT NULL DEFAULT 0 CHECK(followed_releases IN (0, 1))"
             )
         connection.execute("""
             CREATE TABLE IF NOT EXISTS web_push_subscriptions (

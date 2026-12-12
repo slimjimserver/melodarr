@@ -300,10 +300,54 @@ h1 em { font-style: normal; }
 .results { display: grid; max-width: var(--content-narrow); gap: 10px; }
 .search-show-more { justify-self: start; margin-top: 8px; }
 .search-musicbrainz { margin-top: 12px; }
-.recommendations { width: min(1400px, calc(100vw - 56px)); max-width: none; margin-top: 56px; margin-left: 50%; border-top: 1px solid var(--border); padding-top: 28px; transform: translateX(-50%); }
+.recommendations, .followed-releases { width: min(1400px, calc(100vw - 56px)); max-width: none; margin-top: 56px; margin-left: 50%; border-top: 1px solid var(--border); padding-top: 28px; transform: translateX(-50%); }
 .recommendations-heading { display: flex; align-items: end; justify-content: space-between; gap: 20px; }
 .recommendations-heading .eyebrow { margin-bottom: 8px; }
 .recommendations-heading h2 { margin: 0; font-size: 27px; letter-spacing: -.04em; }
+.followed-releases { margin-top: 40px; padding-top: 24px; }
+.followed-heading, .followed-artists li, .followed-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; }
+.followed-heading { flex-wrap: wrap; }
+.followed-heading h2 { margin: 0; font-size: clamp(21px, 3vw, 27px); letter-spacing: -.04em; }
+.followed-tools, .followed-release-controls { display: flex; align-items: center; gap: 8px; }
+.followed-tools { flex-wrap: wrap; gap: 8px 16px; }
+.followed-release-controls button { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border-radius: 50%; color: var(--foreground); }
+.followed-release-controls button::before { content: ""; width: 9px; height: 9px; border-top: 2px solid currentColor; border-right: 2px solid currentColor; transform: translateX(-2px) rotate(45deg); }
+#followed-previous::before { transform: translateX(2px) rotate(-135deg); }
+.followed-release-controls button:disabled { opacity: .4; cursor: default; transform: none; }
+.followed-message { margin: 8px 0 16px; color: var(--foreground-muted); font-size: 14px; line-height: 1.6; }
+.followed-message:empty, .followed-pagination:empty { display: none; }
+.recommendation-carousel.followed-release-list {
+  --recommendation-art-size: clamp(168px, 16vw, 210px);
+  margin-inline: 0;
+  padding: 4px 3px 14px;
+  scroll-padding-inline: 3px;
+  scroll-behavior: smooth;
+}
+.followed-release-list .followed-release-card { min-width: 0; grid-template-rows: 1fr auto; cursor: default; gap: 12px; }
+.followed-release-card .recommendation-open { align-content: start; gap: 11px; }
+.followed-release-info { display: grid; min-width: 0; gap: 4px; font-size: 13px; line-height: 1.4; color: var(--foreground-muted); }
+.followed-release-info h3 { margin: 0; color: var(--foreground); font-size: 15px; letter-spacing: -.02em; }
+.followed-release-info :is(h3, span) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.followed-release-date { font-size: 12px; }
+.followed-release-card :is(.followed-release-action, .followed-release-state) { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 5px 6px; text-decoration: none; min-height: 44px; font-size: 12px; text-align: center; font-weight: 600; }
+.followed-release-card :focus-visible { outline-offset: -2px; }
+.followed-release-action img { width: 14px; height: 14px; }
+.followed-release-state { color: var(--foreground-muted); }
+.followed-pagination { justify-content: flex-start; margin-top: 14px; font-size: 13px; color: var(--foreground-muted); }
+.followed-text-action { min-height: 44px; border: 0; background: transparent; padding: 0 2px; color: var(--accent-bright); font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.followed-artists { margin: 14px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
+.followed-artists h3 { margin: 0 0 8px; font-size: 16px; }
+.followed-artists ul { list-style: none; padding: 0; margin: 0; }
+.followed-artists li { border-top: 1px solid var(--border); padding: 6px 0; }
+.followed-artists li a { display: inline-flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; min-width: 0; }
+.followed-artists li > div { min-width: 0; }
+.followed-artists small { display: block; color: var(--foreground-muted); }
+.detail-actions .artist-follow { min-height: 44px; min-width: 108px; }
+.detail-actions .artist-follow[aria-pressed="true"] { color: var(--accent-bright); border-color: var(--accent); }
+@media (max-width: 700px) {
+  .followed-tools { width: 100%; justify-content: space-between; gap: 8px; }
+  .recommendation-carousel.followed-release-list { --recommendation-art-size: clamp(145px, 41vw, 176px); }
+}
 .recommendation-row { min-width: 0; margin-top: 30px; content-visibility: auto; contain-intrinsic-size: auto 270px; }
 .recommendation-row h3 { margin: 0 0 12px; font-size: 17px; letter-spacing: -.02em; }
 .recommendation-carousel { --recommendation-art-size: 154px; display: flex; width: 100%; max-width: 100%; gap: 13px; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 14px; scroll-snap-type: x proximity; scrollbar-color: var(--border-hover) transparent; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x pan-y pinch-zoom; }
@@ -951,7 +995,7 @@ details summary { margin-bottom: 17px; color: var(--accent-bright); cursor: poin
 
   /* Carousels run to the viewport edge so the last card is not clipped by the
      page gutter, while their first card stays aligned with the heading. */
-  .recommendations { width: 100%; margin-left: 0; transform: none; }
+  .recommendations, .followed-releases { width: 100%; margin-left: 0; transform: none; }
   .recommendation-carousel { margin: 0 -16px; padding-right: 16px; padding-left: 16px; scroll-padding-left: 16px; }
   .recommendation-carousel { --recommendation-art-size: 132px; }
   .detail-heading { gap: 22px; }

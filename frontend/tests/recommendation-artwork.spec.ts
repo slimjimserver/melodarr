@@ -152,7 +152,11 @@ for (const width of [1280, 390]) {
       await expect(cards).toHaveCount(3);
       await cards.first().scrollIntoViewIfNeeded();
       await page.mouse.move(0, 0);
-      await expect(cards.first().locator(".recommendation-art")).toHaveCSS("transform", "none");
+      // Scrolling a new panel under the pointer can hover any of its cards.
+      // Compare resting geometry only once every hover transform has finished.
+      for (const frame of await cards.locator(".recommendation-art").all()) {
+        await expect(frame).toHaveCSS("transform", "none");
+      }
       await expect.poll(() => artwork.length).toBe(2);
       const before = await expectAligned(cards, 64);
       await releaseArtwork(artwork);

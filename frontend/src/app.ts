@@ -1858,7 +1858,8 @@ function setupNavigation() {
           </fieldset>
           <fieldset class="notification-preference-card">
             <legend>Music Notifications</legend>
-            <label>Music Notifications<select name="musicNotifications"><option value="requested">Requested Music</option><option value="all">All Music</option></select></label>
+            <label>When music becomes available in your library<select name="musicNotifications"><option value="requested">Requested Music</option><option value="all">All Music</option><option value="none">Off</option></select></label>
+            <label class="notification-toggle"><input name="followedReleases" type="checkbox"><span><strong>New releases from followed artists</strong><small>Alert me when an artist I follow releases an album, EP, or single.</small></span></label>
           </fieldset>
           ${user.role === "admin" ? `<fieldset class="notification-preference-card admin-request-notifications">
             <legend>Administrator alerts</legend>
@@ -1873,10 +1874,10 @@ function setupNavigation() {
           </fieldset>
           <div class="form-actions"><p class="form-message" aria-live="polite"></p><button>Save notification preferences</button></div>`;
         const input = (name: string) => requiredDescendant<HTMLInputElement>(form, `[name="${name}"]`);
-        ["enabled", "emailEnabled", "webPushEnabled"].forEach((name) => { input(name).checked = Boolean(prefs[name]); });
+        ["enabled", "emailEnabled", "webPushEnabled", "followedReleases"].forEach((name) => { input(name).checked = Boolean(prefs[name]); });
         if (user.role === "admin") input("adminRequestNotifications").checked = Boolean(prefs.adminRequestNotifications);
         const musicNotifications = requiredDescendant<HTMLSelectElement>(form, '[name="musicNotifications"]');
-        musicNotifications.value = prefs.allNewMusic ? "all" : "requested";
+        musicNotifications.value = prefs.allNewMusic ? "all" : prefs.requestedAvailable === false ? "none" : "requested";
         input("notificationEmail").value = prefs.notificationEmail || "";
         const plexDerivedEmail = prefs.notificationEmailSource === "plex" ? String(prefs.notificationEmail || "") : "";
         const formMessage = requiredDescendant<HTMLElement>(form, ".form-message");
@@ -1885,9 +1886,11 @@ function setupNavigation() {
         const permission = "Notification" in window ? Notification.permission : "unsupported";
         pushState.textContent = `Email ${prefs.global?.emailAvailable ? "is available" : "is not configured"}. Web Push: ${prefs.global?.webPushAvailable ? permission : "not configured"}.`;
         pushButton.disabled = !prefs.global?.webPushAvailable || !("serviceWorker" in navigator) || !window.isSecureContext;
-        const musicPreferencePayload = () => musicNotifications.value === "all"
-          ? { requestedAvailable: false, allNewMusic: true }
-          : { requestedAvailable: true, allNewMusic: false };
+        const musicPreferencePayload = () => ({
+          followedReleases: input("followedReleases").checked,
+          requestedAvailable: musicNotifications.value === "requested",
+          allNewMusic: musicNotifications.value === "all",
+        });
         const adminRequestPreferencePayload = () => user.role === "admin"
           ? { adminRequestNotifications: input("adminRequestNotifications").checked }
           : {};

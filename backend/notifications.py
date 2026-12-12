@@ -312,6 +312,7 @@ def user_preferences(user):
     return {"enabled": bool(row.get("enabled", 0)), "emailEnabled": bool(row.get("email_enabled", 0)),
             "webPushEnabled": bool(row.get("web_push_enabled", 0)), "requestedAvailable": bool(row.get("requested_available", 1)),
             "allNewMusic": bool(row.get("all_new_music", 0)),
+            "followedReleases": bool(row.get("followed_releases", 0)),
             "adminRequestNotifications": bool(
                 user["role"] == "admin"
                 and row.get("admin_request_notifications", 1)
@@ -336,7 +337,7 @@ def save_user_preferences(user, values):
     flags = {key: _bool(values, key) for key in ("enabled", "emailEnabled", "webPushEnabled", "requestedAvailable", "allNewMusic")}
     with db() as connection:
         existing = connection.execute(
-            "SELECT admin_request_notifications "
+            "SELECT admin_request_notifications, followed_releases "
             "FROM user_notification_preferences WHERE user_id=?",
             (user["id"],),
         ).fetchone()
@@ -354,25 +355,87 @@ def save_user_preferences(user, values):
             if user["role"] == "admin"
             else existing_request_preference
         )
+        followed_releases = _bool(values, "followedReleases", bool(existing and existing["followed_releases"]))
         connection.execute("""INSERT INTO user_notification_preferences
             (user_id, notification_email, enabled, email_enabled, web_push_enabled,
              requested_available, all_new_music, admin_request_notifications,
-             updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             followed_releases, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET notification_email=excluded.notification_email, enabled=excluded.enabled,
             email_enabled=excluded.email_enabled, web_push_enabled=excluded.web_push_enabled,
             requested_available=excluded.requested_available,
             all_new_music=excluded.all_new_music,
             admin_request_notifications=excluded.admin_request_notifications,
+            followed_releases=excluded.followed_releases,
             updated_at=excluded.updated_at""",
             (
                 user["id"],
                 email or None,
                 *(int(flags[key]) for key in flags),
                 int(admin_request_notifications),
+                int(followed_releases),
                 time.time(),
             ))
     return user_preferences(user)
+
+
+def _queue_deliveries(connection, event_id, pref, email_on, push_on, due, now):
+    """Store one target snapshot per enabled recipient/channel for this event."""
+    count = 0
+    if email_on and pref["email_enabled"]:
+        target = str(pref["notification_email"] or pref["plex_email"] or "").strip()
+        if valid_email(target):
+            count += connection.execute("""
+                INSERT OR IGNORE INTO notification_deliveries
+                    (event_id,user_id,channel,email_target,status,attempts,next_attempt_at,created_at,updated_at)
+                VALUES (?,?,'email',?,'pending',0,?,?,?)
+            """, (event_id, pref["user_id"], target, due, now, now)).rowcount
+    if push_on and pref["web_push_enabled"]:
+        count += connection.execute("""
+            INSERT OR IGNORE INTO notification_deliveries
+                (event_id,user_id,channel,subscription_id,push_endpoint,push_p256dh,push_auth,
+                 status,attempts,next_attempt_at,created_at,updated_at)
+            SELECT ?,user_id,'web-push',id,endpoint,p256dh,auth,'pending',0,?,?,?
+            FROM web_push_subscriptions WHERE user_id=?
+        """, (event_id, due, now, now, pref["user_id"])).rowcount
+    return count
+
+
+def queue_followed_releases(connection, artist_mbid, artist_name, releases, now):
+    """Commit opt-in alerts in the same transaction as a successful catalog refresh."""
+    if not releases:
+        return
+    master, email_on, push_on = global_channels()
+    if not master or not (email_on or push_on):
+        return
+    for release in releases:
+        release_mbid = release["id"]
+        preferences = connection.execute("""
+            SELECT p.*, u.plex_email FROM artist_follows f
+            JOIN user_notification_preferences p ON p.user_id=f.user_id
+            JOIN users u ON u.id=f.user_id
+            WHERE f.artist_mbid=? AND p.enabled=1 AND p.followed_releases=1
+            AND date(f.followed_at, 'unixepoch') <= ?
+            AND NOT EXISTS (
+                SELECT 1 FROM notification_mutes m WHERE m.user_id=f.user_id
+                AND ((m.kind='release-group' AND lower(m.mbid)=?) OR (m.kind='artist' AND lower(m.mbid)=?))
+            )
+        """, (artist_mbid, release["date"], release_mbid, artist_mbid)).fetchall()
+        if not preferences:
+            continue
+        # Generation zero is the catalog release itself. Availability transitions
+        # count upwards from one, and administrator request events count downwards.
+        connection.execute("""
+            INSERT OR IGNORE INTO notification_events
+                (release_mbid,generation,artist_mbid,artist_name,release_title,event_type,created_at)
+            VALUES (?,0,?,?,?,'followed-release',?)
+        """, (release_mbid, artist_mbid, _snapshot_text(release.get("artist") or artist_name),
+              _snapshot_text(release["name"]), now))
+        event_id = connection.execute("""
+            SELECT id FROM notification_events WHERE release_mbid=? AND generation=0
+        """, (release_mbid,)).fetchone()["id"]
+        for pref in preferences:
+            _queue_deliveries(connection, event_id, pref, email_on, push_on, now, now)
 
 
 def queue_admin_request(
@@ -442,45 +505,7 @@ def queue_admin_request(
         event_id = event.lastrowid
         deliveries = 0
         for pref in preferences:
-            if email_on and pref["email_enabled"]:
-                target = str(
-                    pref["notification_email"] or pref["plex_email"] or ""
-                ).strip()
-                if valid_email(target):
-                    connection.execute(
-                        """INSERT OR IGNORE INTO notification_deliveries
-                        (event_id,user_id,channel,email_target,status,attempts,
-                         next_attempt_at,created_at,updated_at)
-                        VALUES (?,?,'email',?,'pending',0,?,?,?)""",
-                        (event_id, pref["user_id"], target, now, now, now),
-                    )
-                    deliveries += 1
-            if push_on and pref["web_push_enabled"]:
-                subscriptions = connection.execute(
-                    "SELECT id, endpoint, p256dh, auth "
-                    "FROM web_push_subscriptions WHERE user_id=?",
-                    (pref["user_id"],),
-                ).fetchall()
-                for subscription in subscriptions:
-                    connection.execute(
-                        """INSERT OR IGNORE INTO notification_deliveries
-                        (event_id,user_id,channel,subscription_id,push_endpoint,
-                         push_p256dh,push_auth,status,attempts,next_attempt_at,
-                         created_at,updated_at)
-                        VALUES (?,?,'web-push',?,?,?,?, 'pending',0,?,?,?)""",
-                        (
-                            event_id,
-                            pref["user_id"],
-                            subscription["id"],
-                            subscription["endpoint"],
-                            subscription["p256dh"],
-                            subscription["auth"],
-                            now,
-                            now,
-                            now,
-                        ),
-                    )
-                    deliveries += 1
+            deliveries += _queue_deliveries(connection, event_id, pref, email_on, push_on, now, now)
         if not deliveries:
             connection.execute(
                 "DELETE FROM notification_events WHERE id=?", (event_id,)
@@ -537,13 +562,6 @@ def observe_availability(albums):
                 muted = connection.execute("SELECT 1 FROM notification_mutes WHERE user_id=? AND ((kind='release-group' AND lower(mbid)=lower(?)) OR (kind='artist' AND lower(mbid)=lower(?))) LIMIT 1", (pref["user_id"], release_mbid, artist_mbid)).fetchone()
                 if muted:
                     continue
-                if email_on and pref["email_enabled"]:
-                    target = str(pref["notification_email"] or pref["plex_email"] or "").strip()
-                    if valid_email(target):
-                        connection.execute("INSERT OR IGNORE INTO notification_deliveries (event_id,user_id,channel,email_target,status,attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'email',?,'pending',0,?,?,?)", (event_id, pref["user_id"], target, available_at, now, now))
-                if push_on and pref["web_push_enabled"]:
-                    subscriptions = connection.execute("SELECT id, endpoint, p256dh, auth FROM web_push_subscriptions WHERE user_id=?", (pref["user_id"],)).fetchall()
-                    for subscription in subscriptions:
-                        connection.execute("INSERT OR IGNORE INTO notification_deliveries (event_id,user_id,channel,subscription_id,push_endpoint,push_p256dh,push_auth,status,attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'web-push',?,?,?,?, 'pending',0,?,?,?)", (event_id, pref["user_id"], subscription["id"], subscription["endpoint"], subscription["p256dh"], subscription["auth"], available_at, now, now))
+                _queue_deliveries(connection, event_id, pref, email_on, push_on, available_at, now)
             events += 1
     return events

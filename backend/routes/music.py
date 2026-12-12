@@ -450,13 +450,12 @@ def _requested_release_group_ids():
     ))[:50]
 
 
-def _release_group_availability(release_group_ids, *, include_plex_releases=False):
+def _release_group_availability(release_group_ids, *, include_plex_releases=False, lidarr_groups=None):
     plex_groups = (
         _plex_release_group_inventory() if release_group_ids else {}
     )
-    lidarr_groups = (
-        lidarr.cached_library_availability() if release_group_ids else {}
-    )
+    if lidarr_groups is None:
+        lidarr_groups = lidarr.cached_library_availability() if release_group_ids else {}
     downloads = _download_snapshot() if release_group_ids else {}
     pending = pending_lidarr_search_mbids(release_group_ids)
     result = {}

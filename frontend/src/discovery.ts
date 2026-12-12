@@ -1,3 +1,5 @@
+import { createArtistFollows } from "./followed-artists";
+
 (() => {
   type DetailKind = "artist" | "release-group" | "release" | "anime" | "series";
   type DetailReference = { kind: DetailKind; id: string };
@@ -91,6 +93,25 @@
   let recommendationObserver: IntersectionObserver | undefined;
   const recommendationFeedback = new Map<string, string>();
   const recommendationVisibilityTimers = new Map<Element, ReturnType<typeof setTimeout>>();
+  const artistFollows = createArtistFollows({
+    releaseCard: followedReleaseCard,
+    artistLink: (artist) => {
+      const link = document.createElement("a");
+      link.className = "artist-detail-link";
+      link.href = detailPath("artist", artist.id);
+      link.textContent = artist.name;
+      interceptInternalLink(link, () => showDetail("artist", artist.id));
+      return link;
+    },
+    findArtists: () => {
+      if (searchType.value !== "artist") {
+        searchType.value = "artist";
+        searchType.dispatchEvent(new Event("change"));
+      }
+      searchInput.focus();
+      searchInput.select();
+    },
+  });
 
   function clearRecommendationObservers() {
     recommendationObserver?.disconnect();
@@ -371,6 +392,7 @@
     });
     resetPageScroll();
     $("#main-content").focus();
+    artistFollows.onView();
   }
 
   function createCard(title: string, description: string, onClick?: () => void, coverArt = "", detailKind?: DetailKind, detailId = "") {
@@ -1361,6 +1383,7 @@
       button.textContent = result.alreadyExists
         ? "Available"
         : (result.pending ? "Queued" : "Requested");
+      artistFollows.requestChanged();
       if (
         currentDetail?.kind === "release-group"
         && currentDetail.id === releaseGroup.id
@@ -1442,13 +1465,7 @@
     return card;
   }
 
-  function createRecommendationCarouselCard(
-    item: JsonObject,
-    kind: "artist" | "release-group",
-    messageElement: Element = $("#recommendations-message"),
-  ) {
-    const card = document.createElement("article");
-    card.className = "recommendation-card";
+  function createCarouselArtwork(item: JsonObject) {
     const artwork = document.createElement("div");
     artwork.className = "recommendation-art";
     const fallback = document.createElement("div");
@@ -1470,6 +1487,17 @@
     } else {
       artwork.append(fallback);
     }
+    return artwork;
+  }
+
+  function createRecommendationCarouselCard(
+    item: JsonObject,
+    kind: "artist" | "release-group",
+    messageElement: Element = $("#recommendations-message"),
+  ) {
+    const card = document.createElement("article");
+    card.className = "recommendation-card";
+    const artwork = createCarouselArtwork(item);
     const personalized = Boolean(item.personalized);
     if (personalized) {
       card.dataset.personalRecommendation = "true";
@@ -2144,6 +2172,61 @@
     }
     content.classList.add("release-card-content");
     card.querySelector(".artist-info p")!.classList.add("release-group-metadata");
+    return card;
+  }
+
+  function followedReleaseCard(group: JsonObject) {
+    const card = document.createElement("article");
+    card.className = "recommendation-card followed-release-card";
+    const title = document.createElement("h3");
+    title.textContent = releaseGroupDisplayTitle(group);
+    const artist = document.createElement("span");
+    artist.textContent = group.artist;
+    const open = document.createElement("a");
+    open.className = "recommendation-open";
+    open.href = detailPath("release-group", group.id);
+    open.setAttribute("aria-label", `Open details for ${title.textContent}`);
+    open.title = `${title.textContent} — ${group.artist}`;
+    interceptInternalLink(open, () => showDetail("release-group", group.id));
+    addDetailPrefetch(open, "release-group", group.id);
+    const date = document.createElement("time");
+    date.dateTime = group.date;
+    // Midnight UTC keeps release days stable when a browser is west of Greenwich.
+    const parsed = new Date(group.date);
+    date.textContent = /^\d{4}-\d{2}-\d{2}$/.test(group.date) && !Number.isNaN(parsed.getTime())
+      ? parsed.toLocaleDateString(undefined, { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })
+      : group.date;
+    const meta = document.createElement("span");
+    meta.className = "followed-release-date";
+    meta.append(date, ` · ${group.type}`);
+    const info = document.createElement("div");
+    info.className = "followed-release-info";
+    info.append(title, artist, meta);
+    open.append(createCarouselArtwork(group), info);
+    card.append(open);
+    if (group.plexUrl) {
+      const destination = mobilePlexDestination(group.plexUrl, group.plexampUrl);
+      const link = createServiceIconLink(destination.url, "/icons/plex.svg", destination.label,
+        "outline followed-release-action", destination.openInNewTab);
+      link.append(destination.label);
+      card.append(link);
+    } else if (group.availability === "missing" || group.availability === "partial") {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "outline followed-release-action";
+      button.textContent = group.availability === "partial" ? "Request missing tracks" : "Request";
+      button.addEventListener("click", () => requestReleaseGroup({ id: group.id, button }));
+      card.append(button);
+    } else {
+      const status = document.createElement("span");
+      status.className = "followed-release-state";
+      const labels: Record<string, string> = {
+        downloading: requestStatusLabel(group), queued: "Queued", requested: "Requested",
+        available: group.availableInPlex ? "In Plex" : "Available",
+      };
+      status.textContent = labels[group.availability] || "View details";
+      card.append(status);
+    }
     return card;
   }
 
@@ -4392,7 +4475,7 @@
       });
       const actions = document.createElement("div");
       actions.className = "detail-actions";
-      if (!data.libraryOnly) actions.append(requestButton);
+      if (!data.libraryOnly) actions.append(artistFollows.artistButton({ id: data.id, name: data.name }), requestButton);
       actions.append(refreshButton);
       results.append(actions);
 
@@ -4886,8 +4969,11 @@
 
   window.addEventListener("melodarr-authenticated", () => {
     invalidateAuthenticatedDetailState();
+    artistFollows.reset();
+    artistFollows.onView();
     loadRecommendations($("#load-recommendations"));
   });
+  window.addEventListener("melodarr-view-changed", () => artistFollows.onView());
   window.addEventListener("melodarr-recommendations-changed", () => loadRecommendations($("#load-recommendations")));
   window.addEventListener("melodarr-lidarr-settings-changed", () => {
     lidarrExternalUrlVersion += 1;
@@ -4895,6 +4981,7 @@
     lidarrExternalUrlRequest = undefined;
   });
   window.addEventListener("melodarr-signed-out", () => {
+    artistFollows.reset();
     recommendationRequestVersion += 1;
     recommendationWaitingAfter = undefined;
     recommendationRefreshedAt = 0;

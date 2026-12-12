@@ -227,8 +227,13 @@ class ApplicationFactoryTests(DatabaseTestCase):
             for method in rule.methods
             if method not in {"HEAD", "OPTIONS"}
         }
-        self.assertEqual(len(rules), 137)
-        self.assertEqual(len(route_methods), 137)
+        self.assertEqual(len(rules), 142)
+        self.assertEqual(len(route_methods), 142)
+        self.assertTrue({
+            ("/api/me/followed-artists/<mbid>", method) for method in ("GET", "PUT", "DELETE")
+        } <= route_methods)
+        self.assertIn(("/api/me/followed-artists", "GET"), route_methods)
+        self.assertIn(("/api/me/new-releases", "GET"), route_methods)
         self.assertIn(("/api/rooms/sessions", "GET"), route_methods)
         self.assertIn(("/api/rooms/<code>/diagnostics", "GET"), route_methods)
         self.assertIn(("/api/rooms/<code>/plex-artwork/<cache_key>", "GET"), route_methods)
@@ -629,6 +634,7 @@ class WorkerEntrypointTests(unittest.TestCase):
             plex_metadata_thread,
             plex_history_thread,
             notification_thread,
+            Mock(),  # Followed artist release refresh.
             Mock(), Mock(),
         ]
         init_db.side_effect = lambda: calls.append("database")
@@ -636,7 +642,9 @@ class WorkerEntrypointTests(unittest.TestCase):
         run.side_effect = lambda *_args: calls.append("recommendations")
         worker.main()
         self.assertEqual(calls, ["cache", "database", "recommendations"])
-        self.assertEqual(thread_class.call_count, 14)
+        self.assertEqual(thread_class.call_count, 15)
+        thread_class.assert_any_call(target=worker.followed_releases.run,
+                                     name="followed-artist-releases", daemon=True)
         thread_class.assert_any_call(target=worker.rooms_worker.run,
                                      name="room-reconciliation", daemon=True)
         thread_class.assert_any_call(
@@ -4673,6 +4681,7 @@ class SettingsMaintenanceTests(DatabaseTestCase):
             [job["id"] for job in response.get_json()["jobs"]],
             [
                 "recommendations",
+                "followed-releases",
                 "lidarr-followups",
                 "lidarr-library",
                 "plex-recent",
@@ -4686,6 +4695,7 @@ class SettingsMaintenanceTests(DatabaseTestCase):
             [job["name"] for job in job_rows],
             [
                 "Recommendation Refresh",
+                "Followed Artist Releases",
                 "Lidarr Search Follow-Ups",
                 "Lidarr Library Scan",
                 "Plex Recently Added Scan",
@@ -4695,6 +4705,12 @@ class SettingsMaintenanceTests(DatabaseTestCase):
             ],
         )
         jobs = {job["id"]: job for job in job_rows}
+        self.assertEqual(jobs["followed-releases"]["artists"], 0)
+        catalog_refresh = self.client.post(
+            "/api/settings/jobs/followed-releases/run", headers={"X-CSRF-Token": token},
+        )
+        self.assertEqual(catalog_refresh.status_code, 200)
+        self.assertEqual(catalog_refresh.get_json()["queued"], 0)
         self.assertEqual(backend_config.LIDARR_LIBRARY_SCAN_INTERVAL, 2 * 60)
         self.assertEqual(backend_config.PLEX_RECENT_SCAN_INTERVAL, 3 * 60)
         self.assertEqual(jobs["lidarr-library"]["schedule"], "Every 2 minutes")

@@ -10,6 +10,22 @@ A machine-readable version of this contract is available in
 The session/guest Rooms API is documented separately in [`rooms.md`](rooms.md).
 Automation API keys do not authorize Room hosting or queue management.
 
+## Artist follows and new releases (browser session)
+
+These endpoints use the signed-in account. Send the session's `X-CSRF-Token` on writes. Follow changes take effect immediately for that person. The first follow schedules a shared MusicBrainz catalog check.
+
+| Method | Route | Result |
+| --- | --- | --- |
+| GET | `/api/me/followed-artists/{artistMbid}` | The account's `following` flag. |
+| PUT | `/api/me/followed-artists/{artistMbid}` | Follow a MusicBrainz artist. Send an empty JSON object. Repeating the request is safe. |
+| DELETE | `/api/me/followed-artists/{artistMbid}` | Remove the follow. Repeating the request is safe. |
+| GET | `/api/me/followed-artists` | Followed artists in name order, with their last successful check and catalog status. |
+| GET | `/api/me/new-releases` | Albums, EPs, and singles from the past 90 days, ordered by original release date descending. |
+
+Both lists take `page` (starting at 1) and `limit` (1–50, default 20) and return `items`, `page`, `limit`, `total`, and `hasMore`. The release feed counts followed artists, initial checks, and scheduled retries in `followedCount`, `pendingCount`, and `retryingCount`. Each release includes its release-group `id`, `name`, artist credit, `artistId`, `date`, `type`, and `availability`. Matching Plex copies include player links. Rows for collaborations appear once.
+
+The account notification preference `followedReleases` defaults to false. When enabled with a configured delivery channel, later catalog checks can enqueue a release alert. Existing library-availability and request alerts retain their own preferences.
+
 ## Artist Summary (browser session)
 
 `GET /api/music/artist/{artistMbid}/summary` is supplemental, session authenticated,

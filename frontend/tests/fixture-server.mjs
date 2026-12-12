@@ -211,6 +211,13 @@ const fixtureHandler = async (request, response, benchmarkHandler) => {
     signedInAs = "";
     return send(response, 200, { message: "Signed out" });
   }
+  if (url.pathname === "/api/me/new-releases" || url.pathname === "/api/me/followed-artists") {
+    return send(response, 200, { items: [], page: 1, limit: 6, total: 0, hasMore: false,
+      followedCount: 0, pendingCount: 0, retryingCount: 0 });
+  }
+  if (url.pathname.startsWith("/api/me/followed-artists/") && request.method === "GET") {
+    return send(response, 200, { following: false });
+  }
   if (url.pathname === "/api/settings") {
     return send(response, 200, {
       lidarr: { configured: false, defaults: {} },

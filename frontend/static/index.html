@@ -172,6 +172,21 @@
       <p id="search-message" class="message" aria-live="polite" aria-atomic="true"></p>
       <div id="results" class="results" aria-label="Search results"></div>
       <button id="search-musicbrainz" class="outline search-musicbrainz" type="button" hidden>Search MusicBrainz for more albums</button>
+      <section id="followed-releases" class="followed-releases" aria-labelledby="followed-releases-title" hidden>
+        <div class="followed-heading">
+          <h2 id="followed-releases-title" tabindex="-1">New from artists you follow</h2>
+          <div class="followed-tools">
+            <button id="manage-follows" class="outline" type="button" aria-expanded="false" aria-controls="followed-artists" hidden>Manage follows</button>
+            <div id="followed-release-controls" class="followed-release-controls" hidden>
+              <button id="followed-previous" class="outline" type="button" aria-label="Previous releases" aria-controls="followed-release-list"></button>
+              <button id="followed-next" class="outline" type="button" aria-label="Next releases" aria-controls="followed-release-list"></button>
+            </div>
+          </div>
+        </div>
+        <div id="followed-artists" class="followed-artists" aria-label="Artists you follow" hidden></div>
+        <p id="followed-release-message" class="followed-message" role="status"></p>
+        <div id="followed-release-list" class="recommendation-carousel followed-release-list" role="group" aria-roledescription="carousel" aria-labelledby="followed-releases-title" tabindex="0" hidden></div>
+      </section>
       <section class="recommendations" aria-labelledby="recommendations-title">
         <div class="recommendations-heading">
           <div><p class="eyebrow">YOUR NEXT FAVORITE</p><h2 id="recommendations-title">Recommended for you</h2></div>

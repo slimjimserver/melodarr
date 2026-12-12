@@ -20,10 +20,12 @@ from threading import Event
 import requests
 
 if __package__ == "backend.workers":
+    from ..artist_follows import ALERT_GRACE_DAYS
     from ..config import VAPID_PRIVATE_KEY_FILE
     from ..notifications import global_channels, notification_config
     from ..storage import db
 else:
+    from artist_follows import ALERT_GRACE_DAYS
     from config import VAPID_PRIVATE_KEY_FILE
     from notifications import global_channels, notification_config
     from storage import db
@@ -102,38 +104,36 @@ def build_email_message(delivery, *, test=False):
         else delivery["requester_username"],
         "Someone",
     )
-    is_request = event_type == "request" and not test
     base_url = str(notification_config().get("applicationUrl") or "").rstrip("/")
     path = f"/albums/{delivery['release_mbid']}"
     destination = f"{base_url}{path}" if base_url else path
     message = EmailMessage()
-    message["Subject"] = (
-        f"New Music Request - {release} by {artist}"
-        if is_request
-        else f"Music Now Available - {release} by {artist}"
-    )
+    if event_type == "request" and not test:
+        subject = "New Music Request"
+        eyebrow = "New request"
+        summary = f"{requester} requested {release} by {artist}."
+        intro = html.escape(summary)
+    elif event_type == "followed-release" and not test:
+        subject = "New Release"
+        eyebrow = "New release"
+        summary = f"{artist} released {release}."
+        intro = html.escape(summary)
+    else:
+        subject = "Music Now Available"
+        eyebrow = "Now available"
+        summary = f"{release} by {artist} is now available in Melodarr."
+        intro = "Great news — music you care about is now available in your library."
+    message["Subject"] = f"{subject} - {release} by {artist}"
     message["From"] = formataddr((_header_text(config.get("senderName"), "Melodarr"), config["sender"]))
     message["To"] = delivery["email_target"]
     test_line = "This is a representative Melodarr test notification.\n" if test else ""
-    text = (
-        f"{requester} requested {release} by {artist}.\n{destination}\n"
-        if is_request
-        else f"{test_line}{release} by {artist} is now available in Melodarr.\n{destination}\n"
-    )
-    message.set_content(text)
+    message.set_content(f"{test_line}{summary}\n{destination}\n")
     artwork = f"https://coverartarchive.org/release-group/{html.escape(str(delivery['release_mbid']), quote=True)}/front-500"
     escaped_release = html.escape(release)
     escaped_artist = html.escape(artist)
     escaped_user = html.escape(username)
-    escaped_requester = html.escape(requester)
     escaped_destination = html.escape(destination, quote=True)
     test_copy = "<p style=\"margin:0 0 18px;color:#d9d2cf;font:14px/1.55 Arial,sans-serif\">This is a representative Melodarr test notification; it does not indicate that a request became available.</p>" if test else ""
-    intro = (
-        f"{escaped_requester} requested {escaped_release} by {escaped_artist}."
-        if is_request
-        else "Great news — music you care about is now available in your library."
-    )
-    eyebrow = "New request" if is_request else "Now available"
     markup = f'''<!doctype html><html><body style="margin:0;padding:0;background:#16131b"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;background:#16131b"><tr><td align="center" style="padding:32px 16px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:640px;background:#241f2b;border-radius:20px;overflow:hidden"><tr><td align="center" style="padding:34px 28px 22px;background:#30293a"><img src="cid:melodarr-logo" width="96" height="96" alt="Melodarr" style="display:block;border:0;max-width:96px;height:auto"><div style="margin-top:12px;color:#fff7f2;font:700 30px/1 Arial,sans-serif;letter-spacing:-1px">Melodarr</div></td></tr><tr><td style="padding:32px 28px"><h1 style="margin:0 0 12px;color:#fff7f2;font:700 28px/1.2 Arial,sans-serif">Hi, {escaped_user}!</h1><p style="margin:0 0 22px;color:#d9d2cf;font:16px/1.55 Arial,sans-serif">{intro}</p>{test_copy}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="width:100%;border:1px solid #51465d;border-radius:14px;background:#1d1923"><tr><td style="padding:20px;vertical-align:middle"><div style="color:#c4b6d8;font:700 12px/1.2 Arial,sans-serif;letter-spacing:1px;text-transform:uppercase">{eyebrow}</div><div style="margin-top:8px;color:#fff7f2;font:700 21px/1.25 Arial,sans-serif">{escaped_release}</div><div style="margin-top:5px;color:#d9d2cf;font:15px/1.4 Arial,sans-serif">{escaped_artist}</div></td><td width="132" style="padding:12px 12px 12px 0;vertical-align:middle"><img src="{artwork}" width="120" height="120" alt="Cover art for {escaped_release}" style="display:block;width:120px;height:120px;max-width:100%;border:0;border-radius:10px;background:#51465d;color:#fff7f2;font:12px Arial,sans-serif;object-fit:cover"></td></tr></table><table role="presentation" cellpadding="0" cellspacing="0" style="margin:26px auto 0"><tr><td align="center" bgcolor="#c7593a" style="border-radius:999px"><a href="{escaped_destination}" style="display:inline-block;padding:15px 28px;color:#fffaf7;font:700 16px Arial,sans-serif;text-decoration:none">Open in Melodarr</a></td></tr></table></td></tr></table></td></tr></table></body></html>'''
     message.add_alternative(markup, subtype="html")
     logo_path = Path(__file__).resolve().parents[2] / "frontend" / "icons" / "melodarr-180.png"
@@ -176,6 +176,8 @@ def _push(delivery, *, test=False):
         contents = {"title": "Test Notification", "body": "This is a test notification. No new music added.", "url": "/"}
     elif event_type == "request":
         contents = {"title": f"{release} by {artist}", "body": f"{requester} requested a new release group", "url": f"/albums/{delivery['release_mbid']}"}
+    elif event_type == "followed-release":
+        contents = {"title": f"{release} by {artist}", "body": "New music from an artist you follow", "url": f"/albums/{delivery['release_mbid']}"}
     else:
         contents = {"title": f"{release} by {artist}", "body": "This Release Group is now available", "url": f"/albums/{delivery['release_mbid']}"}
     payload = json.dumps(contents)
@@ -217,6 +219,35 @@ def complete_delivery(delivery, *, error=None, expired_subscription=False):
             connection.execute("DELETE FROM web_push_subscriptions WHERE id=? AND user_id=? AND endpoint=?", (delivery["subscription_id"], delivery["user_id"], delivery["push_endpoint"]))
 
 
+def _cancel_obsolete_follow_alert(delivery):
+    """Recheck the recipient after an offline period or a delivery retry."""
+    with db() as connection:
+        eligible = connection.execute("""
+            SELECT 1 FROM user_notification_preferences p
+            JOIN users u ON u.id=p.user_id
+            JOIN artist_follows f ON f.user_id=p.user_id
+            JOIN followed_artist_releases r ON r.artist_mbid=f.artist_mbid
+            WHERE p.user_id=? AND r.release_mbid=? AND p.enabled=1 AND p.followed_releases=1
+            AND r.earliest_date=r.available_date AND r.available_date BETWEEN date('now', ?) AND date('now')
+            AND date(f.followed_at, 'unixepoch') <= r.release_date
+            AND ((?='email' AND p.email_enabled=1 AND trim(coalesce(nullif(p.notification_email,''), u.plex_email))=?)
+                OR (?='web-push' AND p.web_push_enabled=1 AND EXISTS (
+                    SELECT 1 FROM web_push_subscriptions s WHERE s.user_id=p.user_id AND s.id=? AND s.endpoint=?
+                )))
+            AND NOT EXISTS (
+                SELECT 1 FROM notification_mutes m WHERE m.user_id=p.user_id
+                AND ((m.kind='artist' AND lower(m.mbid)=f.artist_mbid) OR (m.kind='release-group' AND lower(m.mbid)=r.release_mbid))
+            ) LIMIT 1
+        """, (delivery["user_id"], delivery["release_mbid"], f"-{ALERT_GRACE_DAYS - 1} days", delivery["channel"], delivery["email_target"],
+              delivery["channel"], delivery["subscription_id"], delivery["push_endpoint"])).fetchone()
+        if eligible:
+            return False
+        connection.execute("""
+            DELETE FROM notification_deliveries WHERE id=? AND lease_token=?
+        """, (delivery["id"], delivery["lease_token"]))
+        return True
+
+
 def process_one():
     delivery = claim_due_delivery()
     if not delivery:
@@ -224,6 +255,8 @@ def process_one():
     if not _channel_enabled(delivery["channel"]):
         pause_delivery(delivery)
         return False
+    if delivery["event_type"] == "followed-release" and _cancel_obsolete_follow_alert(delivery):
+        return True
     try:
         if delivery["channel"] == "email":
             _email(delivery)

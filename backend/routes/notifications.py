@@ -47,7 +47,7 @@ _NOTIFICATION_VALIDATION_MESSAGES = (
     )),
     *(f"{key} must be true or false." for key in (
         "enabled", "emailEnabled", "webPushEnabled", "requestedAvailable",
-        "allNewMusic", "adminRequestNotifications"
+        "allNewMusic", "adminRequestNotifications", "followedReleases"
     )),
 )
 _DEVICE_METADATA_MESSAGES = tuple(

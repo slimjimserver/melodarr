@@ -8,6 +8,7 @@ if __package__:
     from .workers import anime_artist_enrichment
     from .workers import anime_metadata as anime_metadata_worker
     from .workers import artist_metadata as artist_metadata_worker
+    from .workers import followed_releases
     from .workers import lidarr_downloads as lidarr_download_worker
     from .workers import lidarr_library as lidarr_library_worker
     from .workers import lidarr_searches as lidarr_search_worker
@@ -25,6 +26,7 @@ else:  # Support `python backend/worker.py` for local development.
     from workers import anime_artist_enrichment
     from workers import anime_metadata as anime_metadata_worker
     from workers import artist_metadata as artist_metadata_worker
+    from workers import followed_releases
     from workers import lidarr_downloads as lidarr_download_worker
     from workers import lidarr_library as lidarr_library_worker
     from workers import lidarr_searches as lidarr_search_worker
@@ -113,6 +115,7 @@ def main():
         daemon=True,
     )
     notification_thread.start()
+    Thread(target=followed_releases.run, name="followed-artist-releases", daemon=True).start()
     for country in chart_worker.charts.CHART_COUNTRIES:
         Thread(target=chart_worker.run, args=(country,), name=f"album-chart-{country}", daemon=True).start()
     recommendation_worker.run(RECOMMENDATION_STARTUP_DEADLINE)

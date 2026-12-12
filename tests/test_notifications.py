@@ -325,9 +325,10 @@ class NotificationStorageTests(unittest.TestCase):
         self.assertIn('name="musicNotifications"', app)
         self.assertIn('Requested Music', app)
         self.assertIn('All Music', app)
-        self.assertIn('prefs.allNewMusic ? "all" : "requested"', app)
-        self.assertEqual(app.count('requestedAvailable: false, allNewMusic: true'), 1)
-        self.assertEqual(app.count('requestedAvailable: true, allNewMusic: false'), 1)
+        self.assertIn('prefs.requestedAvailable === false ? "none"', app)
+        self.assertIn('requestedAvailable: musicNotifications.value === "requested"', app)
+        self.assertIn('allNewMusic: musicNotifications.value === "all"', app)
+        self.assertIn('followedReleases: input("followedReleases").checked', app)
         self.assertEqual(app.count('...musicPreferencePayload()'), 2)
         self.assertIn('name="adminRequestNotifications"', app)
         self.assertIn('user.role === "admin" ? `<fieldset', app)
@@ -473,6 +474,16 @@ class NotificationStorageTests(unittest.TestCase):
                 {
                     "title": "Album by Artist",
                     "body": "listener requested a new release group",
+                    "url": "/albums/11111111-1111-1111-1111-111111111111",
+                },
+            ),
+            (
+                "followed-release",
+                {"event_type": "followed-release"},
+                False,
+                {
+                    "title": "Album by Artist",
+                    "body": "New music from an artist you follow",
                     "url": "/albums/11111111-1111-1111-1111-111111111111",
                 },
             ),

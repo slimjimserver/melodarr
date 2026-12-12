@@ -15,9 +15,20 @@ const compressibleExtensions = new Set([
 ]);
 
 await build({
-  entryPoints: ["src/theme.ts", "src/app.ts", "src/discovery.ts", "src/service-worker.ts", "src/style.css"],
+  entryPoints: ["src/theme.ts", "src/app.ts", "src/service-worker.ts", "src/style.css"],
   outdir: staticDirectory,
   bundle: false,
+  legalComments: "none",
+  minify: true,
+  sourcemap: false,
+  target: "es2022",
+});
+
+await build({
+  entryPoints: ["src/discovery.ts"],
+  outdir: staticDirectory,
+  bundle: true,
+  format: "iife",
   legalComments: "none",
   minify: true,
   sourcemap: false,

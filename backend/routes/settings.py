@@ -24,6 +24,7 @@ if __package__ == "backend.routes":
         recommendation_cache_stats,
         save_service,
     )
+    from ..workers import followed_releases
     from ..workers import lidarr_library as lidarr_library_worker
     from ..workers import lidarr_searches as lidarr_search_worker
     from ..workers import plex as plex_worker
@@ -51,6 +52,7 @@ else:  # Support the existing `python backend/app.py` entry point.
         recommendation_cache_stats,
         save_service,
     )
+    from workers import followed_releases
     from workers import lidarr_library as lidarr_library_worker
     from workers import lidarr_searches as lidarr_search_worker
     from workers import plex as plex_worker
@@ -240,6 +242,13 @@ def maintenance():
                 **recommendation_status,
             },
             {
+                "id": "followed-releases",
+                "name": "Followed Artist Releases",
+                "type": "process",
+                "schedule": "On first follow and every 12 hours",
+                **followed_releases.status(),
+            },
+            {
                 "id": "lidarr-followups",
                 "name": "Lidarr Search Follow-Ups",
                 "type": "process",
@@ -311,6 +320,10 @@ def maintenance():
 @blueprint.post("/api/settings/jobs/<job_id>/run")
 @admin_required
 def run_job(job_id):
+    if job_id == "followed-releases":
+        queued = followed_releases.request_refresh()
+        message = f"Queued {queued} followed artist catalogs." if queued else "No followed artist catalogs are waiting for a refresh."
+        return jsonify({"message": message, "queued": queued})
     if job_id == "recommendations":
         recommendation_worker.request_refresh()
         return jsonify({"message": "Recommendation refresh queued."})

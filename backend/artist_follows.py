@@ -1,0 +1,160 @@
+"""Personal artist follows and the shared catalog behind the new-release feed."""
+
+import time
+from datetime import datetime, timedelta, timezone
+
+if __package__:
+    from .storage import db
+else:
+    from storage import db
+
+
+FEED_DAYS = 90
+ALERT_GRACE_DAYS = 7
+MAX_FOLLOWS = 500
+RELEASE_TYPES = ("Album", "EP", "Single")
+RELEASE_TYPE_FILTER = "|".join(RELEASE_TYPES).lower()
+
+
+def migrate(connection):
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS followed_artists_catalog (
+            mbid TEXT PRIMARY KEY, name TEXT NOT NULL, last_checked_at REAL,
+            next_check_at REAL NOT NULL DEFAULT 0, lease_until REAL NOT NULL DEFAULT 0,
+            lease_token TEXT, failures INTEGER NOT NULL DEFAULT 0,
+            scanned_types TEXT NOT NULL DEFAULT ''
+        )
+    """)
+    columns = {row["name"] for row in connection.execute("PRAGMA table_info(followed_artists_catalog)")}
+    if "scanned_types" not in columns:
+        # Keep the last good feed visible while existing catalogs pick up singles.
+        connection.execute("ALTER TABLE followed_artists_catalog ADD COLUMN scanned_types TEXT NOT NULL DEFAULT ''")
+        connection.execute("""
+            UPDATE followed_artists_catalog SET scanned_types='album|ep', next_check_at=0
+            WHERE last_checked_at IS NOT NULL
+        """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS followed_artists_due
+        ON followed_artists_catalog(next_check_at, lease_until)
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS artist_follows (
+            user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+            artist_mbid TEXT NOT NULL REFERENCES followed_artists_catalog(mbid) ON DELETE CASCADE,
+            followed_at REAL NOT NULL, PRIMARY KEY(user_id, artist_mbid)
+        )
+    """)
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS artist_followers ON artist_follows(artist_mbid, user_id)
+    """)
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS followed_artist_releases (
+            artist_mbid TEXT NOT NULL REFERENCES followed_artists_catalog(mbid) ON DELETE CASCADE,
+            release_mbid TEXT NOT NULL, title TEXT NOT NULL, release_type TEXT NOT NULL,
+            release_date TEXT NOT NULL, earliest_date TEXT NOT NULL, available_date TEXT NOT NULL,
+            artist_credit TEXT NOT NULL, PRIMARY KEY (artist_mbid, release_mbid)
+        )
+    """)
+    # Also runs when deleting an account. A worker holding a lease cannot
+    # resurrect the catalog if an artist loses their last follower mid-fetch.
+    connection.execute("""
+        CREATE TRIGGER IF NOT EXISTS remove_unfollowed_artist
+        AFTER DELETE ON artist_follows
+        WHEN NOT EXISTS (SELECT 1 FROM artist_follows WHERE artist_mbid = OLD.artist_mbid)
+        BEGIN
+            DELETE FROM followed_artists_catalog WHERE mbid = OLD.artist_mbid;
+        END
+    """)
+
+
+def is_following(user_id, mbid):
+    with db() as connection:
+        return connection.execute(
+            "SELECT 1 FROM artist_follows WHERE user_id = ? AND artist_mbid = ?",
+            (user_id, mbid.casefold()),
+        ).fetchone() is not None
+
+
+def follow_artist(user_id, mbid, name):
+    """Follow a validated artist without modifying the household library."""
+    mbid = mbid.casefold()
+    with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        if connection.execute(
+            "SELECT 1 FROM artist_follows WHERE user_id = ? AND artist_mbid = ?", (user_id, mbid),
+        ).fetchone():
+            return False
+        count = connection.execute("SELECT COUNT(*) FROM artist_follows WHERE user_id = ?", (user_id,)).fetchone()[0]
+        if count >= MAX_FOLLOWS:
+            raise ValueError(f"You can follow up to {MAX_FOLLOWS} artists.")
+        connection.execute(
+            "INSERT INTO followed_artists_catalog (mbid, name) VALUES (?, ?) "
+            "ON CONFLICT(mbid) DO UPDATE SET name = excluded.name", (mbid, name),
+        )
+        connection.execute(
+            "INSERT INTO artist_follows (user_id, artist_mbid, followed_at) VALUES (?, ?, ?)",
+            (user_id, mbid, time.time()),
+        )
+    if __package__:
+        from .workers.followed_releases import wake_requested
+    else:
+        from workers.followed_releases import wake_requested
+    wake_requested.set()
+    return True
+
+
+def unfollow_artist(user_id, mbid):
+    with db() as connection:
+        return bool(connection.execute(
+            "DELETE FROM artist_follows WHERE user_id = ? AND artist_mbid = ?", (user_id, mbid.casefold()),
+        ).rowcount)
+
+
+def list_followed_artists(user_id, *, limit=24, offset=0):
+    with db() as connection:
+        connection.execute("BEGIN")
+        total = connection.execute("SELECT COUNT(*) FROM artist_follows WHERE user_id = ?", (user_id,)).fetchone()[0]
+        rows = connection.execute("""
+            SELECT a.mbid AS id, a.name, f.followed_at AS followedAt, a.last_checked_at AS lastCheckedAt,
+                   CASE WHEN a.failures > 0 THEN 'retrying'
+                        WHEN a.scanned_types <> ? THEN 'pending' ELSE 'ready' END AS status
+            FROM artist_follows f JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
+            WHERE f.user_id = ? ORDER BY a.name COLLATE NOCASE, a.mbid LIMIT ? OFFSET ?
+        """, (RELEASE_TYPE_FILTER, user_id, limit, offset))
+        return {"items": [dict(row) for row in rows], "total": total}
+
+
+def list_new_releases(user_id, *, limit=24, offset=0):
+    """Read one chronological page from a consistent local snapshot."""
+    today = datetime.fromtimestamp(time.time(), timezone.utc).date()
+    cutoff = today - timedelta(days=FEED_DAYS - 1)
+    with db() as connection:
+        connection.execute("BEGIN")
+        status = connection.execute("""
+            SELECT COUNT(*) AS followedCount,
+                   COUNT(CASE WHEN scanned_types <> ? AND failures = 0 THEN 1 END) AS pendingArtists,
+                   COUNT(CASE WHEN failures > 0 THEN 1 END) AS retryingArtists
+            FROM artist_follows f JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
+            WHERE f.user_id = ?
+        """, (RELEASE_TYPE_FILTER, user_id)).fetchone()
+        eligible = """
+            FROM artist_follows f
+            JOIN followed_artist_releases r ON r.artist_mbid = f.artist_mbid
+            JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
+            WHERE f.user_id = ? AND r.earliest_date >= ? AND r.available_date <= ?
+        """
+        params = (user_id, cutoff.isoformat(), today.isoformat())
+        total = connection.execute("SELECT COUNT(DISTINCT r.release_mbid) " + eligible, params).fetchone()[0]
+        # A collaboration may belong to several followed discographies. Choose
+        # one stable link to a followed artist and preserve the full credit.
+        rows = connection.execute("""
+            SELECT id, name, artistId, artist, type, date FROM (
+                SELECT r.release_mbid AS id, r.title AS name, a.mbid AS artistId,
+                       COALESCE(NULLIF(r.artist_credit, ''), a.name) AS artist,
+                       r.release_type AS type, r.release_date AS date,
+                       ROW_NUMBER() OVER (PARTITION BY r.release_mbid
+                                          ORDER BY a.last_checked_at DESC, a.mbid) AS position
+        """ + eligible + """
+            ) WHERE position = 1 ORDER BY date DESC, id LIMIT ? OFFSET ?
+        """, (*params, limit, offset))
+        return {**dict(status), "items": [dict(row) for row in rows], "total": total}

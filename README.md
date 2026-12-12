@@ -26,6 +26,7 @@ The `latest` image tracks stable releases. Use `slimjimserver/melodarr:develop` 
 
 - **Search and request.** Look up artists, albums, and tracks. Browse discographies, album editions, and tracklists, then request an artist or album through Lidarr. **Requests** shows what is queued, downloading, or available. Users can opt in to email or Web Push notifications when an administrator has enabled delivery.
 - **Explore an artist.** Open **Summary** for a Wikipedia biography and Deezer top tracks. You can request the album for a track that Melodarr has matched to MusicBrainz. **Similar artists** tries Last.fm, ListenBrainz, and Deezer in that order, moving to the next provider if one is unavailable or has no results.
+- **Follow artists.** Select **Follow artist** on an artist page. **New from artists you follow** on Discover shows their albums, EPs, and singles from the past 90 days, newest first. Open a release in Plex, see an existing request, or request a missing release. Manage your follows from the same section. Each household member has their own list.
 - **Find recommendations and charts.** Pick favorite artists, adjust how much new music you see, and tune the feed with **More like this** or **Not interested**. Browse Apple Music’s US and Japan Top 100 album charts and filter for recent releases.
 - **Find music from anime.** Search AnimeThemes for openings and endings, see where they appear in a series, and request their matched releases. Users can suggest mappings for an administrator to review.
 - **Browse your Plex library.** See which artists and releases are already in your selected libraries. Open matching music in Plex or Plexamp, and use a linked Plex account to sign in.
@@ -33,6 +34,16 @@ The `latest` image tracks stable releases. Use `slimjimserver/melodarr:develop` 
 ### Listening accounts
 
 Link a ListenBrainz or Last.fm username under **Linked accounts** to get recommendations from your listening history. For Last.fm, an administrator adds a shared key under **Settings → Services → Last.fm**. The account that owns the key needs active Pro. The key also powers Last.fm’s global artist chart and recommendations based on Plex listening history and similar artists from past requests. [Last.fm’s API policy](https://support.last.fm/t/api-keys-will-require-pro-from-1st-december/121030)
+
+### New releases from followed artists
+
+On Discover, swipe through **New from artists you follow** or use the previous and next buttons. With the carousel in focus, use the left and right arrow keys to move between releases. Older releases load as you reach the end.
+
+Each account can follow up to 500 artists and choose which releases to send to Lidarr. Melodarr checks MusicBrainz when the first person follows an artist and every 12 hours after that. It shares each catalog check across the household and keeps serving the last successful result if MusicBrainz is unavailable. Administrators can check the worker or run it under **Settings → Jobs & Cache**.
+
+The feed uses MusicBrainz’s original release-group date, so editions of the same album share one entry. A known future release appears when its date arrives. For a month-only date, Melodarr waits until the month is complete and includes it when the whole month falls inside the feed window.
+
+For email or Web Push alerts, enable **New releases from followed artists** under your account’s **Notifications** and choose a configured delivery method. The first scan quietly fills your feed. Later checks can alert you to newly released albums, EPs, and singles with a confirmed day. Unfollowing removes an artist from your list immediately.
 
 ## Rooms
 
@@ -96,6 +107,7 @@ docker run --rm melodarr-local python -m unittest discover -s tests -t . -v
 Local builds pull base images from Docker Hub. To use Amazon ECR Public for base images, as GitHub CI does, add `--build-arg BASE_IMAGE_REGISTRY=public.ecr.aws/docker/library` to `docker build`.
 
 For the local Flask server, `PORT` defaults to `5056`. Set `FLASK_DEBUG=1` for local development only.
+When running `python backend/app.py` directly, start `python -m backend.worker` in a second terminal with the same environment to run catalog checks and notification delivery. The Docker image starts the workers automatically.
 
 ## License
 
