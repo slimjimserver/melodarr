@@ -9,6 +9,7 @@ import logging
 import secrets
 import sqlite3
 import time
+from dataclasses import dataclass, field
 from hashlib import sha256
 from uuid import UUID, uuid4
 
@@ -22,6 +23,7 @@ CODE_ATTEMPTS = 20
 MAX_ENTRIES = 200
 CLOSED_ROOM_RETENTION_SECONDS = 7 * 24 * 60 * 60
 CHOICE_TTL_SECONDS = 60 * 60
+SEARCH_RESULT_LIMIT = 25
 CLEANUP_ROOM_BATCH_SIZE = 25
 CLEANUP_CHOICE_BATCH_SIZE = 500
 CLEANUP_RATE_BATCH_SIZE = 500
@@ -380,29 +382,66 @@ def _matches_plex_choice(choice, track):
     )
 
 
-def search_plex_tracks(room, plan, results, *, artist_search=False):
-    """Find the Room's Plex copies using exact text or a recording code."""
+def _recent_choice(connection, room, choice_id):
+    return connection.execute(
+        "SELECT * FROM room_choices WHERE id=? AND room_id=? AND expires_at>?",
+        (choice_id, room["id"], time.time()),
+    ).fetchone()
+
+
+def choice_has_artwork(room, choice_id, cache_key):
+    """Check the exact selected copy before it has a place in the queue."""
+    with storage.db() as connection:
+        choice = _recent_choice(connection, room, choice_id)
+    if not choice or not (rating_key := choice["plex_choice_rating_key"]):
+        return False
+    track = _selected_plex_tracks(room, [rating_key]).get(rating_key)
+    if not _matches_plex_choice(choice, track):
+        return False
+    _, albums = room_artwork.search_context(room, [track])
+    album = albums.get(track["albumRatingKey"], {})
+    return room_artwork.album_cache_key(room["server_id"], album) == cache_key
+
+
+def search_plex_tracks(room, plan, *, include_artist=False):
+    """Find exact matches in the selected Plex libraries without catalog I/O."""
     config = _plex_room_config(room)
     if config is None:
         return []
     scope = {"section_ids": config.get("librarySectionIds")}
     try:
+        if plan["isrc"]:
+            return track_search_index.plex_isrc_tracks(room["server_id"], plan["isrc"], **scope)
+        interpretations = [
+            (item["title"], item["artist"])
+            for item in plan["interpretations"]
+            if not plan["artist"] or item["artist"]
+        ]
+        tracks = track_search_index.plex_tracks_by_title(room["server_id"], interpretations, **scope)
+        if not plan["artist"]:
+            literal = plan["literalTitle"].casefold()
+            tracks.sort(key=lambda track: track["title"].casefold() != literal)
+            if include_artist and not tracks and not plan["versions"]:
+                return track_search_index.plex_tracks_by_artist(room["server_id"], plan["literalTitle"], **scope)
+        return tracks
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning("Room Plex track search failed (%s)", type(exc).__name__)
+        return []
+
+
+def catalog_plex_tracks(room, results, *, artist_search, known_recordings):
+    """Resolve extra playable copies learned from the catalog, without rerunning the query."""
+    config = _plex_room_config(room)
+    if not config or not results:
+        return []
+    scope = {"section_ids": config.get("librarySectionIds")}
+    try:
+        tracks = []
         if artist_search:
             interpretations = [(row["matchedTrack"], row["matchedTrackArtist"]) for row in results]
             tracks = track_search_index.plex_tracks_by_title(room["server_id"], interpretations, **scope)
-        elif plan["isrc"]:
-            tracks = track_search_index.plex_isrc_tracks(room["server_id"], plan["isrc"], **scope)
-        else:
-            interpretations = [
-                (item["title"], item["artist"])
-                for item in plan["interpretations"]
-                if not plan["artist"] or item["artist"]
-            ]
-            tracks = track_search_index.plex_tracks_by_title(room["server_id"], interpretations, **scope)
-            if not plan["artist"]:
-                literal = plan["literalTitle"].casefold()
-                tracks.sort(key=lambda track: track["title"].casefold() != literal)
         discovered = {track["musicbrainzRecordingId"] for track in tracks}
+        discovered.update(known_recordings)
         ready_ids = [
             mbid for result in results
             if (result.get("recordingState") or {}).get("status") == "ready"
@@ -432,62 +471,102 @@ def _choice_mbid(value):
         return None
 
 
-def save_choices(room, results, *, plex_tracks=()):
-    """Keep playable versions first and expose only opaque Room choice IDs."""
+@dataclass
+class PlexChoices:
+    """Local identities already offered during one search, across both frames."""
+
+    recordings: set[str] = field(default_factory=set)
+    mapped_labels: set[tuple[str, str, str]] = field(default_factory=set)
+    unmapped_labels: set[tuple[str, str, str]] = field(default_factory=set)
+
+
+def _choice_label(title, artist, album):
+    return tuple(str(value or "")[:300].casefold() for value in (title, artist, album))
+
+
+def save_choices(room, results, *, plex_tracks=(), local_identities=None):
+    """Persist each playable identity once, even across two search frames."""
+    if local_identities is None:
+        local_identities = PlexChoices()
+    previous = len(local_identities.recordings) + len(local_identities.unmapped_labels)
+    remaining = SEARCH_RESULT_LIMIT - previous
     candidates = []
+    playable = []
     for track in plex_tracks:
         key = str(track.get("ratingKey") or "")
         if key.isdigit() and track.get("title") and track.get("librarySectionId"):
+            playable.append(track)
+            artist = track.get("trackArtist") or track.get("albumArtist")
+            # Prefer mapped copies regardless of Plex rating-key order. Two
+            # different known recordings can legitimately share a label.
+            if _choice_mbid(track.get("musicbrainzRecordingId")):
+                local_identities.mapped_labels.add(_choice_label(track["title"], artist, track.get("albumTitle")))
             candidates.append(({
                 "id": track.get("musicbrainzReleaseGroupId"),
                 "recordingMbid": track.get("musicbrainzRecordingId"),
                 "matchedTrack": track.get("title"),
-                "matchedTrackArtist": track.get("trackArtist") or track.get("albumArtist"),
+                "matchedTrackArtist": artist,
                 "name": track.get("albumTitle"),
                 "recordingState": {"status": "ready"},
             }, key))
-    artwork = room_artwork.context(room, [key for _, key in candidates]) if candidates else ({}, {})
-    candidates.extend((result, None) for result in results[:25])
+    artwork = room_artwork.search_context(room, playable) if playable else ({}, {})
+    candidates.extend((result, None) for result in results[:SEARCH_RESULT_LIMIT])
     safe = []
-    local_identities = set()
+    rows = []
+    for result, rating_key in candidates:
+        if len(safe) >= remaining:
+            break
+        mbid = _choice_mbid(result.get("recordingMbid"))
+        release = _choice_mbid(result.get("id"))
+        if not rating_key and (not mbid or not release):
+            continue
+        title = str(result.get("matchedTrack") or result.get("name") or "Unknown track")[:300]
+        artist = str(result.get("matchedTrackArtist") or result.get("artist") or "")[:300]
+        album = str(result.get("name") or "")[:300]
+        label = _choice_label(title, artist, album)
+        if mbid in local_identities.recordings or label in local_identities.unmapped_labels:
+            continue
+        if rating_key:
+            if mbid:
+                local_identities.recordings.add(mbid)
+            elif label in local_identities.mapped_labels:
+                continue
+            else:
+                local_identities.unmapped_labels.add(label)
+        choice_id = secrets.token_urlsafe(18)
+        rows.append((
+            choice_id, room["id"], mbid or "", title, artist, release,
+            time.time() + CHOICE_TTL_SECONDS, rating_key,
+        ))
+        safe.append({
+            "id": choice_id,
+            "title": title,
+            "artist": artist,
+            "album": album,
+            "state": (result.get("recordingState") or {}).get("status", "not_requested"),
+            **room_artwork.fields(room, artwork, rating_key=rating_key, release_group=release, choice_id=choice_id),
+        })
+
+    # An empty frame needs no writer lock. Prune once on the first insert.
+    if not rows:
+        return []
+
+    # The host can end a Room and reuse its code during a slow lookup. Check
+    # the original ID inside the write transaction after all artwork disk I/O.
     with storage.db() as connection:
-        _cleanup_choices(connection, time.time())
-        for result, rating_key in candidates:
-            if len(safe) == 25:
-                break
-            mbid = _choice_mbid(result.get("recordingMbid"))
-            release = _choice_mbid(result.get("id"))
-            if not rating_key and (not mbid or not release):
-                continue
-            title = str(
-                result.get("matchedTrack") or result.get("name") or "Unknown track"
-            )[:300]
-            artist = str(
-                result.get("matchedTrackArtist") or result.get("artist") or ""
-            )[:300]
-            album = str(result.get("name") or "")[:300]
-            identity = mbid or (title.casefold(), artist.casefold(), album.casefold())
-            if identity in local_identities:
-                continue
-            if rating_key:
-                local_identities.add(identity)
-            choice_id = secrets.token_urlsafe(18)
-            connection.execute(
-                "INSERT INTO room_choices (id,room_id,recording_mbid,title,artist,"
-                "release_group_mbid,expires_at,plex_choice_rating_key) VALUES (?,?,?,?,?,?,?,?)",
-                (
-                    choice_id, room["id"], mbid or "", title, artist, release,
-                    time.time() + CHOICE_TTL_SECONDS, rating_key,
-                ),
-            )
-            safe.append({
-                "id": choice_id,
-                "title": title,
-                "artist": artist,
-                "album": album,
-                "state": (result.get("recordingState") or {}).get("status", "not_requested"),
-                **room_artwork.fields(room, artwork, rating_key=rating_key, release_group=release),
-            })
+        connection.execute("BEGIN IMMEDIATE")
+        active = connection.execute(
+            "SELECT 1 FROM rooms WHERE id=? AND status='active'", (room["id"],),
+        ).fetchone()
+        if not active:
+            raise RoomError("This Room has ended.", 410)
+        if not previous:
+            _cleanup_choices(connection, time.time())
+        connection.executemany(
+            "INSERT INTO room_choices (id,room_id,recording_mbid,title,artist,"
+            "release_group_mbid,expires_at,plex_choice_rating_key) VALUES (?,?,?,?,?,?,?,?)",
+            rows,
+        )
     return safe
 
 
@@ -497,10 +576,7 @@ def add(code, choice_id, requester, guest_id=None, *, room_id=None):
         room = room_by_code(code, active=True, room_id=room["id"])
         with storage.db() as connection:
             connection.execute("BEGIN IMMEDIATE")
-            choice = connection.execute(
-                "SELECT * FROM room_choices WHERE id=? AND room_id=? AND expires_at>?",
-                (choice_id, room["id"], time.time()),
-            ).fetchone()
+            choice = _recent_choice(connection, room, choice_id)
             if not choice:
                 raise RoomError(
                     "Choose a track from this Room's recent search results."

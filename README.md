@@ -37,7 +37,7 @@ Link a ListenBrainz or Last.fm username under **Linked accounts** to get recomme
 
 ### New releases from followed artists
 
-On Discover, swipe through **New from artists you follow** or use the previous and next buttons. With the carousel in focus, use the left and right arrow keys to move between releases. Older releases load as you reach the end.
+On Discover, swipe through **New from artists you follow** or use the previous and next buttons. With the carousel in focus, use the left and right arrow keys to move between releases. Older releases load as you reach the end. Queued albums and downloads update in place so you can keep browsing without losing your spot.
 
 Each account can follow up to 500 artists and choose which releases to send to Lidarr. Melodarr checks MusicBrainz when the first person follows an artist and every 12 hours after that. It shares each catalog check across the household and keeps serving the last successful result if MusicBrainz is unavailable. Administrators can check the worker or run it under **Settings → Jobs & Cache**.
 
@@ -48,6 +48,8 @@ For email or Web Push alerts, enable **New releases from followed artists** unde
 ## Rooms
 
 A Room lets friends add songs to the queue playing on your Plex server. With a linked Plex account, start music in a compatible player with another song queued in **Up Next**. Open **Rooms**, choose **Start Room**, and share the invite link or QR code. Guests can join and request tracks with an optional display name.
+
+Search for a song or artist to see matching Plex tracks first. Guests can add those tracks to the queue while the rest of the catalog loads.
 
 The queue stays in sync with Plex. The host can reorder or remove upcoming songs in Melodarr and control playback from the Plex player. [Setup and supported player behavior](docs/rooms.md)
 

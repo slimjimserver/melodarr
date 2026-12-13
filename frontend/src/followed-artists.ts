@@ -1,12 +1,16 @@
 import { showToast } from "./ui";
 import type { DiscoverySession } from "./discovery/client";
-import type { FollowedRelease } from "./discovery/catalog";
-
+import type { FollowedRelease, MusicAvailability } from "./discovery/catalog";
 
 type Artist = { id: string; name: string };
 type FollowedArtist = Artist & { status: "ready" | "pending" | "retrying" };
 type Page<T> = { items: T[]; page: number; limit: number; total: number; hasMore: boolean };
 type ReleaseFeed = Page<FollowedRelease> & { followedCount: number; pendingCount: number; retryingCount: number };
+type ReleaseStatus = MusicAvailability & Pick<FollowedRelease, "availability">;
+type AvailabilityBatch = { releaseGroups: Record<string, ReleaseStatus> };
+const refreshInterval = 15_000;
+const catalogRetryInterval = 300_000;
+const availabilityBatchSize = 50;
 
 function button(label: string, action: () => void, className = "outline") {
   const control = document.createElement("button");
@@ -53,23 +57,33 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
   let feedPages: ReleaseFeed[] = [];
   let feedLoadedAt = 0;
   let loading = false;
-  let pollDelay = 0;
+  let catalogDue = Infinity;
+  let availabilityDue = Infinity;
+  let availabilityRequest: AbortController | undefined;
+  const requestedIds = new Set<string>();
   let releaseCards = new Map<string, { node: HTMLElement; signature: string }>();
   let poll: ReturnType<typeof setTimeout> | undefined;
   const mutations = new Map<string, Promise<{ following: boolean }>>();
   const artistPath = (id: string) => `/api/me/followed-artists/${encodeURIComponent(id)}`;
   const visible = () => Boolean(sessionContext.currentUser && !document.hidden && document.querySelector("#discover.active"));
 
+  function stopPolling() {
+    clearTimeout(poll);
+    availabilityRequest?.abort();
+    availabilityRequest = undefined;
+  }
+
   function reset() {
     session.abort();
     session = new AbortController();
     mutations.clear();
-    clearTimeout(poll);
+    stopPolling();
     feedVersion++;
     artistVersion++;
     feedLoadedAt = 0;
     loading = false;
-    pollDelay = 0;
+    catalogDue = availabilityDue = Infinity;
+    requestedIds.clear();
     feedPages = [];
     releaseCards.clear();
     artistPage = 1;
@@ -84,7 +98,70 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
 
   function schedulePoll() {
     clearTimeout(poll);
-    if (pollDelay && visible()) poll = setTimeout(() => void loadFeed(), pollDelay);
+    const due = Math.min(catalogDue, availabilityDue);
+    if (!Number.isFinite(due) || !visible() || loading || availabilityRequest) return;
+    poll = setTimeout(() => {
+      if (!visible()) return;
+      if (Date.now() >= catalogDue) void loadFeed();
+      else void refreshAvailability();
+    }, Math.max(0, due - Date.now()));
+  }
+
+  function pendingIds() {
+    const ids = new Set<string>();
+    for (const page of feedPages) {
+      for (const release of page.items) {
+        if (release.availability === "queued" || release.availability === "downloading" || requestedIds.has(release.id)) {
+          ids.add(release.id);
+        }
+      }
+    }
+    return [...ids];
+  }
+
+  async function refreshAvailability() {
+    const ids = pendingIds();
+    const controller = new AbortController();
+    availabilityRequest = controller;
+    const updates = new Map<string, ReleaseStatus>();
+    let catalogChanged = false;
+    try {
+      for (let index = 0; index < ids.length; index += availabilityBatchSize) {
+        const batch = ids.slice(index, index + availabilityBatchSize);
+        const params = new URLSearchParams({ followed: "1" });
+        for (const id of batch) params.append("releaseGroup", id);
+        try {
+          const { releaseGroups } = await api<AvailabilityBatch>(
+            `/api/music/release-groups/availability?${params}`, { signal: controller.signal },
+          );
+          if (controller.signal.aborted) return;
+          for (const id of batch) {
+            // A release may have aged out of the feed or its artist was unfollowed elsewhere.
+            if (!releaseGroups[id]) catalogChanged = true;
+            else updates.set(id, releaseGroups[id]);
+          }
+        } catch {
+          // Keep existing cards on a transient error and retry only the unsettled IDs.
+          if (controller.signal.aborted) return;
+        }
+      }
+      if (catalogChanged) {
+        availabilityDue = Infinity;
+        void loadFeed();
+        return;
+      }
+      if (updates.size) {
+        const items = feedPages.flatMap(page => page.items);
+        renderReleases(items, updates);
+        for (const id of updates.keys()) requestedIds.delete(id);
+      }
+    } finally {
+      if (controller === availabilityRequest) {
+        availabilityRequest = undefined;
+        availabilityDue = pendingIds().length ? Date.now() + refreshInterval : Infinity;
+        schedulePoll();
+      }
+    }
   }
 
   function updateControls() {
@@ -132,7 +209,7 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
   async function loadFeed(append = false) {
     if (!visible() || loading || (append && !feedPages.at(-1)?.hasMore)) return;
     const version = ++feedVersion;
-    clearTimeout(poll);
+    stopPolling();
     loading = true;
     panel.hidden = false;
     releases.setAttribute("aria-busy", "true");
@@ -145,6 +222,11 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
       const updated = append ? [...feedPages, data] : [data];
       // Keep the scroll position on refresh, and only fetch later pages the listener has reached.
       while (!append && updated.length < feedPages.length && updated.at(-1)?.hasMore) {
+        if (!visible()) {
+          // Discard partial refreshes and resume from page one on return.
+          catalogDue = 0;
+          return;
+        }
         updated.push(await readPage(updated.length + 1));
         if (version !== feedVersion) return;
       }
@@ -170,11 +252,15 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
       if (data.retryingCount) message.append(" Some artist catalogs are temporarily unavailable. Melodarr will check again.");
       releases.hidden = items.length === 0;
       renderReleases(items);
-      pollDelay = data.pendingCount || items.some(item => ["queued", "downloading"].includes(item.availability))
-        ? 15_000 : (data.retryingCount ? 300_000 : 0);
-      schedulePoll();
+      for (const id of requestedIds) if (!releaseCards.has(id)) requestedIds.delete(id);
+      const catalogDelay = data.pendingCount ? refreshInterval : (data.retryingCount ? catalogRetryInterval : Infinity);
+      // A catalog may finish between pages, shifting new albums onto page one.
+      catalogDue = Math.min(append ? catalogDue : Infinity, feedLoadedAt + catalogDelay);
+      availabilityDue = pendingIds().length
+        ? Math.min(append ? availabilityDue : Infinity, feedLoadedAt + refreshInterval) : Infinity;
     } catch (error) {
       if (version !== feedVersion || error.name === "AbortError") return;
+      if (!append) catalogDue = feedPages.length ? Date.now() + refreshInterval : Infinity;
       message.replaceChildren("New releases couldn’t be loaded. ",
         button("Try again", () => void loadFeed(append), "followed-text-action"));
     } finally {
@@ -182,24 +268,35 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
         releases.removeAttribute("aria-busy");
         loading = false;
         updateControls();
+        schedulePoll();
       }
     }
   }
 
-  function renderReleases(items: FollowedRelease[]) {
+  function renderReleases(items: FollowedRelease[], updates?: Map<string, ReleaseStatus>) {
     const active = document.activeElement;
     const focusedId = active?.closest<HTMLElement>("[data-followed-release]")?.dataset.followedRelease;
     const updated = new Map<string, { node: HTMLElement; signature: string }>();
     for (const item of items) {
-      const signature = JSON.stringify(item);
       const previous = releaseCards.get(item.id);
-      const row = previous?.signature === signature ? previous : { node: options.releaseCard(item), signature };
+      const status = updates?.get(item.id);
+      if (updates && previous && !status) {
+        updated.set(item.id, previous);
+        continue;
+      }
+      if (status) Object.assign(item, status);
+      const signature = JSON.stringify(item);
+      // A completed request may have changed the button while its data stayed the same.
+      const requested = status && requestedIds.has(item.id);
+      const row = !requested && previous?.signature === signature ? previous : { node: options.releaseCard(item), signature };
       row.node.dataset.followedRelease = item.id;
       updated.set(item.id, row);
     }
     // Retain unchanged controls, also while an album request is still being sent.
     for (const [id, row] of releaseCards) {
-      if (updated.get(id)?.node !== row.node) row.node.remove();
+      const replacement = updated.get(id);
+      if (!replacement) row.node.remove();
+      else if (replacement !== row) row.node.replaceWith(replacement.node);
     }
     let index = 0;
     for (const { node } of updated.values()) {
@@ -223,6 +320,9 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
       body: JSON.stringify({ name: artist.name }), signal,
     } : { method: "DELETE", signal }).then(state => {
       if (!signal.aborted) {
+        stopPolling();
+        catalogDue = availabilityDue = Infinity;
+        requestedIds.clear();
         feedVersion++;
         feedLoadedAt = 0;
         loading = false;
@@ -339,16 +439,20 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
     if (!artists.hidden) void loadArtists();
   });
   function onView() {
-    if (!visible()) { clearTimeout(poll); return; }
+    if (!visible()) { stopPolling(); return; }
     if (loading) return;
-    if (Date.now() - feedLoadedAt > 15_000 || !feedLoadedAt) {
+    if (Date.now() - feedLoadedAt >= catalogRetryInterval || !feedLoadedAt) {
       void loadFeed();
       if (!artists.hidden) void loadArtists();
     } else schedulePoll();
   }
-  function requestChanged() {
-    feedLoadedAt = 0;
-    pollDelay = 15_000;
+  function requestChanged(id: string, fromDetail: boolean) {
+    if (!releaseCards.has(id)) return;
+    stopPolling();
+    requestedIds.add(id);
+    // The shelf button updates immediately, while requests from a detail page
+    // need to refresh that card when the listener returns to Discover.
+    availabilityDue = Math.min(availabilityDue, fromDetail || !visible() ? 0 : Date.now() + refreshInterval);
     schedulePoll();
   }
   document.addEventListener("visibilitychange", onView);

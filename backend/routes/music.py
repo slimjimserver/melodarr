@@ -9,7 +9,7 @@ from uuid import UUID
 import requests
 from flask import Blueprint, current_app, jsonify, request
 
-from .. import detail_cache, track_search_index
+from .. import artist_follows, detail_cache, track_search_index
 from ..media_urls import (
     artist_cover_art,
     artist_large_cover_art,
@@ -455,15 +455,54 @@ def _release_group_availability(release_group_ids, *, include_plex_releases=Fals
     return result
 
 
+def _followed_availability(state, album, requested):
+    if state["availableInPlex"] or state["fullyAvailableInLidarr"]:
+        return "available"
+    if state["requestStatus"] in ("downloading", "queued"):
+        return state["requestStatus"]
+    if album.get("trackFileCount"):
+        return "partial"
+    if requested or album.get("monitored"):
+        return "requested"
+    return "missing"
+
+
+def followed_release_availability(mbids):
+    """Use the same card state for the initial feed and incremental updates."""
+    if not mbids:
+        return {}
+    albums = lidarr.cached_library_availability()
+    states = _release_group_availability(mbids, include_plex_releases=True, lidarr_groups=albums)
+    # Ordinary polling of active downloads needs no request-history lookup.
+    # The detail lifecycle uses "requested" as a fallback even for missing
+    # albums, so check for evidence only when that fallback is returned.
+    requested = artist_follows.requested_release_ids([
+        mbid for mbid, state in states.items() if state["requestStatus"] == "requested"
+    ])
+    for mbid, state in states.items():
+        availability = _followed_availability(state, albums.get(mbid) or {}, mbid in requested)
+        if state["requestStatus"] == "requested" and mbid not in requested and availability != "requested":
+            state["requestStatus"] = None
+        copy = next((release for release in state["plexReleases"] if release.get("url")), {})
+        state.update(
+            availability=availability,
+            plexUrl=copy.get("url") or "",
+            plexampUrl=copy.get("plexampUrl") or "",
+        )
+    return states
+
+
 @blueprint.get("/api/music/release-groups/availability")
 @login_required
 def release_groups_availability():
-    """Return cached live status for release cards on an anime page."""
-    return _availability_response({
-        "releaseGroups": _release_group_availability(
-            _requested_release_group_ids(), include_plex_releases=True,
-        ),
-    })
+    """Return live cached status without reloading release metadata."""
+    ids = _requested_release_group_ids()
+    if request.args.get("followed") == "1":
+        eligible = artist_follows.feed_release_ids(current_user()["id"], ids)
+        states = followed_release_availability(eligible)
+    else:
+        states = _release_group_availability(ids, include_plex_releases=True)
+    return _availability_response({"releaseGroups": states})
 
 
 @blueprint.get("/api/music/artist/<mbid>/tracks")

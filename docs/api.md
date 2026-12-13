@@ -21,8 +21,19 @@ These endpoints use the signed-in account. Send the session's `X-CSRF-Token` on 
 | DELETE | `/api/me/followed-artists/{artistMbid}` | Remove the follow. Repeating the request is safe. |
 | GET | `/api/me/followed-artists` | Followed artists in name order, with their last successful check and catalog status. |
 | GET | `/api/me/new-releases` | Albums, EPs, and singles from the past 90 days, ordered by original release date descending. |
+| GET | `/api/music/release-groups/availability?followed=1&releaseGroup={mbid}` | Current card status and player links for releases in the account's new releases feed. |
 
-Both lists take `page` (starting at 1) and `limit` (1–50, default 20) and return `items`, `page`, `limit`, `total`, and `hasMore`. The release feed counts followed artists, initial checks, and scheduled retries in `followedCount`, `pendingCount`, and `retryingCount`. Each release includes its release-group `id`, `name`, artist credit, `artistId`, `date`, `type`, and `availability`. Matching Plex copies include player links. Rows for collaborations appear once.
+The followed artists and new releases lists take `page` (starting at 1) and `limit` (1–50, default 20) and return `items`, `page`, `limit`, `total`, and `hasMore`. The release feed counts followed artists, initial checks, and scheduled retries in `followedCount`, `pendingCount`, and `retryingCount`. Each release includes its release-group `id`, `name`, artist credit, `artistId`, `date`, `type`, and `availability`. Matching Plex copies include player links. Rows for collaborations appear once.
+
+For availability updates, repeat `releaseGroup` for up to 50 distinct IDs per
+request. With `followed=1`, the `releaseGroups` object maps eligible IDs to
+their current status, including `availability`, `plexUrl`, and `plexampUrl`.
+Releases outside the signed-in account's feed are omitted.
+
+While Discover is visible, the carousel checks queued and downloading releases
+every 15 seconds and rechecks newly requested releases. It updates those cards
+in place. Follow changes, pending artist catalog checks and scheduled retries
+can still trigger a full feed refresh.
 
 The account notification preference `followedReleases` defaults to false. When enabled with a configured delivery channel, later catalog checks can enqueue a release alert. Existing library-availability and request alerts retain their own preferences.
 

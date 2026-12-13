@@ -11,7 +11,7 @@ from ..responses import api_error, request_json_object
 from ..security import current_user, login_required
 from ..services import lidarr, musicbrainz
 from ..storage import db
-from .music import _release_group_availability
+from .music import followed_release_availability
 
 blueprint = Blueprint("artist_follows", __name__)
 
@@ -95,62 +95,13 @@ def _paginated(read_page):
     })
 
 
-def _requested_groups(mbids):
-    """Find household and automation requests without exposing requester identities."""
-    placeholders = ", ".join("?" for _ in mbids)
-    with db() as connection:
-        rows = connection.execute(
-            f"""SELECT mbid FROM request_history
-                WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})
-                UNION SELECT mbid FROM automation_request_history
-                WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})""",
-            (*mbids, *mbids),
-        )
-        return {row["mbid"].casefold() for row in rows}
-
-
-def _availability(state, album, requested):
-    if state["availableInPlex"] or state["fullyAvailableInLidarr"]:
-        return "available"
-    if state["requestStatus"] in ("downloading", "queued"):
-        return state["requestStatus"]
-    if album.get("trackFileCount"):
-        return "partial"
-    if requested or album.get("monitored"):
-        return "requested"
-    return "missing"
-
-
-def _decorate_releases(items):
-    if not items:
-        return
-    mbids = [item["id"] for item in items]
-    albums = lidarr.cached_library_availability()
-    states = _release_group_availability(mbids, include_plex_releases=True, lidarr_groups=albums)
-    requested = _requested_groups(mbids)
-    for item in items:
-        mbid = item["id"]
-        state = states[mbid]
-        availability = _availability(state, albums.get(mbid) or {}, mbid in requested)
-        # The detail endpoint's lifecycle defaults to "requested". A discovery
-        # row also exists before a request, so only expose that state with evidence.
-        if state["requestStatus"] == "requested" and mbid not in requested and availability != "requested":
-            state["requestStatus"] = None
-        copy = next((release for release in state["plexReleases"] if release.get("url")), {})
-        item.update(
-            state,
-            availability=availability,
-            coverArt=release_group_cover_art(mbid),
-            plexUrl=copy.get("url") or "",
-            plexampUrl=copy.get("plexampUrl") or "",
-        )
-
-
 def _new_releases(user_id, *, limit, offset):
     result = artist_follows.list_new_releases(user_id, limit=limit, offset=offset)
     result["pendingCount"] = result.pop("pendingArtists")
     result["retryingCount"] = result.pop("retryingArtists")
-    _decorate_releases(result["items"])
+    states = followed_release_availability([item["id"] for item in result["items"]])
+    for item in result["items"]:
+        item.update(states[item["id"]], coverArt=release_group_cover_art(item["id"]))
     return result
 
 

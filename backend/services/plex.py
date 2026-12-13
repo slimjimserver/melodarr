@@ -778,6 +778,11 @@ def _build_library_index(config):
     }
 
 
+def warm_library_index(server_id):
+    """Return a previously parsed index without loading the Plex snapshot."""
+    return memoized_document(_index_key(server_id), None)
+
+
 def cached_library_index(config):
     """Return lookup tables over the Plex snapshot, parsed at most once.
 

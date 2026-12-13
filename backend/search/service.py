@@ -190,6 +190,36 @@ def _recover_aliases(response, plan):
     return providers.recording_release_group_results(response, plan)
 
 
+def _artist_tracks(query, mbid=None):
+    mbid = mbid or providers.find_exact_search_artist(query)
+    tracks = providers.popular_artist_track_results(mbid, query) if mbid else []
+    return _results("track", tracks, "artist_tracks") if tracks else None
+
+
+def search_room_tracks(query, plan, *, force_musicbrainz=False):
+    """Allow whole-artist queries in Rooms without changing ordinary track search."""
+    artist_on_miss = False
+    if not (plan["artist"] or plan["versions"] or plan["isrc"]):
+        artist = track_search_index.resolve_artist(query)
+        if artist["status"] == "unique":
+            popular = _artist_tracks(query, artist["mbid"])
+            if popular:
+                return popular
+        artist_on_miss = artist["status"] == "miss"
+
+    try:
+        return search_tracks(
+            query, plan, force_musicbrainz=force_musicbrainz,
+            artist_tracks_on_miss=artist_on_miss,
+        )
+    except SearchUnavailable:
+        if artist_on_miss:
+            popular = _artist_tracks(query)
+            if popular:
+                return popular
+        raise
+
+
 def search_tracks(query, plan, *, force_musicbrainz=False, artist_tracks_on_miss=False):
     """Resolve a parsed track query with an optional whole-artist fallback for Rooms."""
     literal_plan = plan if planning.track_title_can_use_popularity(plan) else None
@@ -201,11 +231,9 @@ def search_tracks(query, plan, *, force_musicbrainz=False, artist_tracks_on_miss
     response, plan = _search_recordings(resolution["plan"], literal_plan)
     response, plan, matched = _check_recording_matches(response, plan, literal_plan)
     if artist_tracks_on_miss and not ranking.has_exact_literal_recording(response, plan):
-        artist_mbid = providers.find_exact_search_artist(query)
-        if artist_mbid:
-            popular = providers.popular_artist_track_results(artist_mbid, query)
-            if popular:
-                return _results("track", popular, "artist_tracks")
+        popular = _artist_tracks(query)
+        if popular:
+            return popular
 
     if matched:
         results = providers.recording_release_group_results(response, plan)

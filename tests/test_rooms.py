@@ -959,6 +959,7 @@ class RoomTests(RoomTestCase):
     def test_only_host_ends_and_closed_room_rejects_mutations(self):
         room = self.start()
         client, _, headers = self.guest(room)
+        choice_id = self.choice(room)
         self.assertNotEqual(
             self.post(
                 f"/api/rooms/{room['code']}/end", client=client, headers=headers
@@ -968,10 +969,13 @@ class RoomTests(RoomTestCase):
         before = deepcopy(self.pms.items)
         self.assertEqual(self.post(f"/api/rooms/{room['code']}/end").status_code, 200)
         self.assertEqual(self.pms.items, before)
+        with self.assertRaises(rooms.RoomError) as ended:
+            self.choice(room)
+        self.assertEqual(ended.exception.status, 410)
         self.assertEqual(
             self.post(
                 f"/api/rooms/{room['code']}/entries",
-                {"choiceId": self.choice(room)},
+                {"choiceId": choice_id},
                 client,
                 headers,
             ).status_code,

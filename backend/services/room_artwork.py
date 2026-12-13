@@ -50,6 +50,17 @@ def warm_album_artwork(config):
         )
 
 
+def search_context(room, tracks):
+    """Reuse scoped search hits and warm album metadata without parsing a snapshot."""
+    index = plex.warm_library_index(room["server_id"])
+    if not index:
+        return {}, {}
+    return (
+        {str(track["ratingKey"]): track for track in tracks},
+        index["releaseGroupsByRatingKey"],
+    )
+
+
 def context(room, rating_keys):
     """Optional metadata failures cannot interrupt queue synchronization."""
     try:
@@ -66,7 +77,7 @@ def context(room, rating_keys):
         return {}, {}
 
 
-def fields(room, context, *, rating_key=None, release_group=None):
+def fields(room, context, *, rating_key=None, release_group=None, choice_id=None):
     tracks, albums = context
     track = tracks.get(str(rating_key or ""), {})
     album = albums.get(track.get("albumRatingKey"), {})
@@ -75,11 +86,11 @@ def fields(room, context, *, rating_key=None, release_group=None):
         f"/api/rooms/{room['code']}/artwork/{release_group}" if release_group else ""
     )
     key = album_cache_key(room["server_id"], album)
-    artwork = (
-        f"/api/rooms/{room['code']}/plex-artwork/{key}"
-        if key and artwork_cache_file(key)
-        else fallback
-    )
+    artwork = fallback
+    if key and artwork_cache_file(key):
+        artwork = f"/api/rooms/{room['code']}/plex-artwork/{key}"
+        if choice_id:
+            artwork += "?" + urlencode({"choice": choice_id})
     return {
         "artwork": artwork,
         "artworkFallback": fallback if artwork != fallback else "",

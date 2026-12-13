@@ -19,6 +19,7 @@ ARTIST = "ddc4bf83-cb61-4b4a-8c2e-6b4064815d97"
 FOLLOWING = "/api/me/followed-artists"
 FOLLOW = f"{FOLLOWING}/{ARTIST}"
 FEED = "/api/me/new-releases"
+AVAILABILITY = "/api/music/release-groups/availability"
 
 
 class ArtistFollowRouteTests(DatabaseTestCase):
@@ -123,10 +124,58 @@ class ArtistFollowRouteTests(DatabaseTestCase):
         self.assertEqual(rows[queued]["downloadStatus"]["progress"], 42)
         self.assertIsNone(rows[missing]["requestStatus"])
         self.assertNotIn("fixture-secret", feed.get_data(as_text=True))
+        with patch.object(routes.artist_follows, "list_new_releases", side_effect=AssertionError("Reloaded the feed")):
+            batch = self.client.get(AVAILABILITY, query_string={"followed": "1", "releaseGroup": ids})
+        self.assertTrue(batch.cache_control.no_store)
+        self.assertNotIn("fixture-secret", batch.get_data(as_text=True))
+        updates = batch.get_json()["releaseGroups"]
+        self.assertEqual(set(updates), set(ids))
+        for mbid, status in updates.items():
+            self.assertNotIn("coverArt", status)
+            self.assertNotIn("artist", status)
+            for field in ("availability", "requestStatus", "downloadStatus", "plexUrl", "plexampUrl"):
+                self.assertEqual(status[field], rows[mbid][field])
         paged = self.client.get(f"{FEED}?page=2&limit=4").get_json()
         self.assertEqual([r["id"] for r in paged["items"]], ids[4:])
         self.assertEqual((paged["total"], paged["page"], paged["limit"], paged["hasMore"]), (7, 2, 4, False))
         self.assertTrue(self.client.get(f"{FEED}?limit=4").get_json()["hasMore"])
+
+    def test_followed_status_poll_is_bounded_and_excludes_other_listeners_and_stale_releases(self):
+        self.follow()
+        ids = [str(UUID(int=i + 100)) for i in range(51)]
+        day = datetime.now(timezone.utc).date().isoformat()
+        expired = str(UUID(int=200))
+        upcoming = str(UUID(int=201))
+        dated_releases = [(mbid, day) for mbid in ids]
+        dated_releases.extend([(expired, "2000-01-01"), (upcoming, "2999-01-01")])
+        with db() as connection:
+            connection.executemany("""
+                INSERT INTO followed_artist_releases
+                    (artist_mbid,release_mbid,title,release_type,release_date,earliest_date,available_date,artist_credit)
+                VALUES (?, ?, 'Single', 'Single', ?, ?, ?, 'Artist')
+            """, [(ARTIST, mbid, date, date, date) for mbid, date in dated_releases])
+            other_id = connection.execute(
+                "INSERT INTO users(username, password_hash, role, created_at) VALUES('other','x','user',0)"
+            ).lastrowid
+        other = self.app.test_client()
+        query = {"followed": "1", "releaseGroup": [ids[0], expired, upcoming, ids[0]]}
+        self.assertEqual(other.get(AVAILABILITY, query_string=query).status_code, 401)
+        with other.session_transaction() as session:
+            session.update(user_id=other_id, csrf_token="other")
+        with patch.object(routes.lidarr, "cached_library_availability", side_effect=AssertionError("Unscoped read")):
+            self.assertEqual(other.get(AVAILABILITY, query_string=query).get_json(), {"releaseGroups": {}})
+        with patch.object(routes.lidarr, "cached_download_availability", return_value={
+            ids[0]: {"progress": 75, "status": "downloading"},
+        }):
+            poll = self.client.get(AVAILABILITY, query_string=query).get_json()["releaseGroups"]
+            self.assertEqual(list(poll), [ids[0]])
+            self.assertEqual(poll[ids[0]]["availability"], "downloading")
+        limited = self.client.get(AVAILABILITY, query_string={"followed": "1", "releaseGroup": ids})
+        self.assertEqual(set(limited.get_json()["releaseGroups"]), set(ids[:50]))
+        self.client.delete(FOLLOW, headers=self.headers)
+        self.assertEqual(self.client.get(AVAILABILITY, query_string=query).get_json(), {"releaseGroups": {}})
+        ordinary = self.client.get(AVAILABILITY, query_string={"releaseGroup": ids[0]})
+        self.assertNotIn("availability", ordinary.get_json()["releaseGroups"][ids[0]])
 
     def test_list_routes_reject_invalid_pagination(self):
         for path in (FOLLOWING, FEED):

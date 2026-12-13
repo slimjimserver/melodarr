@@ -147,6 +147,193 @@ test("scrolling near the end adds older releases without replacing the current c
   expect(requests).toEqual([1, 2]);
 });
 
+const availabilityRoute = "**/api/music/release-groups/availability?*";
+
+async function pagedFeed(page: Page, items: typeof releases) {
+  const reads: number[] = [];
+  await page.clock.install();
+  await page.route("**/api/me/new-releases?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    const page = Number(params.get("page")), limit = Number(params.get("limit"));
+    reads.push(page);
+    return route.fulfill({ json: {
+      items: items.slice((page - 1) * limit, page * limit), page, limit, hasMore: page * limit < items.length,
+      total: items.length, followedCount: 1, pendingCount: 0, retryingCount: 0,
+    } });
+  });
+  await page.goto("/");
+  const row = page.locator("#followed-release-list");
+  for (let offset = 0; offset < items.length; offset += 24) {
+    if (offset) await row.press("End");
+    await expect(row.locator("article")).toHaveCount(Math.min(offset + 24, items.length));
+  }
+  return { row, reads };
+}
+
+test("three loaded pages poll only the queued release, keep focus and stop when it reaches Plex", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  const items = Array.from({ length: 52 }, (_, i) => ({
+    ...(i === 47 ? releases[4] : releases[0]), id: "album-" + i, name: "Album " + i,
+  }));
+  const batches: string[][] = [];
+  await page.route(availabilityRoute, route => {
+    const params = new URL(route.request().url()).searchParams;
+    expect(params.get("followed")).toBe("1");
+    batches.push(params.getAll("releaseGroup"));
+    return route.fulfill({ json: { releaseGroups: {
+      "album-47": batches.length === 1
+        ? { availability: "downloading", requestStatus: "downloading", downloadStatus: { progress: 72 } }
+        : { availability: "available", availableInPlex: true, plexUrl: releases[1].plexUrl },
+    } } });
+  });
+  const { row, reads } = await pagedFeed(page, items);
+  const card = row.locator('[data-followed-release="album-47"]');
+  const link = card.getByRole("link", { name: "Open details for Album 47" });
+  // Finish the carousel's keyboard scroll before measuring its snapped position.
+  await card.evaluate(element => element.scrollIntoView({ behavior: "instant", block: "nearest", inline: "start" }));
+  await link.focus();
+  const position = await row.evaluate(element => element.scrollLeft);
+  await page.clock.fastForward(15_100);
+  await expect(card).toContainText("Downloading 72%");
+  await expect(link).toBeFocused();
+  await page.clock.fastForward(15_100);
+  await expect(card.getByRole("link", { name: "Open in Plex", exact: true })).toHaveAttribute("href", releases[1].plexUrl);
+  await expect(link).toBeFocused();
+  expect(await row.evaluate(element => element.scrollLeft)).toBe(position);
+  await page.clock.fastForward(60_000);
+  expect(batches).toEqual([["album-47"], ["album-47"]]);
+  expect(reads).toEqual([1, 2, 3]);
+});
+
+test("availability batches stay within 50 and restore partial and missing release actions", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  const items = Array.from({ length: 51 }, (_, i) => ({ ...releases[4], id: "album-" + i }));
+  const batches: string[][] = [];
+  await page.route(availabilityRoute, route => {
+    const ids = new URL(route.request().url()).searchParams.getAll("releaseGroup");
+    batches.push(ids);
+    return route.fulfill({ json: { releaseGroups: Object.fromEntries(ids.map(id => [
+      id, { availability: id === "album-50" ? "partial" : "missing", requestStatus: null },
+    ])) } });
+  });
+  const { row, reads } = await pagedFeed(page, items);
+  await page.clock.fastForward(15_100);
+  await expect(row.getByRole("button", { name: "Request missing tracks" })).toBeEnabled();
+  await expect(row.getByRole("button", { name: "Request", exact: true })).toHaveCount(50);
+  expect(batches.map(batch => batch.length)).toEqual([50, 1]);
+  expect(batches.flat()).toEqual(items.map(item => item.id));
+  expect(reads).toEqual([1, 2, 3]);
+});
+
+test("a newly requested album retries transient status failures and pauses away from Discover", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await page.route("**/api/request/release-group", route => route.fulfill({ json: { pending: true, message: "Queued" } }));
+  const batches: string[][] = [];
+  await page.route(availabilityRoute, route => {
+    batches.push(new URL(route.request().url()).searchParams.getAll("releaseGroup"));
+    if (batches.length === 1) return route.fulfill({ status: 503, json: { error: "Offline" } });
+    return route.fulfill({ json: { releaseGroups: { "group-0": { availability: "available", fullyAvailableInLidarr: true } } } });
+  });
+  const { row, reads } = await pagedFeed(page, [releases[0], releases[1]]);
+  await row.getByRole("button", { name: "Request", exact: true }).click();
+  await expect(row).toContainText("Queued");
+  const first = page.waitForResponse(availabilityRoute);
+  await page.clock.fastForward(15_100);
+  await first;
+  await expect(row).toContainText("Queued");
+  await page.locator('[data-view="library"]:visible').first().click();
+  await page.clock.fastForward(30_000);
+  expect(batches).toHaveLength(1);
+  await page.locator('[data-view="discover"]:visible').first().click();
+  await expect(row).toContainText("Available");
+  expect(batches).toEqual([["group-0"], ["group-0"]]);
+  expect(reads).toEqual([1]);
+});
+
+test("an expired release reconciles the catalog once", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  const items = [releases[4], releases[0]];
+  await page.route(availabilityRoute, route => {
+    items.shift();
+    return route.fulfill({ json: { releaseGroups: {} } });
+  });
+  const { row, reads } = await pagedFeed(page, items);
+  await page.clock.fastForward(15_100);
+  await expect(row.locator("article")).toHaveCount(1);
+  await expect(row).toContainText("Missing album");
+  await page.clock.fastForward(60_000);
+  expect(reads).toEqual([1, 1]);
+});
+
+test("a failed catalog reconciliation retries and keeps polling the remaining download", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  const items = [releases[4], releases[2]];
+  const batches: string[][] = [];
+  await page.route(availabilityRoute, route => {
+    batches.push(new URL(route.request().url()).searchParams.getAll("releaseGroup"));
+    return route.fulfill({ json: { releaseGroups: {
+      "group-2": { availability: batches.length === 1 ? "downloading" : "available" },
+    } } });
+  });
+  const { row, reads } = await pagedFeed(page, items);
+  items.shift();
+  await page.route("**/api/me/new-releases?*", route =>
+    route.fulfill({ status: 503, json: { error: "Offline" } }), { times: 1 });
+  await page.clock.fastForward(15_100);
+  await expect(page.locator("#followed-release-message")).toContainText("Try again");
+  await expect(row.locator("article")).toHaveCount(2);
+  await page.clock.fastForward(15_100);
+  await expect(row.locator("article")).toHaveCount(1);
+  await page.clock.fastForward(15_100);
+  await expect(row).toContainText("Available");
+  expect(batches).toEqual([["group-4", "group-2"], ["group-2"]]);
+  expect(reads).toEqual([1, 1]);
+});
+
+test("returning before a detail request finishes still refreshes its Discover card", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  await page.route("**/api/request/release-group", async route => {
+    await wait;
+    await route.fulfill({ json: { pending: true, message: "Album queued" } });
+  });
+  await page.route(availabilityRoute, route => route.fulfill({ json: { releaseGroups: {
+    "fixture-album": { availability: "queued", requestStatus: "queued" },
+  } } }));
+  const { row, reads } = await pagedFeed(page, [{ ...releases[0], id: "fixture-album" }]);
+  await row.getByRole("link", { name: "Open details for Missing album" }).click();
+  const started = page.waitForRequest("**/api/request/release-group");
+  await page.getByRole("button", { name: "Request release group", exact: true }).click();
+  await started;
+  await page.locator("#back-to-search").click();
+  await expect(row).toBeVisible();
+  finish();
+  await expect(row).toContainText("Queued");
+  expect(reads).toEqual([1]);
+});
+
+test("sign-out cancels an old availability request even when the next listener has the same release", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => { release = resolve; });
+  await page.route(availabilityRoute, async route => {
+    await wait;
+    await route.fulfill({ json: { releaseGroups: { "group-4": { availability: "available" } } } });
+  });
+  const { row } = await pagedFeed(page, [releases[4]]);
+  const started = page.waitForRequest(availabilityRoute);
+  const aborted = page.waitForEvent("requestfailed", req => req.url().includes("/release-groups/availability?"));
+  await page.clock.fastForward(15_100);
+  await started;
+  await page.locator("#logout").click();
+  await aborted;
+  await signIn(page, "bea");
+  release();
+  await expect(row).toContainText("Queued");
+  await expect(row).not.toContainText("Available");
+});
+
 test("retry a failed feed and surface background refresh state", async ({ page, request }) => {
   await request.post("/api/auth/login", { data: { username: "ada" } });
   let unavailable = true;
@@ -183,6 +370,42 @@ test("pending catalog refresh resumes on return to Discover and keeps the curren
   await page.clock.fastForward(15_100);
   await expect(row.getByRole("link", { name: "Open details for Owned EP" })).toBeVisible();
   await expect(album).toBeFocused();
+});
+
+test("a catalog completed between pages refreshes from the start and pauses additional reads away from Discover", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await page.clock.install();
+  const items = Array.from({ length: 29 }, (_, i) => ({ ...releases[0], id: "album-" + i }));
+  const reads: number[] = [];
+  let finish!: () => void;
+  const wait = new Promise<void>(resolve => { finish = resolve; });
+  await page.route("**/api/me/new-releases?*", async route => {
+    const params = new URL(route.request().url()).searchParams;
+    const page = Number(params.get("page")), limit = Number(params.get("limit"));
+    reads.push(page);
+    if (reads.length === 3) await wait;
+    await route.fulfill({ json: {
+      items: items.slice((page - 1) * limit, page * limit), page, limit, hasMore: page * limit < items.length,
+      total: items.length, followedCount: 2, pendingCount: Number(reads.length === 1), retryingCount: 0,
+    } });
+  });
+  await page.goto("/");
+  const row = page.locator("#followed-release-list");
+  await expect(row.locator("article")).toHaveCount(24);
+  items.unshift(releases[1]);
+  await row.press("End");
+  // The shifted boundary repeats one album. The initial catalog deadline must survive the append.
+  await expect(row.locator("article")).toHaveCount(29);
+  await page.clock.fastForward(15_100);
+  await expect.poll(() => reads).toEqual([1, 2, 1]);
+  await page.locator('[data-view="library"]:visible').first().click();
+  finish();
+  await expect(row).not.toHaveAttribute("aria-busy", "true");
+  expect(reads).toEqual([1, 2, 1]);
+  await page.locator('[data-view="discover"]:visible').first().click();
+  await expect(row.locator("article")).toHaveCount(30);
+  await expect(row.locator("article").first()).toContainText("Owned EP");
+  expect(reads).toEqual([1, 2, 1, 1, 2]);
 });
 
 test("failed follow reads and writes can be retried without showing a false success", async ({ page, request }) => {

@@ -68,6 +68,8 @@ body.room-guest main { display: block; padding-top: 32px; padding-bottom: 32px; 
 .room-search-form { align-items: end; margin-top: 16px; }
 .room-search-form label { flex: 1; min-width: 140px; font-size: 12px; }
 .room-search-form input { width: 100%; }
+.room-search-status { color: var(--foreground-muted); font-size: 13px; line-height: 1.5; margin: 12px 0 0; }
+.room-search-status:empty { margin: 0; }
 .room-search-result { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .room-search-result .room-entry-detail { flex: 1; min-width: 100px; }
 .room-join { max-width: 420px; display: grid; gap: 20px; }

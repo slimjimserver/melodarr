@@ -82,6 +82,29 @@ def tracks_by_rating_key(connection, server_id, rating_keys, *, section_ids=None
     return result
 
 
+def tracks_by_artist(connection, server_id, artist, *, section_ids=None):
+    """Return a small exact-name sample before ranked artist results arrive."""
+    if not artist.strip() or (section_ids is not None and not section_ids):
+        return []
+    parameters = [server_id, artist.strip()]
+    scope = ""
+    if section_ids is not None:
+        scope = f"AND section_id IN ({', '.join('?' for _ in section_ids)}) "
+        parameters.extend(str(value) for value in section_ids)
+    # Match the displayed credit, including tracks with only an album artist.
+    # As for title lookup, SQLite can otherwise scan the whole server in
+    # rating-key order. Leave space for ranked and requestable results.
+    rows = connection.execute(
+        "SELECT rating_key FROM track_search_plex_tracks INDEXED BY idx_track_search_plex_artist "
+        "WHERE server_id = ? AND COALESCE(NULLIF(track_artist, ''), album_artist) = ? COLLATE NOCASE "
+        f"AND plex_key != '' {scope}ORDER BY rating_key LIMIT 8",
+        parameters,
+    )
+    return list(tracks_by_rating_key(
+        connection, server_id, [row["rating_key"] for row in rows], section_ids=section_ids,
+    ).values())
+
+
 def tracks_by_title(connection, server_id, titles_and_artists, *, section_ids=None):
     """Find playable Plex tracks for exact title and optional artist queries."""
     if not titles_and_artists or (section_ids is not None and not section_ids):

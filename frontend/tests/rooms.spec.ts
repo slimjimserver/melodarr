@@ -280,7 +280,158 @@ for (const width of [320, 390]) {
   });
 }
 
+async function delayedRoomSearch(page: Page) {
+  // Playwright's route.fulfill buffers the whole body. Use a real ReadableStream
+  // so the second line can arrive after the guest has already queued a track.
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (resource, options) => {
+      if (resource !== "/api/rooms/ABCDEFGHJK/search?q=first") return fetch(resource, options);
+      const headers = new Headers(options?.headers);
+      document.body.dataset.searchAccept = headers.get("Accept") || "";
+      document.body.dataset.roomRequest = headers.get("X-Room-Request") || "";
+      document.body.dataset.searchCsrf = headers.get("X-Room-CSRF") || headers.get("X-CSRF-Token") || "";
+      options?.signal?.addEventListener("abort", () => { document.body.dataset.searchCancelled = "yes"; });
+      const stream = new ReadableStream({
+        start(controller) {
+          const encoder = new TextEncoder();
+          const first = encoder.encode(JSON.stringify({ phase: "plex", results: [
+            { id: "local-choice", title: "Café", artist: "Artist", album: "Local", state: "ready" },
+          ] }) + "\r\n");
+          const split = first.indexOf(0xc3) + 1;
+          controller.enqueue(first.slice(0, split));
+          controller.enqueue(first.slice(split));
+          window.addEventListener("finish-catalog", event => {
+            controller.enqueue(encoder.encode((event as CustomEvent<string>).detail));
+            controller.close();
+          }, { once: true });
+        },
+      });
+      return new Response(stream, { headers: { "Content-Type": "application/x-ndjson; charset=utf-8" } });
+    };
+  });
+}
+
+async function submitSearch(page: Page, query: string) {
+  await page.getByLabel("Track or artist").fill(query);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+}
+
+async function finishCatalog(page: Page, line: string) {
+  await page.evaluate(detail => window.dispatchEvent(new CustomEvent("finish-catalog", { detail })), line);
+}
+
+const extraChoice = { id: "catalog-choice", artist: "Artist", title: "Another song", state: "requested" };
+
+test("a browser without a streaming decoder requests the regular JSON results", async ({ page }) => {
+  await page.addInitScript(() => { Reflect.deleteProperty(window, "TextDecoderStream"); });
+  await guest(page);
+  await page.route("**/api/rooms/ABCDEFGHJK/search?*", async route => {
+    expect(route.request().headers().accept).toBe("application/json");
+    await route.fulfill({ json: { results: [extraChoice] } });
+  });
+  await submitSearch(page, "song");
+  await expect(page.getByRole("button", { name: "Request Another song" })).toBeEnabled();
+});
+
+test("guest queues a Plex choice before the catalog finishes and keeps feedback and focus", async ({ page }) => {
+  await delayedRoomSearch(page);
+  await guest(page);
+  await page.route("**/api/rooms/ABCDEFGHJK/entries", async route => {
+    expect(route.request().headers()["x-room-csrf"]).toBe("guest-csrf");
+    expect(route.request().postDataJSON()).toEqual({ choiceId: "local-choice" });
+    const queued = { id: "queued-local", title: "Café", artist: "Artist", state: "ready" };
+    await route.fulfill({ status: 201, json: { room: { ...room, version: 4, queue: [...room.queue, queued] } } });
+  });
+  await submitSearch(page, "first");
+  await expect(page.locator("body")).toHaveAttribute("data-search-accept", "application/x-ndjson");
+  await expect(page.locator("body")).toHaveAttribute("data-room-request", "1");
+  await expect(page.locator("body")).toHaveAttribute("data-search-csrf", "guest-csrf");
+  await expect(page.locator(".room-search").getByRole("status")).toContainText("Searching the catalog");
+  const local = page.getByRole("button", { name: "Add Café to queue" });
+  await local.click();
+  await expect(page.locator(".room-queue li").last()).toContainText("Café");
+  await expect(page.locator(".room-message")).toContainText("Café added to the Room");
+  await local.focus();
+  await finishCatalog(page, JSON.stringify({ phase: "catalog", results: [extraChoice] }) + "\n");
+  await expect(page.locator(".room-search-result strong")).toHaveText(["Café", "Another song"]);
+  await expect(local).toBeFocused();
+  await expect(page.locator(".room-message")).toContainText("Café added to the Room");
+  await expect(page.locator(".room-search").getByRole("status")).toHaveText("2 tracks found.");
+});
+
+test("editing a query cancels its stream and ignores a late catalog result", async ({ page }) => {
+  await delayedRoomSearch(page);
+  await guest(page);
+  await page.route("**/api/rooms/ABCDEFGHJK/search?q=second", route => route.fulfill({
+    contentType: "application/x-ndjson",
+    body: '{"phase":"plex","results":[]}\n{"phase":"catalog","results":[]}',
+  }));
+  await submitSearch(page, "first");
+  await expect(page.getByRole("button", { name: "Add Café to queue" })).toBeVisible();
+  await submitSearch(page, "second");
+  await expect(page.locator("body")).toHaveAttribute("data-search-cancelled", "yes");
+  await expect(page.locator(".room-search")).toContainText("No requestable tracks found");
+  await finishCatalog(page, JSON.stringify({ phase: "catalog", results: [extraChoice] }));
+  await expect(page.locator(".room-search-result")).toHaveCount(0);
+  await expect(page.locator(".room-search-form")).not.toHaveAttribute("aria-busy", "true");
+});
+
+for (const [reason, response, expected] of [
+  ["unavailable", JSON.stringify({ phase: "catalog", results: [], error: "Catalog unavailable." }), "Catalog unavailable."],
+  ["malformed", '{"phase":"catalog","results":{}}', "Catalog search was interrupted"],
+  ["truncated", "", "Catalog search was interrupted"],
+]) {
+  test(`Plex choices remain usable when the catalog response is ${reason}`, async ({ page }) => {
+    await delayedRoomSearch(page);
+    await guest(page);
+    await submitSearch(page, "first");
+    const local = page.getByRole("button", { name: "Add Café to queue" });
+    await expect(local).toBeVisible();
+    await finishCatalog(page, response);
+    await expect(page.locator(".room-search").getByRole("status")).toContainText(expected);
+    await expect(local).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Search", exact: true })).toBeEnabled();
+  });
+}
+
+test("a failed search can be retried for a catalog-only match", async ({ page }) => {
+  await guest(page);
+  const endpoint = "**/api/rooms/ABCDEFGHJK/search?*";
+  await page.route(endpoint, route => route.fulfill({
+    contentType: "application/x-ndjson",
+    body: [
+      JSON.stringify({ phase: "plex", results: [] }),
+      JSON.stringify({ phase: "catalog", results: [extraChoice] }),
+    ].join("\n") + "\n",
+  }));
+  await page.route(endpoint, route => route.fulfill({
+    status: 429, json: { error: "Too many Room requests. Retry in a minute." },
+  }), { times: 1 });
+  await submitSearch(page, "song");
+  await expect(page.locator(".room-search").getByRole("status")).toContainText("Retry in a minute.");
+  await expect(page.locator(".room-search-result")).toHaveCount(0);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Request Another song" })).toBeEnabled();
+  await expect(page.locator(".room-search").getByRole("status")).toHaveText("1 track found.");
+});
+
+test("leaving a host Room cancels the outstanding search", async ({ page }) => {
+  await delayedRoomSearch(page);
+  await host(page);
+  await page.route("**/api/rooms/active", route => route.fulfill({ json: { room } }));
+  await page.goto("/rooms");
+  await submitSearch(page, "first");
+  await expect(page.getByRole("button", { name: "Add Café to queue" })).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-search-csrf", "csrf-ada");
+  await page.getByRole("link", { name: "Your library" }).click();
+  await expect(page.locator("body")).toHaveAttribute("data-search-cancelled", "yes");
+  await finishCatalog(page, JSON.stringify({ phase: "catalog", results: [extraChoice] }));
+  await expect(page.locator(".room-search")).not.toContainText("Another song");
+});
+
 test("guest realtime completion and closure remove request controls", async ({ page }) => {
+  await delayedRoomSearch(page);
   await page.addInitScript(() => {
     const Original = window.EventSource;
     window.EventSource = class extends Original {
@@ -295,11 +446,16 @@ test("guest realtime completion and closure remove request controls", async ({ p
     new MessageEvent("room", { data: JSON.stringify(state) }),
   ), { ...room, version: 4, queue: room.queue.map(entry => ({ ...entry, state: "ready" })) });
   await expect(page.locator(".room-queue li").last()).toContainText("Ready");
+  await submitSearch(page, "first");
+  await expect(page.getByRole("button", { name: "Add Café to queue" })).toBeVisible();
   await page.evaluate(state => (window as Window & { roomSource?: EventSource }).roomSource?.dispatchEvent(
     new MessageEvent("room", { data: JSON.stringify(state) }),
   ), { ...room, version: 5, status: "closed" });
   await expect(page.getByText(/This Room has ended/)).toBeVisible();
+  await expect(page.locator("body")).toHaveAttribute("data-search-cancelled", "yes");
+  await finishCatalog(page, JSON.stringify({ phase: "catalog", results: [extraChoice] }));
   await expect(page.getByLabel("Track or artist")).toBeHidden();
+  await expect(page.locator(".room-search")).not.toContainText("Another song");
 });
 
 test("guest join failure is clear and retryable", async ({ page }) => {

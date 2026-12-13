@@ -57,6 +57,7 @@ __all__ = [
     "plex_recording_mbids_by_rating_key",
     "plex_recording_tracks",
     "plex_recording_tracks_batch",
+    "plex_tracks_by_artist",
     "plex_tracks_by_rating_key",
     "plex_tracks_by_title",
     "rebuild_from_cache",
@@ -641,6 +642,12 @@ def plex_tracks_by_rating_key(server_id, rating_keys, *, section_ids=None):
     initialize()
     with cache_db() as connection:
         return plex.tracks_by_rating_key(connection, server_id, rating_keys, section_ids=section_ids)
+
+
+def plex_tracks_by_artist(server_id, artist, *, section_ids=None):
+    initialize()
+    with cache_db() as connection:
+        return plex.tracks_by_artist(connection, server_id, artist, section_ids=section_ids)
 
 
 def plex_tracks_by_title(server_id, titles_and_artists, *, section_ids=None):

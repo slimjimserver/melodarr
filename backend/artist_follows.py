@@ -117,10 +117,53 @@ def list_followed_artists(user_id, *, limit=24, offset=0):
         return {"items": [dict(row) for row in rows], "total": total}
 
 
-def list_new_releases(user_id, *, limit=24, offset=0):
-    """Read one chronological page from a consistent local snapshot."""
+_FEED_SOURCE = """
+    FROM artist_follows f
+    JOIN followed_artist_releases r ON r.artist_mbid = f.artist_mbid
+    JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
+    WHERE f.user_id = ? AND r.earliest_date >= ? AND r.available_date <= ?
+"""
+
+
+def _feed_params(user_id):
     today = datetime.fromtimestamp(time.time(), timezone.utc).date()
     cutoff = today - timedelta(days=FEED_DAYS - 1)
+    return user_id, cutoff.isoformat(), today.isoformat()
+
+
+def feed_release_ids(user_id, mbids):
+    """Restrict a status refresh to the listener's current feed without paging it."""
+    if not mbids:
+        return []
+    placeholders = ", ".join("?" for _ in mbids)
+    with db() as connection:
+        rows = connection.execute(
+            "SELECT DISTINCT r.release_mbid " + _FEED_SOURCE
+            + f" AND r.release_mbid IN ({placeholders})",
+            (*_feed_params(user_id), *mbids),
+        )
+        return [row["release_mbid"] for row in rows]
+
+
+def requested_release_ids(mbids):
+    """Check for requests without returning household or automation identities."""
+    if not mbids:
+        return set()
+    placeholders = ", ".join("?" for _ in mbids)
+    with db() as connection:
+        rows = connection.execute(
+            f"""SELECT mbid FROM request_history
+                WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})
+                UNION SELECT mbid FROM automation_request_history
+                WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})""",
+            (*mbids, *mbids),
+        )
+        return {row["mbid"].casefold() for row in rows}
+
+
+def list_new_releases(user_id, *, limit=24, offset=0):
+    """Read one chronological page from a consistent local snapshot."""
+    params = _feed_params(user_id)
     with db() as connection:
         connection.execute("BEGIN")
         status = connection.execute("""
@@ -130,14 +173,7 @@ def list_new_releases(user_id, *, limit=24, offset=0):
             FROM artist_follows f JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
             WHERE f.user_id = ?
         """, (RELEASE_TYPE_FILTER, user_id)).fetchone()
-        eligible = """
-            FROM artist_follows f
-            JOIN followed_artist_releases r ON r.artist_mbid = f.artist_mbid
-            JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
-            WHERE f.user_id = ? AND r.earliest_date >= ? AND r.available_date <= ?
-        """
-        params = (user_id, cutoff.isoformat(), today.isoformat())
-        total = connection.execute("SELECT COUNT(DISTINCT r.release_mbid) " + eligible, params).fetchone()[0]
+        total = connection.execute("SELECT COUNT(DISTINCT r.release_mbid) " + _FEED_SOURCE, params).fetchone()[0]
         # A collaboration may belong to several followed discographies. Choose
         # one stable link to a followed artist and preserve the full credit.
         rows = connection.execute("""
@@ -147,7 +183,7 @@ def list_new_releases(user_id, *, limit=24, offset=0):
                        r.release_type AS type, r.release_date AS date,
                        ROW_NUMBER() OVER (PARTITION BY r.release_mbid
                                           ORDER BY a.last_checked_at DESC, a.mbid) AS position
-        """ + eligible + """
+        """ + _FEED_SOURCE + """
             ) WHERE position = 1 ORDER BY date DESC, id LIMIT ? OFFSET ?
         """, (*params, limit, offset))
         return {**dict(status), "items": [dict(row) for row in rows], "total": total}

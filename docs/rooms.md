@@ -39,16 +39,18 @@ the host can reorder, remove, retry synchronization, or end the Room. Ending
 leaves the selected Plex player and its queue running; Rooms remain active until
 ended.
 
-Track search lists exact matches from the Room's selected Plex libraries
-first. **Add to queue** plays the displayed Plex copy, including a version on
-another release or a track without a MusicBrainz mapping. **Request track**
-can acquire a specific catalog recording. The album label distinguishes
-versions of the same song.
+Track search shows exact matches from the Room's selected Plex libraries as
+soon as the local index responds. Guests and hosts can use **Add to queue**
+while the catalog is still loading. This adds the displayed Plex copy, including
+a version on another release or a track without a MusicBrainz mapping.
+Additional results appear below the local matches. Use **Request track** to
+acquire a specific catalog recording. The album label distinguishes versions
+of the same song.
 
-An exact artist-name search can list up to 15 popular tracks using Deezer's
-popularity scores and MusicBrainz recording identities. Playable Plex copies
-appear first. Use a song title or a title with an artist to search for a
-specific track.
+An exact artist-name search can show up to eight local tracks immediately.
+The catalog can add up to 15 popular tracks using Deezer's popularity scores
+and MusicBrainz recording identities. Use a song title or a title with an
+artist to search for a specific track.
 
 The current item comes from the original player's active music stream and
 recent PMS playback notification. Up Next is the first item immediately after
@@ -117,6 +119,12 @@ and queue entries carry additive `artwork` / `artworkFallback` URLs; Plex IDs
 remain internal and `queue[].recordingMbid` is retained. Successful image
 responses have private browser caching, normal dimensions and revision-based
 Plex ETags. Covers load eagerly in the hero and lazily in the queue.
+
+Search results can use a cached Plex album cover when its metadata is already
+in memory. The cover URL includes the opaque choice ID so a participant can
+load it before queueing the song. The server checks the Room, choice expiry,
+selected library and album key. Cold searches use release-group artwork when
+available and skip loading the full Plex library snapshot.
 
 The existing `room` SSE channel also publishes artwork changes when the queue
 revision is unchanged. The frontend updates existing hero/entry DOM nodes by
@@ -395,12 +403,13 @@ source is introduced.
 | --- | --- |
 | Schema and idempotent migration | `backend/room_storage.py` |
 | Shared queue synchronization and write journals | `backend/services/rooms.py` |
+| Local Plex lookups and shared catalog search | `backend/track_index/plex.py`, `backend/search/service.py` |
 | Owned stream discovery, notifications, PMS REST | `backend/services/plex_rooms.py` |
 | Permissions, guest capabilities, SSE and safe artwork | `backend/routes/rooms.py` |
 | Read-only host diagnostics | `backend/services/room_diagnostics.py` |
 | Periodic reconciliation and bounded maintenance | `backend/workers/rooms.py` |
-| Host/guest presentation and player/queue picker | `frontend/src/rooms.ts` |
-| Regressions | `tests/test_rooms.py`, `tests/test_room_hardening.py`, `frontend/tests/rooms.spec.ts` |
+| Host/guest presentation, player/queue picker and streamed search | `frontend/src/rooms.ts`, `frontend/src/room-search.ts` |
+| Regressions | `tests/test_rooms.py`, `tests/test_room_hardening.py`, `tests/test_room_search.py`, `frontend/tests/rooms.spec.ts` |
 
 ## HTTP routes
 
@@ -414,7 +423,7 @@ All routes are under `/api/rooms`; automation API keys grant no Room authority.
 | GET `/<code>/diagnostics` | That signed-in host only; read-only private diagnostics |
 | POST `/<code>/join` | Public; creates/reuses scoped guest identity |
 | GET `/<code>` | Host or joined guest; safe state |
-| GET `/<code>/search?q=...` | Participant; existing track search |
+| GET `/<code>/search?q=...` | Participant track search with optional streaming |
 | POST `/<code>/entries` | Participant; opaque `{choiceId}` |
 | PUT `/<code>/order` | Host; `{entryIds, version}` for all upcoming entries |
 | DELETE `/<code>/entries/<entry_id>` | Host; `{version}` |
@@ -423,6 +432,25 @@ All routes are under `/api/rooms`; automation API keys grant no Room authority.
 | GET `/<code>/events` | Participant; SSE updates and closure |
 | GET `/<code>/invite` | Owning signed-in host; secure `invitePath`, no-store |
 | GET `/<code>/artwork/<release-group-mbid>` | Participant; scoped artwork |
+| GET `/<code>/plex-artwork/<opaque-key>` | Cached cover for current playback, queue entries or a matching unexpired `choice` |
+
+Search returns one JSON object with a `results` array by default. Clients
+that send `Accept: application/x-ndjson` receive two newline-delimited JSON
+objects in order. For example, a local match with no additional catalog hits
+looks like this.
+
+```jsonl
+{"phase":"plex","results":[{"id":"opaque-choice-id","title":"Song","artist":"Artist","album":"Album","state":"ready"}]}
+{"phase":"catalog","results":[]}
+```
+
+The first line contains saved choices that can be submitted to `/entries`
+immediately. The second contains only additional choices. Either list may be
+empty. The combined limit is 25 choices per search. If the catalog fails, the
+second line includes an `error` message and local choices remain usable.
+Both lines count as one search for rate limiting. The server sends
+`X-Accel-Buffering: no`. If results arrive together behind a reverse proxy,
+disable response buffering for the Room search route.
 
 JSON start/join/entry/order/delete requests require `Content-Type: application/json`
 and `X-Room-Request: 1`. Host mutations require the existing `X-CSRF-Token`;

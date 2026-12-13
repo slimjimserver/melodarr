@@ -69,6 +69,43 @@ class PlexTrackTests(DatabaseTestCase):
             plex_metadata.full_enrichment_requested = False
         plex_metadata.wake_requested.clear()
 
+    def test_early_artist_matches_use_effective_credit_and_selected_playable_library(self):
+        def track(key, **fields):
+            return {
+                "ratingKey": str(key), "key": f"/library/metadata/{key}",
+                "title": f"Track {key}", "trackArtist": "Artist", "librarySectionId": "1",
+                **fields,
+            }
+
+        track_search_index.index_plex_library({"serverId": "server-1", "tracks": [
+            track(1, trackArtist="Other", albumArtist="Artist"),
+            track(2, trackArtist="", albumArtist="Artist"),
+            track(3, librarySectionId="2"),
+            {**track(4), "key": ""},
+            track(5, trackArtist="Artist Two"), track(6),
+        ]})
+        search = track_search_index.plex_tracks_by_artist
+        matches = search("server-1", "ARTIST", section_ids=["1"])
+        self.assertEqual([match["ratingKey"] for match in matches], ["2", "6"])
+        self.assertEqual(search("server-1", "Artist", section_ids=[]), [])
+        self.assertEqual(search("other-server", "Artist", section_ids=["1"]), [])
+        track_search_index.index_plex_library({"serverId": "server-1", "tracks": [
+            track(key) for key in range(100, 150)
+        ]})
+        self.assertEqual(len(search("server-1", "Artist")), 8)
+
+    def test_early_artist_lookup_uses_artist_index_even_in_rating_key_order(self):
+        track_search_index.initialize()
+        statements = []
+        with api_cache.cache_db() as connection:
+            connection.set_trace_callback(statements.append)
+            with patch.object(track_search_index, "cache_db", return_value=connection):
+                track_search_index.plex_tracks_by_artist("server-1", "Artist", section_ids=["1"])
+            connection.set_trace_callback(None)
+            lookup = next(sql for sql in statements if sql.startswith("SELECT rating_key"))
+            plan = connection.execute("EXPLAIN QUERY PLAN " + lookup).fetchall()
+        self.assertTrue(any("idx_track_search_plex_artist" in row["detail"] for row in plan))
+
     def snapshot(self, tracks=None, albums=None):
         inventory = {
             "artists": [],

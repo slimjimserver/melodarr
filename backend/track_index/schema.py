@@ -177,6 +177,14 @@ def ensure_schema(connection):
         "CREATE INDEX IF NOT EXISTS idx_track_search_plex_title "
         "ON track_search_plex_tracks (server_id, title COLLATE NOCASE)"
     )
+    # This index is additive. Existing Plex snapshots need no provider refresh.
+    connection.execute("""
+        CREATE INDEX IF NOT EXISTS idx_track_search_plex_artist
+        ON track_search_plex_tracks (
+            server_id, COALESCE(NULLIF(track_artist, ''), album_artist) COLLATE NOCASE,
+            rating_key
+        ) WHERE plex_key != ''
+    """)
     connection.execute("""
         CREATE TABLE IF NOT EXISTS track_search_plex_isrcs (
             server_id TEXT NOT NULL, rating_key TEXT NOT NULL, isrc TEXT NOT NULL,

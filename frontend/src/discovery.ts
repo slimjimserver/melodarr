@@ -661,12 +661,14 @@ export function setupDiscovery(session: DiscoverySession) {
         mbid: releaseGroup.id,
         ...(releaseGroup.animeContext || {}),
       }, detailSessionAbort.signal);
+      // A listener can return to Discover before the detail request completes.
+      if (action.sessionGeneration !== detailSessionGeneration) return;
+      artistFollows.requestChanged(releaseGroup.id, Boolean(action.detail));
       if (!isCurrentDetailAction(action)) return;
       showToast(result.message);
       button.textContent = result.alreadyExists
         ? "Available"
         : (result.pending ? "Queued" : "Requested");
-      artistFollows.requestChanged();
       if (
         currentDetail?.kind === "release-group"
         && currentDetail.id === releaseGroup.id
