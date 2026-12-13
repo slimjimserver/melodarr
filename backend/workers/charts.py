@@ -2,10 +2,7 @@
 import logging
 from threading import Event
 
-if __package__ == "backend.workers":
-    from ..services import charts
-else:
-    from services import charts
+from ..services import charts
 
 logger = logging.getLogger(__name__)
 

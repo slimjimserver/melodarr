@@ -10,27 +10,15 @@ from uuid import UUID, uuid4
 
 import requests
 
-if __package__ == "backend.workers":
-    from .. import notifications
-    from ..artist_follows import (
-        ALERT_GRACE_DAYS,
-        FEED_DAYS,
-        RELEASE_TYPE_FILTER,
-        RELEASE_TYPES,
-    )
-    from ..services import musicbrainz
-    from ..storage import db
-else:
-    import notifications
-    from artist_follows import (
-        ALERT_GRACE_DAYS,
-        FEED_DAYS,
-        RELEASE_TYPE_FILTER,
-        RELEASE_TYPES,
-    )
-    from services import musicbrainz
-    from storage import db
-
+from .. import notifications
+from ..artist_follows import (
+    ALERT_GRACE_DAYS,
+    FEED_DAYS,
+    RELEASE_TYPE_FILTER,
+    RELEASE_TYPES,
+)
+from ..services import musicbrainz
+from ..storage import db
 
 logger = logging.getLogger(__name__)
 wake_requested = Event()

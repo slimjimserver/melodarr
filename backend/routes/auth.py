@@ -12,39 +12,21 @@ import requests
 from flask import Blueprint, current_app, jsonify, request, session
 from werkzeug.security import check_password_hash, generate_password_hash
 
-if __package__ == "backend.routes":
-    from ..api_cache import clear_cache
-    from ..detail_cache import invalidate_all as invalidate_detail_payloads
-    from ..instance_settings import application_identity
-    from ..responses import api_error, request_json_object
-    from ..security import (
-        current_user,
-        login_required,
-        resolve_account_user,
-        start_session,
-        user_payload,
-    )
-    from ..services import plex, plex_auth
-    from ..storage import db, get_service, save_service
-    from ..workers import plex as plex_worker
-    from ..workers import plex_history as plex_history_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from api_cache import clear_cache
-    from detail_cache import invalidate_all as invalidate_detail_payloads
-    from instance_settings import application_identity
-    from responses import api_error, request_json_object
-    from security import (
-        current_user,
-        login_required,
-        resolve_account_user,
-        start_session,
-        user_payload,
-    )
-    from services import plex, plex_auth
-    from storage import db, get_service, save_service
-    from workers import plex as plex_worker
-    from workers import plex_history as plex_history_worker
-
+from ..api_cache import clear_cache
+from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..instance_settings import application_identity
+from ..responses import api_error, request_json_object
+from ..security import (
+    current_user,
+    login_required,
+    resolve_account_user,
+    start_session,
+    user_payload,
+)
+from ..services import plex, plex_auth
+from ..storage import db, get_service, save_service
+from ..workers import plex as plex_worker
+from ..workers import plex_history as plex_history_worker
 
 blueprint = Blueprint("auth", __name__)
 PLEX_FLOW_TTL = 15 * 60

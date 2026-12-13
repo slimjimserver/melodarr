@@ -1,20 +1,26 @@
 """Taste input privacy and independent chart refresh regressions."""
-if __package__:
-    from ._test_environment import TEST_ROOT
-    from .test_backend import DatabaseTestCase
-else:
-    from _test_environment import TEST_ROOT
-    from test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import time
 from unittest.mock import patch
 
-from backend import recommendation_feed as feed, recommendation_preferences as prefs
+from backend import recommendation_feed as feed
+from backend import recommendation_preferences as prefs
 from backend import recommendations as engine
-from backend.services import charts
-from backend.storage import db, record_request, get_request_history, save_recommendation_cache, init_db, save_service
 from backend.api_cache import set_cache_document
+from backend.services import charts
+from backend.storage import (
+    db,
+    get_request_history,
+    init_db,
+    record_request,
+    save_recommendation_cache,
+    save_service,
+)
 from backend.workers import charts as chart_worker
+from tests.helpers import DatabaseTestCase
 
 ARTIST = {"id": "11111111-1111-4111-8111-111111111111", "name": "Favorite Artist"}
 

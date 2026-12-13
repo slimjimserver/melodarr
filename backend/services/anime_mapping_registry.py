@@ -10,11 +10,7 @@ import json
 import time
 from uuid import UUID
 
-if __package__ == "backend.services":
-    from ..storage import db
-else:  # Support the existing `python backend/app.py` entry point.
-    from storage import db
-
+from ..storage import db
 
 SCHEMA_VERSION = 2
 STATUSES = frozenset({"proposed", "confirmed", "rejected"})

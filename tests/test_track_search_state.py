@@ -4,8 +4,9 @@ Every fixture lives in the process-wide isolated test database. Search keeps
 its existing release-group cards; state describes the matched recording only.
 """
 
-from ._test_environment import TEST_ROOT  # noqa: F401
-from .test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import statistics
@@ -16,9 +17,19 @@ from unittest.mock import patch
 import requests
 
 from backend import api_cache, cache_memo, storage, track_search_index
-from backend.routes import discovery
-from backend.services import deezer, lidarr, listenbrainz, musicbrainz, plex, recording_acquisition, recording_requests, release_requests
-from backend.workers import lidarr_library, lidarr_searches, plex as plex_worker
+from backend.search import local, planning, providers
+from backend.services import (
+    deezer,
+    lidarr,
+    listenbrainz,
+    musicbrainz,
+    recording_acquisition,
+    recording_requests,
+    release_requests,
+)
+from backend.workers import lidarr_library, lidarr_searches
+from backend.workers import plex as plex_worker
+from tests.helpers import DatabaseTestCase
 
 
 def mbid(number):
@@ -42,8 +53,8 @@ class TrackSearchStateTests(DatabaseTestCase):
         with storage.db() as connection:
             self.user_id = connection.execute("SELECT id FROM users").fetchone()[0]
         storage.save_service("plex", {"machineIdentifier": "server", "librarySectionIds": ["1"]})
-        self.original_local_resolution = discovery._local_track_resolution
-        self.local = self.enterContext(patch.object(discovery, "_local_track_resolution", side_effect=lambda plan: {"plan": plan, "results": []}))
+        self.original_local_resolution = local.local_track_resolution
+        self.local = self.enterContext(patch.object(local, "local_track_resolution", side_effect=lambda plan: {"plan": plan, "results": []}))
         self.search_provider = self.enterContext(patch.object(musicbrainz, "search", side_effect=self.provider))
         self.enterContext(patch("requests.sessions.Session.request", side_effect=AssertionError("Live provider call")))
         self.enterContext(patch.object(recording_acquisition, "resolve", side_effect=AssertionError("Acquisition resolution")))
@@ -200,7 +211,7 @@ class TrackSearchStateTests(DatabaseTestCase):
 
     def test_k_release_group_alias_fallback_does_not_invent_recording(self):
         self.recordings = []
-        with patch.object(discovery, "_track_release_group_alias_results", return_value=[{"id": GROUP, "name": "Song Single"}]):
+        with patch.object(providers, "track_release_group_alias_results", return_value=[{"id": GROUP, "name": "Song Single"}]):
             result = self.search()[0]
         self.assertNotIn("recordingMbid", result)
         self.assertNotIn("recordingState", result)
@@ -305,7 +316,7 @@ class TrackSearchStateTests(DatabaseTestCase):
 
     def test_o_ranking_and_card_fields_stay_unchanged(self):
         self.recordings = [self.recording(mbid(i), mbid(1000 + i), score=100 - i) for i in (3, 1, 2)]
-        baseline = discovery._recording_release_group_results({"recordings": self.recordings}, discovery._track_search_plan("Song"))
+        baseline = providers.recording_release_group_results({"recordings": self.recordings}, planning.track_search_plan("Song"))
         enriched = self.search()
         self.assertEqual([{k: v for k, v in r.items() if k != "recordingState"} for r in enriched], baseline)
 
@@ -428,7 +439,7 @@ class TrackSearchStateTests(DatabaseTestCase):
             with self.subTest(query=query):
                 self.search_provider.reset_mock()
                 result = self.search(query)[0]
-                plan = discovery._track_search_plan(query)
+                plan = planning.track_search_plan(query)
                 call = self.search_provider.call_args_list[0]
                 self.assertEqual(call.args, (plan["query"], "track"))
                 self.assertEqual(call.kwargs["plain_search"], plan["plainSearch"])
@@ -489,14 +500,14 @@ class TrackSearchStateTests(DatabaseTestCase):
         for i in range(1, 26):
             self.intent(mbid(i), mbid(1000 + i))
         self.snapshots(downloads={mbid(1000 + i): {"progress": 63} for i in range(1, 26)})
-        response, plan = {"recordings": self.recordings}, discovery._track_search_plan("Song")
+        response, plan = {"recordings": self.recordings}, planning.track_search_plan("Song")
         def measure(enriched):
             timings = []
             for _ in range(30):
                 started = time.perf_counter()
-                results = discovery._recording_release_group_results(response, plan)
+                results = providers.recording_release_group_results(response, plan)
                 if enriched:
-                    discovery._enrich_track_recording_states(results)
+                    providers.enrich_track_recording_states(results)
                 timings.append((time.perf_counter() - started) * 1000)
                 self.assertEqual(len(results), 25)
             return statistics.median(timings)

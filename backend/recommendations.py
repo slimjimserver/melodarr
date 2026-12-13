@@ -7,29 +7,16 @@ from datetime import datetime, timezone
 
 import requests
 
-if __package__:
-    from .media_urls import artist_cover_art, release_group_cover_art
-    from .services import lastfm, lidarr, listenbrainz, musicbrainz, plex
-    from .storage import (
-        get_request_history,
-        get_lastfm_api_key,
-        get_plex_listens,
-        get_service,
-        recommendation_users,
-        save_recommendation_cache,
-    )
-else:  # Support the existing `python backend/app.py` entry point.
-    from media_urls import artist_cover_art, release_group_cover_art
-    from services import lastfm, lidarr, listenbrainz, musicbrainz, plex
-    from storage import (
-        get_request_history,
-        get_lastfm_api_key,
-        get_plex_listens,
-        get_service,
-        recommendation_users,
-        save_recommendation_cache,
-    )
-
+from .media_urls import artist_cover_art, release_group_cover_art
+from .services import lastfm, lidarr, listenbrainz, musicbrainz, plex
+from .storage import (
+    get_lastfm_api_key,
+    get_plex_listens,
+    get_request_history,
+    get_service,
+    recommendation_users,
+    save_recommendation_cache,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1162,10 +1149,7 @@ def refresh_recommendation_cache():
                 user,
                 shared_exclusions=shared_exclusions,
             )
-            if __package__:
-                from .recommendation_feed import build_personal_feed
-            else:
-                from recommendation_feed import build_personal_feed
+            from .recommendation_feed import build_personal_feed
             payload = build_personal_feed(user, payload, shared_exclusions)
             save_recommendation_cache(user["id"], payload)
             if (payload.get("requestStatus") == "unavailable"

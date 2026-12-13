@@ -7,47 +7,25 @@ import unicodedata
 from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
 
-if __package__ == "backend.routes":
-    from .account import (
-        _apply_history_metadata,
-        _history_anime_links,
-        _history_metadata,
-        _needs_history_metadata,
-        _profile_history_item,
-        _profile_plex_index,
-        _requested_page,
-        apply_release_group_lifecycle,
-    )
-    from ..responses import api_error
-    from ..security import admin_required, current_user
-    from ..services import lastfm
-    from ..storage import (
-        db,
-        delete_recommendation_cache,
-        get_lastfm_api_key,
-    )
-    from ..workers import recommendations as recommendation_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from routes.account import (
-        _apply_history_metadata,
-        _history_anime_links,
-        _history_metadata,
-        _needs_history_metadata,
-        _profile_history_item,
-        _profile_plex_index,
-        _requested_page,
-        apply_release_group_lifecycle,
-    )
-    from responses import api_error
-    from security import admin_required, current_user
-    from services import lastfm
-    from storage import (
-        db,
-        delete_recommendation_cache,
-        get_lastfm_api_key,
-    )
-    from workers import recommendations as recommendation_worker
-
+from ..responses import api_error
+from ..security import admin_required, current_user
+from ..services import lastfm
+from ..storage import (
+    db,
+    delete_recommendation_cache,
+    get_lastfm_api_key,
+)
+from ..workers import recommendations as recommendation_worker
+from .account import (
+    _apply_history_metadata,
+    _history_anime_links,
+    _history_metadata,
+    _needs_history_metadata,
+    _profile_history_item,
+    _profile_plex_index,
+    _requested_page,
+    apply_release_group_lifecycle,
+)
 
 blueprint = Blueprint("admin", __name__)
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,32}")

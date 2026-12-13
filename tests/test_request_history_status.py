@@ -1,18 +1,14 @@
 """History status filters share local card availability and run before pagination."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 from unittest.mock import patch
-from backend import request_history_search
 
-if __package__:
-    from .test_backend import DatabaseTestCase
-else:
-    from test_backend import DatabaseTestCase
+from backend import request_history_search
 from backend.storage import db, enqueue_lidarr_search, record_request, save_service
+from tests.helpers import DatabaseTestCase
 
 
 class RequestHistoryStatusTests(DatabaseTestCase):

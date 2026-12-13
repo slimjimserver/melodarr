@@ -106,8 +106,22 @@ docker run --rm melodarr-local python -m unittest discover -s tests -t . -v
 
 Local builds pull base images from Docker Hub. To use Amazon ECR Public for base images, as GitHub CI does, add `--build-arg BASE_IMAGE_REGISTRY=public.ecr.aws/docker/library` to `docker build`.
 
-For the local Flask server, `PORT` defaults to `5056`. Set `FLASK_DEBUG=1` for local development only.
-When running `python backend/app.py` directly, start `python -m backend.worker` in a second terminal with the same environment to run catalog checks and notification delivery. The Docker image starts the workers automatically.
+### Local development
+
+From the repository root, with a Python virtual environment active and pnpm installed, run
+
+```sh
+python -m pip install -r backend/requirements.txt
+pnpm --dir frontend install --frozen-lockfile
+pnpm --dir frontend run build
+python -m backend.app
+```
+
+The local server listens on port `5056` by default. Set `PORT` to change it or `FLASK_DEBUG=1` to enable the development reloader. The existing `python backend/app.py` command also works.
+
+Both the local server and Docker start background jobs in the web process so they share in-memory queues. Stop any separate `backend.worker` process before starting the app. Keep Gunicorn at one worker with multiple threads.
+
+Melodarr upgrades existing databases automatically at startup. Back up the data directory before upgrading. See [Development and migrations](docs/development.md) for the module layout, test commands, and upgrade process.
 
 ## License
 

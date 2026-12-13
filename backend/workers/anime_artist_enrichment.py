@@ -8,14 +8,14 @@ import logging
 import time
 from threading import Event
 
-if __package__ == "backend.workers":
-    from ..storage import db
-    from .. import detail_cache
-    from ..services import anime_artist_links, anime_musicbrainz, anime_theme_links, animethemes
-else:
-    from storage import db
-    import detail_cache
-    from services import anime_artist_links, anime_musicbrainz, anime_theme_links, animethemes
+from .. import detail_cache
+from ..services import (
+    anime_artist_links,
+    anime_musicbrainz,
+    anime_theme_links,
+    animethemes,
+)
+from ..storage import db
 
 logger = logging.getLogger(__name__)
 REFRESH_INTERVAL = 24 * 60 * 60

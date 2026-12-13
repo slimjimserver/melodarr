@@ -1,0 +1,236 @@
+/* Theme control and palettes. Midnight intentionally restores Melodarr's
+   original indigo-on-charcoal colorway while retaining the lighter DOM,
+   accessibility, and rendering improvements shared by both themes. */
+.theme-toggle {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--foreground-muted);
+  padding: 8px 11px;
+  cursor: pointer;
+  transition: border-color .18s var(--ease-out), background .18s var(--ease-out), color .18s var(--ease-out), transform .18s var(--ease-out);
+  font-size: 12px;
+  font-weight: 650;
+}
+.theme-icon { display: inline-grid; width: 16px; place-items: center; font-size: 15px; line-height: 1; }
+.theme-icon svg, .tab-icon svg { display: block; width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+.theme-icon svg { width: 17px; height: 17px; }
+.theme-sun { display: none; }
+:root[data-theme="warm"] .theme-moon { display: none; }
+:root[data-theme="warm"] .theme-sun { display: initial; }
+
+:root[data-theme="midnight"] {
+  color-scheme: dark;
+  --background-deep: #020203;
+  --background-base: #050506;
+  --background-elevated: #0a0a0c;
+  --surface: rgba(255, 255, 255, .05);
+  --surface-hover: rgba(255, 255, 255, .08);
+  --foreground: #ededf0;
+  --foreground-muted: #9a9da7;
+  --foreground-subtle: rgba(255, 255, 255, .6);
+  --accent: #5e6ad2;
+  --accent-bright: #7681e4;
+  --accent-glow: rgba(94, 106, 210, .3);
+  --border: rgba(255, 255, 255, .07);
+  --border-hover: rgba(255, 255, 255, .14);
+  --success: #8ed9a7;
+  --requested: #f0b45d;
+  --requested-surface: rgba(240, 180, 93, .12);
+  --danger: #ff9d9d;
+  --surface-solid: #101014;
+  --surface-subtle: rgba(255, 255, 255, .025);
+  --surface-raised: rgba(255, 255, 255, .052);
+  --border-strong: rgba(255, 255, 255, .2);
+  --focus-ring: #7681e4;
+  --shadow-control: inset 0 1px rgba(255, 255, 255, .05);
+  --shadow-card: 0 12px 32px rgba(0, 0, 0, .24), inset 0 1px rgba(255, 255, 255, .045);
+  --shadow-artwork: 0 20px 52px rgba(0, 0, 0, .52);
+  --shadow-dialog: 0 28px 90px rgba(0, 0, 0, .68);
+}
+
+:root[data-theme="midnight"] body {
+  background:
+    radial-gradient(ellipse 78% 45% at 50% -8%, #13142a 0%, transparent 70%),
+    radial-gradient(ellipse at top, #0a0a0f 0%, var(--background-base) 52%, var(--background-deep) 100%);
+}
+:root[data-theme="midnight"] header {
+  background: rgba(5, 5, 6, .82);
+  box-shadow: none;
+}
+:root[data-theme="midnight"] .status { background: transparent; padding: 0; }
+:root[data-theme="midnight"] .status.ready { color: #aeb7ff; }
+:root[data-theme="midnight"] .logout,
+:root[data-theme="midnight"] .outline,
+:root[data-theme="midnight"] .secondary-action,
+:root[data-theme="midnight"] .account-menu {
+  background: rgba(255, 255, 255, .035);
+  box-shadow: inset 0 1px rgba(255, 255, 255, .06);
+}
+:root[data-theme="midnight"] .auth-card,
+:root[data-theme="midnight"] .setup-card,
+:root[data-theme="midnight"] .artist-card,
+:root[data-theme="midnight"] :where(#artist-anime) .release-anime-theme-link,
+:root[data-theme="midnight"] .artist-meta,
+:root[data-theme="midnight"] .artist-biography-card,
+:root[data-theme="midnight"] .library-card {
+  background: var(--surface-raised);
+  box-shadow: var(--shadow-card);
+}
+:root[data-theme="midnight"] .service-card,
+:root[data-theme="midnight"] .notification-card,
+:root[data-theme="midnight"] .notification-preference-card,
+:root[data-theme="midnight"] .notification-device-card,
+:root[data-theme="midnight"] .discography-nav,
+:root[data-theme="midnight"] .discography-similar-nav {
+  background: var(--surface-subtle);
+  box-shadow: var(--shadow-control);
+}
+:root[data-theme="midnight"] input,
+:root[data-theme="midnight"] select { border-color: rgba(255, 255, 255, .1); background: #0f0f12; }
+:root[data-theme="midnight"] input::placeholder { color: #696d76; }
+:root[data-theme="midnight"] input:focus,
+:root[data-theme="midnight"] select:focus { box-shadow: 0 0 0 3px rgba(94, 106, 210, .2); }
+:root[data-theme="midnight"] .auth-form button,
+:root[data-theme="midnight"] .search button,
+:root[data-theme="midnight"] .request,
+:root[data-theme="midnight"] .request-artist,
+:root[data-theme="midnight"] .service-card button:not(.secondary-action):not(.outline):not(.plex-button):not(.notification-delete-subscription),
+:root[data-theme="midnight"] .notification-settings-form .notification-save,
+:root[data-theme="midnight"] .notification-preferences > .form-actions button,
+:root[data-theme="midnight"] .dialog-actions button:last-child {
+  border-color: rgba(125, 137, 246, .55);
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(94, 106, 210, .22), 0 5px 16px rgba(94, 106, 210, .28), inset 0 1px rgba(255, 255, 255, .22);
+}
+:root[data-theme="midnight"] h1 {
+  background: linear-gradient(to bottom, #fff, #e8e8ed 55%, #a9a9b1);
+  background-clip: text;
+  color: transparent;
+}
+:root[data-theme="midnight"] .search {
+  border-color: rgba(255, 255, 255, .11);
+  background: rgba(15, 15, 18, .88);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, .24), inset 0 1px rgba(255, 255, 255, .05);
+}
+:root[data-theme="midnight"] .search:has(input:focus) {
+  border-color: rgba(94, 106, 210, .65);
+  box-shadow: 0 0 0 3px rgba(94, 106, 210, .14), 0 10px 32px rgba(0, 0, 0, .24);
+}
+:root[data-theme="midnight"] .search select { background: rgba(255, 255, 255, .035); }
+:root[data-theme="midnight"] .search select option { background: #17171c; }
+:root[data-theme="midnight"] .recommendation-open:focus-visible .recommendation-art {
+  box-shadow: 0 10px 25px rgba(0, 0, 0, .35), 0 0 0 2px rgba(94, 106, 210, .22);
+}
+:root[data-theme="midnight"] .recommendation-fallback,
+:root[data-theme="midnight"] .avatar,
+:root[data-theme="midnight"] .library-artwork {
+  background: linear-gradient(135deg, #7f89ed, #252951 62%, #be6a9b);
+}
+:root[data-theme="midnight"] .recommendation-source {
+  border-color: rgba(255, 255, 255, .22);
+  background: rgba(7, 8, 13, .78);
+  color: #fff;
+}
+:root[data-theme="midnight"] .recommendation-request { background: var(--surface); }
+:root[data-theme="midnight"] .service-icon-link { border-color: rgba(94, 106, 210, .5); }
+:root[data-theme="midnight"] .notification-global-card,
+:root[data-theme="midnight"] .notification-master-card { background: linear-gradient(135deg, rgba(94, 106, 210, .2), rgba(255, 255, 255, .025)); }
+:root[data-theme="midnight"] :is(.notification-card legend img, .external-icons .notification-mute img) { filter: invert(1) brightness(1.45); }
+:root[data-theme="midnight"] .notification-device-card > img { filter: invert(1) brightness(1.45); }
+:root[data-theme="midnight"] .notification-delete-subscription { border-color: #d15f58; background: #b34842; }
+:root[data-theme="midnight"] .anime-resource-animethemes img { filter: invert(1); }
+:root[data-theme="midnight"] .plex-availability {
+  border-color: rgba(229, 174, 61, .45);
+  background: rgba(229, 174, 61, .1);
+  color: #f1c45f;
+}
+:root[data-theme="midnight"] .type-filter[aria-pressed="true"],
+:root[data-theme="midnight"] .option-choice input:checked + span {
+  border-color: rgba(125, 137, 246, .68);
+  background: rgba(94, 106, 210, .2);
+  color: #fff;
+}
+:root[data-theme="midnight"] .type-filter[aria-pressed="true"] span { color: rgba(255, 255, 255, .72); }
+:root[data-theme="midnight"] .option-choice input:checked + span::before { color: #fff; }
+:root[data-theme="midnight"] .skeleton { background: rgba(255, 255, 255, .04); }
+:root[data-theme="midnight"] .skeleton::after {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .06) 50%, transparent);
+}
+:root[data-theme="midnight"] .toast {
+  background: rgba(16, 16, 20, .96);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .5);
+}
+:root[data-theme="midnight"] .toast.error { border-color: rgba(255, 157, 157, .5); color: #ffc0c0; }
+:root[data-theme="midnight"] .settings-tabs a.active,
+:root[data-theme="midnight"] .account-nav a.active { background: rgba(94, 106, 210, .16); }
+:root[data-theme="midnight"] .maintenance-table-wrap,
+:root[data-theme="midnight"] .option-picker,
+:root[data-theme="midnight"] .account-nav,
+:root[data-theme="midnight"] .profile-summary,
+:root[data-theme="midnight"] .history-item,
+:root[data-theme="midnight"] .admin-request-item,
+:root[data-theme="midnight"] .users-table-wrap { background: var(--surface); }
+:root[data-theme="midnight"] .user-type.plex {
+  border-color: rgba(229, 174, 61, .42);
+  background: rgba(229, 174, 61, .1);
+  color: #f1c45f;
+}
+:root[data-theme="midnight"] .user-role.admin {
+  border-color: rgba(125, 137, 246, .5);
+  background: rgba(94, 106, 210, .16);
+  color: #aeb7ff;
+}
+:root[data-theme="midnight"] .maintenance-table .run-job {
+  border-color: rgba(125, 137, 246, .55);
+  color: #fff;
+  box-shadow: 0 0 0 1px rgba(94, 106, 210, .16), 0 5px 14px rgba(94, 106, 210, .24), inset 0 1px rgba(255, 255, 255, .2);
+}
+:root[data-theme="midnight"] dialog { background: var(--surface-solid); box-shadow: var(--shadow-dialog); }
+:root[data-theme="midnight"] dialog::backdrop { background: rgba(2, 2, 3, .75); }
+:root[data-theme="midnight"] #back-to-top {
+  background: rgba(15, 15, 18, .9);
+  box-shadow: none;
+}
+:root[data-theme="midnight"] .recommendation-later { background: rgba(255, 255, 255, .025); }
+:root[data-theme="midnight"] .tab-bar,
+:root[data-theme="midnight"] .dialog-actions { background: #08080a; }
+:root[data-theme="midnight"] .skip-link { background: var(--foreground); color: var(--background-deep); }
+:root[data-theme="midnight"] :where(button, a, input, select, summary, [role="link"]):focus-visible {
+  outline-color: var(--focus-ring);
+}
+:root[data-theme="midnight"] ::selection { background: rgba(94, 106, 210, .32); color: #fff; }
+
+:root[data-theme="warm"] .library-filter input,
+:root[data-theme="warm"] .discography-filter input { background: rgba(255, 253, 249, .94); }
+:root[data-theme="warm"] .recommendation-fallback {
+  background: linear-gradient(135deg, #e3ad8f, #c97459 54%, #8375a8);
+}
+
+@media (hover: hover) {
+  .theme-toggle:hover { border-color: var(--border-hover); background: var(--surface-hover); color: var(--foreground); transform: translateY(-1px); }
+  :root[data-theme="midnight"] .auth-form button:hover,
+  :root[data-theme="midnight"] .search button:hover,
+  :root[data-theme="midnight"] .request:hover,
+  :root[data-theme="midnight"] .request-artist:hover,
+  :root[data-theme="midnight"] .service-card button:not(.secondary-action):not(.outline):not(.plex-button):not(.notification-delete-subscription):hover,
+  :root[data-theme="midnight"] .notification-settings-form .notification-save:hover,
+  :root[data-theme="midnight"] .notification-preferences > .form-actions button:hover,
+  :root[data-theme="midnight"] .dialog-actions button:last-child:hover {
+    box-shadow: 0 0 0 1px rgba(125, 137, 246, .75), 0 8px 22px rgba(94, 106, 210, .38), inset 0 1px rgba(255, 255, 255, .22);
+  }
+  :root[data-theme="midnight"] .artist-card:hover,
+  :root[data-theme="midnight"] :where(#artist-anime) .release-anime-theme-link:hover {
+    background: var(--surface-hover);
+    box-shadow: 0 14px 38px rgba(0, 0, 0, .34), inset 0 1px rgba(255, 255, 255, .06);
+  }
+  :root[data-theme="midnight"] .service-icon-link:hover,
+  :root[data-theme="midnight"] .external-icons :is(a, .notification-mute):hover:not(:disabled) { background: var(--accent); }
+  :root[data-theme="midnight"] .settings-tabs a:hover,
+  :root[data-theme="midnight"] .account-nav a:hover { background: rgba(94, 106, 210, .16); }
+}

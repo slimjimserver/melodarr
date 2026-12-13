@@ -1,0 +1,170 @@
+"""Durable SQLite startup, upgrade ordering, and recovery."""
+
+import sqlite3
+import tempfile
+import unittest
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+from unittest.mock import Mock, patch
+
+from tests._test_environment import TEST_ROOT
+
+# isort: split
+
+from backend import api_cache, application, storage
+from backend.storage import migrations
+
+
+class StorageMigrationTests(unittest.TestCase):
+    def setUp(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory(dir=TEST_ROOT)))
+        self.enterContext(patch.object(storage, "DATABASE", str(directory / "app.db")))
+        self.enterContext(patch.object(storage, "SETTINGS_FILE", str(directory / "settings.json")))
+
+    def version(self):
+        with storage.db() as connection:
+            return connection.execute("PRAGMA user_version").fetchone()[0]
+
+    def test_current_schema_skips_migrations_but_cleans_up_expired_flows(self):
+        storage.init_db()
+        self.assertEqual(self.version(), len(migrations.MIGRATIONS))
+        with storage.db() as connection:
+            self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "wal")
+            connection.execute(
+                "INSERT INTO plex_auth_flows "
+                "(flow_hash, pin_id, client_identifier, purpose, created_at, expires_at) "
+                "VALUES ('expired', 1, 'client', 'login', 0, 1)"
+            )
+
+        unexpected = Mock(side_effect=AssertionError("Completed migration ran twice"))
+        with patch.object(migrations, "MIGRATIONS", (unexpected,) * self.version()):
+            storage.init_db()
+        with storage.db() as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM plex_auth_flows").fetchone())
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
+    def test_failed_settings_export_preserves_unversioned_install_and_retries(self):
+        with storage.db() as connection:
+            connection.execute("CREATE TABLE settings (service TEXT PRIMARY KEY, value TEXT)")
+            connection.execute(
+                "INSERT INTO settings VALUES ('plex', ?)", ('{"machineIdentifier":"legacy"}',)
+            )
+            connection.execute(
+                "CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, password_hash TEXT, "
+                "role TEXT, lastfm_api_key TEXT, created_at REAL)"
+            )
+            connection.execute("INSERT INTO users VALUES (42, 'first', 'hash', 'admin', 'old-key', 1)")
+
+        with (
+            patch.object(storage, "write_settings_file", side_effect=OSError("disk full")),
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            storage.init_db()
+        self.assertEqual(self.version(), 0)
+        with storage.db() as connection:
+            self.assertEqual(connection.execute("SELECT service FROM settings").fetchone()[0], "plex")
+            self.assertEqual(connection.execute("SELECT lastfm_api_key FROM users").fetchone()[0], "old-key")
+            self.assertIsNone(connection.execute("SELECT 1 FROM sqlite_master WHERE name='rooms'").fetchone())
+
+        storage.init_db()
+        self.assertEqual(self.version(), len(migrations.MIGRATIONS))
+        self.assertEqual(storage.get_service("plex"), {"machineIdentifier": "legacy"})
+        self.assertEqual(storage.get_lastfm_api_key(), "old-key")
+        with storage.db() as connection:
+            user = connection.execute("SELECT id, username, lastfm_api_key FROM users").fetchone()
+            self.assertEqual(tuple(user), (42, "first", None))
+            self.assertIsNone(connection.execute("SELECT 1 FROM sqlite_master WHERE name='settings'").fetchone())
+
+    def test_pending_upgrades_rollback_schema_data_and_version_together(self):
+        storage.init_db()
+        current = self.version()
+
+        def first(connection):
+            connection.execute("CREATE TABLE example (value TEXT)")
+            connection.execute("INSERT INTO example VALUES ('first')")
+
+        def second(connection):
+            connection.execute("INSERT INTO example VALUES ('second')")
+
+        def interrupted(connection):
+            second(connection)
+            raise sqlite3.OperationalError("interrupted")
+
+        previous = migrations.MIGRATIONS
+        with (
+            patch.object(migrations, "MIGRATIONS", (*previous, first, interrupted)),
+            self.assertRaisesRegex(sqlite3.OperationalError, "interrupted"),
+        ):
+            storage.init_db()
+        self.assertEqual(self.version(), current)
+        with storage.db() as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM sqlite_master WHERE name='example'").fetchone())
+
+        with patch.object(migrations, "MIGRATIONS", (*previous, first, second)):
+            storage.init_db()
+            storage.init_db()
+        self.assertEqual(self.version(), current + 2)
+        with storage.db() as connection:
+            rows = connection.execute("SELECT value FROM example ORDER BY rowid")
+            self.assertEqual([row[0] for row in rows], ["first", "second"])
+
+    def test_newer_database_is_refused_before_writes(self):
+        future = len(migrations.MIGRATIONS) + 1
+        with storage.db() as connection:
+            connection.execute(f"PRAGMA user_version = {future}")
+        with self.assertRaisesRegex(RuntimeError, "Unsupported Melodarr database version"):
+            storage.init_db()
+        self.assertEqual(self.version(), future)
+        self.assertFalse(Path(storage.SETTINGS_FILE).exists())
+        with storage.db() as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM sqlite_master").fetchone())
+
+    def test_newer_shared_database_is_refused_before_cache_or_index_writes(self):
+        future = len(migrations.MIGRATIONS) + 1
+        with storage.db() as connection:
+            connection.execute(f"PRAGMA user_version = {future}")
+        with (
+            patch.object(api_cache, "DATABASE", storage.DATABASE),
+            patch.object(api_cache, "CACHE_DATABASE", storage.DATABASE),
+            self.assertRaisesRegex(RuntimeError, "Unsupported Melodarr database version"),
+        ):
+            application.initialize_storage()
+        self.assertEqual(self.version(), future)
+        with storage.db() as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM sqlite_master").fetchone())
+
+    def test_early_cache_upgrade_will_not_drop_a_future_database_table(self):
+        future = len(migrations.MIGRATIONS) + 1
+        with storage.db() as connection:
+            connection.execute(f"PRAGMA user_version = {future}")
+            connection.execute("CREATE TABLE api_cache (cache_key TEXT, value TEXT, expires_at REAL)")
+            connection.execute("INSERT INTO api_cache VALUES ('future', 'preserved', 1)")
+        with (
+            patch.object(api_cache, "DATABASE", storage.DATABASE),
+            patch.object(api_cache, "cache_db", side_effect=AssertionError("Unexpected cache write")),
+            self.assertRaisesRegex(RuntimeError, "Unsupported Melodarr database version"),
+        ):
+            api_cache.migrate_legacy_cache()
+        self.assertEqual(self.version(), future)
+        with storage.db() as connection:
+            self.assertEqual(connection.execute("SELECT value FROM api_cache").fetchone()[0], "preserved")
+
+    def test_simultaneous_installers_apply_each_migration_once(self):
+        ready = Barrier(4)
+
+        def install():
+            # Exercise independent connections without the in-process settings
+            # lock, as if separate processes were starting simultaneously.
+            with storage.db() as connection:
+                ready.wait(timeout=10)
+                migrations.migrate(connection)
+                return connection.execute("PRAGMA foreign_keys").fetchone()[0]
+
+        upgrades = tuple(Mock(wraps=upgrade) for upgrade in migrations.MIGRATIONS)
+        with patch.object(migrations, "MIGRATIONS", upgrades), ThreadPoolExecutor(max_workers=4) as pool:
+            installers = [pool.submit(install) for _ in range(4)]
+            self.assertEqual([task.result() for task in installers], [1] * 4)
+        for upgrade in upgrades:
+            upgrade.assert_called_once()
+        self.assertEqual(self.version(), len(upgrades))

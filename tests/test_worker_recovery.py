@@ -4,8 +4,8 @@ import sqlite3
 import unittest
 from unittest.mock import Mock, call, patch
 
-from ._test_environment import TEST_ROOT  # noqa: F401
-from .test_backend import DatabaseTestCase, Response, _StopWorker
+from tests._test_environment import TEST_ROOT  # noqa: F401
+from tests.helpers import DatabaseTestCase, Response, _StopWorker
 
 # isort: split
 # The test environment must be installed before importing backend configuration.

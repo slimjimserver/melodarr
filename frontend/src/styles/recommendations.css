@@ -1,0 +1,23 @@
+/* Personal recommendations give the reason and decision controls room to breathe. */
+.recommendation-card[data-personal-recommendation], .recommendation-loading { --recommendation-art-size: 210px; }
+.recommendation-card[data-personal-recommendation] { align-content: start; cursor: default; }
+.recommendation-card[data-personal-recommendation] .recommendation-info strong,
+.recommendation-card[data-personal-recommendation] .recommendation-info span { white-space: normal; }
+.recommendation-reason { margin: 0; color: var(--foreground-muted); font-size: 12px; line-height: 1.5; min-height: 54px; }
+.recommendation-description { color: var(--foreground-muted); font-size: 13px; margin: -4px 0 16px; line-height: 1.5; }
+.recommendation-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
+.recommendation-actions a, .recommendation-actions button { color: var(--foreground-muted); font: inherit; font-size: 12px; min-height: 44px; display: inline-flex; align-items: center; padding: 4px 0; border: 0; background: transparent; cursor: pointer; text-align: left; }
+.recommendation-actions button[aria-pressed="true"] { color: var(--accent-bright); }
+.recommendation-actions a:hover, .recommendation-actions button:hover { color: var(--foreground); text-decoration: underline; }
+.recommendation-browse, .recommendation-outcomes { margin-top: 28px; border-top: 1px solid var(--border); padding-top: 20px; }
+.recommendation-browse summary, .recommendation-outcomes summary { cursor: pointer; min-height: 44px; align-content: center; }
+@media (max-width: 700px) {
+  .recommendation-card[data-personal-recommendation], .recommendation-loading { --recommendation-art-size: 176px; }
+}
+
+.popular-albums { margin-top: 32px; }
+.popular-albums h3 { margin: 0 0 12px; font-size: 17px; letter-spacing: -.02em; }
+.popular-albums-controls { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.popular-albums-filter { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--foreground-muted); }
+.popular-albums-filter select { width: auto; min-width: 0; max-width: 100%; min-height: 44px; }
+.popular-albums-results .recommendation-row { margin-top: 16px; }

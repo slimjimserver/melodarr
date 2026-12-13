@@ -3,11 +3,7 @@
 import time
 from datetime import datetime, timedelta, timezone
 
-if __package__:
-    from .storage import db
-else:
-    from storage import db
-
+from .storage import db
 
 FEED_DAYS = 90
 ALERT_GRACE_DAYS = 7
@@ -95,10 +91,7 @@ def follow_artist(user_id, mbid, name):
             "INSERT INTO artist_follows (user_id, artist_mbid, followed_at) VALUES (?, ?, ?)",
             (user_id, mbid, time.time()),
         )
-    if __package__:
-        from .workers.followed_releases import wake_requested
-    else:
-        from workers.followed_releases import wake_requested
+    from .workers.followed_releases import wake_requested
     wake_requested.set()
     return True
 

@@ -40,6 +40,7 @@ vapid-private.pem
 .codex/
 docs/*
 !docs/api.md
+!docs/development.md
 !docs/openapi.yaml
 !docs/request-history-search.md
 !docs/rooms.md

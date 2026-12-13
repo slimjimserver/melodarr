@@ -2,10 +2,7 @@
 import json
 from uuid import UUID
 
-if __package__:
-    from .storage import db, _wake_recommendations
-else:
-    from storage import db, _wake_recommendations
+from .storage import _wake_recommendations, db
 
 MODES = {"familiar", "balanced", "discovery"}
 

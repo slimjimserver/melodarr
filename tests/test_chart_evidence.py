@@ -1,9 +1,8 @@
 """Evidence gates for Apple URL and contained-release chart resolution."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import unittest
 from unittest.mock import Mock

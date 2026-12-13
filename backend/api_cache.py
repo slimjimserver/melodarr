@@ -11,13 +11,9 @@ from threading import Lock
 
 import requests
 
-if __package__:
-    from .config import API_CACHE_CLEANUP_INTERVAL, CACHE_DATABASE, DATABASE
-    from .http_security import request_without_redirects
-else:  # Support the existing `python backend/app.py` entry point.
-    from config import API_CACHE_CLEANUP_INTERVAL, CACHE_DATABASE, DATABASE
-    from http_security import request_without_redirects
-
+from .config import API_CACHE_CLEANUP_INTERVAL, CACHE_DATABASE, DATABASE
+from .http_security import request_without_redirects
+from .storage.migrations import checked_version
 
 logger = logging.getLogger(__name__)
 CACHE_BUSY_TIMEOUT_MS = 5000
@@ -177,10 +173,15 @@ def migrate_legacy_cache():
     source = sqlite3.connect(DATABASE)
     source.row_factory = sqlite3.Row
     try:
-        exists = source.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'api_cache'"
-        ).fetchone()
-        if not exists:
+        legacy_table = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'api_cache'"
+        if not source.execute(legacy_table).fetchone():
+            return
+        # This copy runs before the main schema upgrade. Check the durable
+        # version under the writer lock and let concurrent installers skip
+        # a copy that another process already finished.
+        source.execute("BEGIN IMMEDIATE")
+        checked_version(source)
+        if not source.execute(legacy_table).fetchone():
             return
         rows = source.execute(
             "SELECT cache_key, value, expires_at FROM api_cache"

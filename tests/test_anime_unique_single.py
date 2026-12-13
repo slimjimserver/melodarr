@@ -1,16 +1,19 @@
 """A resolved song with one Single needs no manual release choice."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT as _TEST_ROOT  # noqa: F401
-else:  # Support unittest discovery with tests/ as the top-level directory.
-    from _test_environment import TEST_ROOT as _TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import unittest
 from unittest.mock import patch
-from . import test_anime_artist_links as fixtures
+
 from backend import storage
-from backend.services import anime_musicbrainz as resolver, anime_mapping_registry as registry, anime_theme_links
+from backend.services import anime_mapping_registry as registry
+from backend.services import anime_musicbrainz as resolver
+from backend.services import anime_theme_links
+
+from . import test_anime_artist_links as fixtures
 
 SINGLE = '11111111-1111-4111-8111-111111111111'
 ALBUM = '22222222-2222-4222-8222-222222222222'

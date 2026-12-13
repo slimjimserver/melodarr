@@ -4,13 +4,8 @@ import re
 import secrets
 from urllib.parse import urlparse
 
-if __package__:
-    from .config import APPLICATION_VERSION
-    from .storage import get_service, update_service
-else:  # Support the existing `python backend/app.py` entry point.
-    from config import APPLICATION_VERSION
-    from storage import get_service, update_service
-
+from .config import APPLICATION_VERSION
+from .storage import get_service, update_service
 
 DEFAULT_APPLICATION_TITLE = "Melodarr"
 MINIMUM_API_KEY_LENGTH = 32

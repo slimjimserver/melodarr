@@ -1,7 +1,9 @@
 """MusicBrainz-to-AnimeThemes series resolver endpoint tests."""
 
 # Test storage isolation must be installed before Flask or backend imports.
-from ._test_environment import TEST_ROOT  # noqa: I001
+from tests._test_environment import TEST_ROOT
+
+# isort: split
 
 import os
 import tempfile

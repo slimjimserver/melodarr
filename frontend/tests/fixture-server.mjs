@@ -165,6 +165,11 @@ const fixtureHandler = async (request, response, benchmarkHandler) => {
   const url = new URL(request.url || "/", "http://127.0.0.1:4173");
   if (benchmarkHandler?.(request, response, url)) return;
   if (url.pathname === "/health") return send(response, 200, { ok: true });
+  if (url.pathname === "/service-worker.js") {
+    response.writeHead(200, { "content-type": "application/javascript", "cache-control": "no-cache" });
+    response.end(await readFile(join(staticRoot, "service-worker.js")));
+    return;
+  }
   if (url.pathname === "/__request-history" && request.method === "POST") {
     let body = "";
     request.on("data", chunk => { body += chunk; });

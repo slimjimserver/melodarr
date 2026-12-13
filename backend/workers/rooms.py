@@ -4,13 +4,8 @@ import logging
 import time
 from threading import Event
 
-if __package__ == "backend.workers":
-    from .. import storage
-    from ..services import rooms
-else:
-    import storage
-    from services import rooms
-
+from .. import storage
+from ..services import rooms
 
 logger = logging.getLogger(__name__)
 MAINTENANCE_INTERVAL_SECONDS = 60 * 60

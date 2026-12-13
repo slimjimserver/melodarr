@@ -15,7 +15,6 @@ from datetime import date
 
 import requests
 
-
 # An explicit set of observed Apple version labels. Parentheses outside this
 # list remain part of the title. The soundtrack label is removed for discovery
 # only; the full original title is still used for candidate scoring.

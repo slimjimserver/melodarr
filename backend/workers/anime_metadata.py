@@ -4,11 +4,7 @@ import logging
 import time
 from threading import Event, Lock
 
-if __package__ == "backend.workers":
-    from ..services import anime_musicbrainz
-else:  # Support the existing ``python backend/app.py`` entry point.
-    from services import anime_musicbrainz
-
+from ..services import anime_musicbrainz
 
 logger = logging.getLogger(__name__)
 wake_requested = Event()

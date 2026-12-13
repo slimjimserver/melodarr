@@ -6,27 +6,15 @@ from threading import Event, Lock
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..services import plex_history
-    from ..storage import (
-        db,
-        get_service,
-        insert_plex_listens,
-        plex_listen_stats,
-        prune_plex_listens,
-    )
-    from . import recommendations as recommendation_worker
-else:  # Support the existing `python backend/worker.py` entry point.
-    from services import plex_history
-    from storage import (
-        db,
-        get_service,
-        insert_plex_listens,
-        plex_listen_stats,
-        prune_plex_listens,
-    )
-    from workers import recommendations as recommendation_worker
-
+from ..services import plex_history
+from ..storage import (
+    db,
+    get_service,
+    insert_plex_listens,
+    plex_listen_stats,
+    prune_plex_listens,
+)
+from . import recommendations as recommendation_worker
 
 logger = logging.getLogger(__name__)
 HISTORY_RETENTION = 365 * 24 * 60 * 60

@@ -4,13 +4,8 @@ import logging
 import time
 from threading import Event
 
-if __package__ == "backend.workers":
-    from ..config import RECOMMENDATION_REFRESH_INTERVAL, RECOMMENDATION_RETRY_INTERVAL
-    from ..recommendations import refresh_recommendation_cache
-else:  # Support the existing `python backend/app.py` entry point.
-    from config import RECOMMENDATION_REFRESH_INTERVAL, RECOMMENDATION_RETRY_INTERVAL
-    from recommendations import refresh_recommendation_cache
-
+from ..config import RECOMMENDATION_REFRESH_INTERVAL, RECOMMENDATION_RETRY_INTERVAL
+from ..recommendations import refresh_recommendation_cache
 
 logger = logging.getLogger(__name__)
 refresh_requested = Event()

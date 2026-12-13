@@ -7,15 +7,9 @@ from uuid import UUID
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..api_cache import get_cache_document, set_cache_document
-    from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
-    from ..services import musicbrainz
-else:  # Support `python backend/worker.py` for local development.
-    from api_cache import get_cache_document, set_cache_document
-    from config import MUSICBRAINZ_METADATA_CACHE_TTL
-    from services import musicbrainz
-
+from ..api_cache import get_cache_document, set_cache_document
+from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
+from ..services import musicbrainz
 
 logger = logging.getLogger(__name__)
 RESOLUTION_NAMESPACE = "lastfm-similar-artist-resolution"

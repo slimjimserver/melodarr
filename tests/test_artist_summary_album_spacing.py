@@ -1,9 +1,8 @@
 """Album-only number spacing must preserve identity guards and cache reuse."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import time
 import unittest
@@ -12,9 +11,10 @@ from queue import Queue
 from unittest.mock import patch
 
 from backend import api_cache, track_search_index
-from backend.services import artist_summary as summary, deezer, musicbrainz
+from backend.services import artist_summary as summary
+from backend.services import deezer, musicbrainz
 from backend.workers import artist_summary as worker
-from tests.test_backend import DatabaseTestCase
+from tests.helpers import DatabaseTestCase
 
 EMINEM = "b95ce3ff-3d05-4e87-9e01-c97b66af13d4"
 MONSTER = "7e9e29c6-c643-41bb-bd1c-f77e4a453719"

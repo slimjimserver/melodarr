@@ -12,49 +12,36 @@ import requests
 from flask import Blueprint, current_app, jsonify, request
 from werkzeug.security import generate_password_hash
 
-if __package__ == "backend.routes":
-    from ..request_history_search import local_release_group_metadata, local_release_group_metadata_batch
-    from ..responses import api_error, request_json_object
-    from ..security import (
-        admin_required,
-        current_user,
-        login_required,
-        resolve_account_user,
-    )
-    from ..services import anime_theme_links, lastfm, listenbrainz, lidarr, musicbrainz, plex
-    from ..storage import (
-        db,
-        count_request_history,
-        count_request_history_groups,
-        delete_recommendation_cache,
-        get_lastfm_api_key,
-        get_request_history,
-        get_service,
-        pending_lidarr_search_mbids,
-    )
-    from ..workers import recommendations as recommendation_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from request_history_search import local_release_group_metadata, local_release_group_metadata_batch
-    from responses import api_error, request_json_object
-    from security import (
-        admin_required,
-        current_user,
-        login_required,
-        resolve_account_user,
-    )
-    from services import anime_theme_links, lastfm, listenbrainz, lidarr, musicbrainz, plex
-    from storage import (
-        db,
-        count_request_history,
-        count_request_history_groups,
-        delete_recommendation_cache,
-        get_lastfm_api_key,
-        get_request_history,
-        get_service,
-        pending_lidarr_search_mbids,
-    )
-    from workers import recommendations as recommendation_worker
-
+from ..request_history_search import (
+    local_release_group_metadata,
+    local_release_group_metadata_batch,
+)
+from ..responses import api_error, request_json_object
+from ..security import (
+    admin_required,
+    current_user,
+    login_required,
+    resolve_account_user,
+)
+from ..services import (
+    anime_theme_links,
+    lastfm,
+    lidarr,
+    listenbrainz,
+    musicbrainz,
+    plex,
+)
+from ..storage import (
+    count_request_history,
+    count_request_history_groups,
+    db,
+    delete_recommendation_cache,
+    get_lastfm_api_key,
+    get_request_history,
+    get_service,
+    pending_lidarr_search_mbids,
+)
+from ..workers import recommendations as recommendation_worker
 
 blueprint = Blueprint("account", __name__)
 REQUESTS_PAGE_SIZE = 100

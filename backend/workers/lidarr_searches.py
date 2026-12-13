@@ -7,29 +7,16 @@ from threading import Event
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..services import lidarr
-    from . import lidarr_downloads
-    from ..storage import (
-        complete_lidarr_search,
-        defer_lidarr_search,
-        due_lidarr_searches,
-        schedule_lidarr_search_poll,
-        set_lidarr_refresh_command,
-        set_lidarr_search_command,
-    )
-else:
-    from services import lidarr
-    from workers import lidarr_downloads
-    from storage import (
-        complete_lidarr_search,
-        defer_lidarr_search,
-        due_lidarr_searches,
-        schedule_lidarr_search_poll,
-        set_lidarr_refresh_command,
-        set_lidarr_search_command,
-    )
-
+from ..services import lidarr
+from ..storage import (
+    complete_lidarr_search,
+    defer_lidarr_search,
+    due_lidarr_searches,
+    schedule_lidarr_search_poll,
+    set_lidarr_refresh_command,
+    set_lidarr_search_command,
+)
+from . import lidarr_downloads
 
 logger = logging.getLogger(__name__)
 work_requested = Event()

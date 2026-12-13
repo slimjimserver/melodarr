@@ -1,7 +1,7 @@
 """Room bootstrap secrets, short-code reuse and migration boundaries."""
 
 # isort: skip_file
-from ._test_environment import TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
 from .test_rooms import RoomTestCase
 
 import json

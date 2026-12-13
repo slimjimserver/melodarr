@@ -8,33 +8,18 @@ from uuid import UUID
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import track_search_index
-    from ..api_cache import (
-        get_cache_document,
-        replace_cache_documents,
-        set_cache_document,
-        upsert_cache_documents,
-    )
-    from ..cache_memo import invalidate_document, memoized_document
-    from ..config import PLEX_LIBRARY_CACHE_TTL
-    from ..detail_cache import invalidate_all as invalidate_detail_payloads
-    from ..http_security import request_without_redirects
-    from ..media_urls import plex_artist_artwork
-else:  # Support the existing `python backend/app.py` entry point.
-    import track_search_index
-    from api_cache import (
-        get_cache_document,
-        replace_cache_documents,
-        set_cache_document,
-        upsert_cache_documents,
-    )
-    from cache_memo import invalidate_document, memoized_document
-    from config import PLEX_LIBRARY_CACHE_TTL
-    from detail_cache import invalidate_all as invalidate_detail_payloads
-    from http_security import request_without_redirects
-    from media_urls import plex_artist_artwork
-
+from .. import track_search_index
+from ..api_cache import (
+    get_cache_document,
+    replace_cache_documents,
+    set_cache_document,
+    upsert_cache_documents,
+)
+from ..cache_memo import invalidate_document, memoized_document
+from ..config import PLEX_LIBRARY_CACHE_TTL
+from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..http_security import request_without_redirects
+from ..media_urls import plex_artist_artwork
 
 scan_lock = RLock()
 SNAPSHOT_VERSION = 7

@@ -7,47 +7,25 @@ from uuid import UUID
 import requests
 from flask import Blueprint, current_app, jsonify, request
 
-if __package__ == "backend.routes":
-    from ._safe_errors import public_exception_message
-    from ..responses import api_error
-    from ..security import (
-        admin_required,
-        current_user,
-        login_or_api_key_required,
-        login_required,
-    )
-    from ..services import (
-        anime_mapping_registry,
-        anime_musicbrainz,
-        anime_theme_links,
-        animethemes,
-        lidarr,
-        musicbrainz,
-        plex,
-    )
-    from ..storage import get_service
-    from ..workers import anime_metadata as anime_metadata_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from routes._safe_errors import public_exception_message
-    from responses import api_error
-    from security import (
-        admin_required,
-        current_user,
-        login_or_api_key_required,
-        login_required,
-    )
-    from services import (
-        anime_mapping_registry,
-        anime_musicbrainz,
-        anime_theme_links,
-        animethemes,
-        lidarr,
-        musicbrainz,
-        plex,
-    )
-    from storage import get_service
-    from workers import anime_metadata as anime_metadata_worker
-
+from ..responses import api_error
+from ..security import (
+    admin_required,
+    current_user,
+    login_or_api_key_required,
+    login_required,
+)
+from ..services import (
+    anime_mapping_registry,
+    anime_musicbrainz,
+    anime_theme_links,
+    animethemes,
+    lidarr,
+    musicbrainz,
+    plex,
+)
+from ..storage import get_service
+from ..workers import anime_metadata as anime_metadata_worker
+from ._safe_errors import public_exception_message
 
 blueprint = Blueprint("anime", __name__)
 

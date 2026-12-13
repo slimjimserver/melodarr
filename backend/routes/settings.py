@@ -3,63 +3,33 @@
 import requests
 from flask import Blueprint, current_app, jsonify, request
 
-if __package__ == "backend.routes":
-    from ._safe_errors import public_exception_message
-    from ..api_cache import cache_stats, clear_cache
-    from ..artwork_cache import artwork_cache_stats, clear_artwork_cache
-    from ..detail_cache import invalidate_all as invalidate_detail_payloads
-    from ..instance_settings import (
-        public_instance_settings,
-        rotate_api_key,
-        save_instance_settings,
-    )
-    from ..responses import api_error, request_json_object
-    from ..security import admin_required, login_required
-    from ..services import lastfm, lidarr, musicbrainz
-    from ..storage import (
-        clear_recommendation_cache,
-        get_service,
-        pending_lidarr_search_stats,
-        plex_listen_stats,
-        recommendation_cache_stats,
-        save_service,
-    )
-    from ..workers import followed_releases
-    from ..workers import lidarr_library as lidarr_library_worker
-    from ..workers import lidarr_searches as lidarr_search_worker
-    from ..workers import plex as plex_worker
-    from ..workers import plex_history as plex_history_worker
-    from ..workers import plex_metadata as plex_metadata_worker
-    from ..workers import recommendations as recommendation_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from routes._safe_errors import public_exception_message
-    from api_cache import cache_stats, clear_cache
-    from artwork_cache import artwork_cache_stats, clear_artwork_cache
-    from detail_cache import invalidate_all as invalidate_detail_payloads
-    from instance_settings import (
-        public_instance_settings,
-        rotate_api_key,
-        save_instance_settings,
-    )
-    from responses import api_error, request_json_object
-    from security import admin_required, login_required
-    from services import lastfm, lidarr, musicbrainz
-    from storage import (
-        clear_recommendation_cache,
-        get_service,
-        pending_lidarr_search_stats,
-        plex_listen_stats,
-        recommendation_cache_stats,
-        save_service,
-    )
-    from workers import followed_releases
-    from workers import lidarr_library as lidarr_library_worker
-    from workers import lidarr_searches as lidarr_search_worker
-    from workers import plex as plex_worker
-    from workers import plex_history as plex_history_worker
-    from workers import plex_metadata as plex_metadata_worker
-    from workers import recommendations as recommendation_worker
-
+from ..api_cache import cache_stats, clear_cache
+from ..artwork_cache import artwork_cache_stats, clear_artwork_cache
+from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..instance_settings import (
+    public_instance_settings,
+    rotate_api_key,
+    save_instance_settings,
+)
+from ..responses import api_error, request_json_object
+from ..security import admin_required, login_required
+from ..services import lastfm, lidarr, musicbrainz
+from ..storage import (
+    clear_recommendation_cache,
+    get_service,
+    pending_lidarr_search_stats,
+    plex_listen_stats,
+    recommendation_cache_stats,
+    save_service,
+)
+from ..workers import followed_releases
+from ..workers import lidarr_library as lidarr_library_worker
+from ..workers import lidarr_searches as lidarr_search_worker
+from ..workers import plex as plex_worker
+from ..workers import plex_history as plex_history_worker
+from ..workers import plex_metadata as plex_metadata_worker
+from ..workers import recommendations as recommendation_worker
+from ._safe_errors import public_exception_message
 
 blueprint = Blueprint("settings", __name__)
 

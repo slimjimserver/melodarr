@@ -3,8 +3,8 @@
 # isort: skip_file
 # Test storage isolation must precede every backend import.
 
-from ._test_environment import TEST_ROOT  # noqa: F401
-from .test_backend import DatabaseTestCase, Response
+from tests._test_environment import TEST_ROOT  # noqa: F401
+from tests.helpers import DatabaseTestCase, Response
 
 import json
 import sqlite3
@@ -15,7 +15,7 @@ from unittest.mock import Mock, patch
 import requests
 
 from backend import api_cache, cache_memo, room_storage, storage, track_search_index
-from backend.routes import discovery
+from backend.search import planning, providers, service
 from backend.routes import rooms as routes
 from backend.services import (
     deezer,
@@ -1789,15 +1789,17 @@ class RoomTests(RoomTestCase):
             ]
         }
         with patch.object(
-            routes,
-            "_search_response",
-            side_effect=lambda **kwargs: self.app.json.response(payload),
+            service,
+            "search_tracks",
+            return_value=payload,
         ) as search:
             response = client.get(
                 f"/api/rooms/{room['code']}/search?q=song&type=artist"
             )
             self.assertEqual(response.status_code, 200)
-            search.assert_called_once_with(query="song", search_type="track", artist_tracks_on_miss=True)
+            search.assert_called_once_with(
+                "song", planning.track_search_plan("song"), force_musicbrainz=False, artist_tracks_on_miss=True,
+            )
             self.assertNotIn("secret", response.get_data(as_text=True))
             self.assertNotIn("/private/music", response.get_data(as_text=True))
             for _ in range(12):
@@ -1844,7 +1846,7 @@ class RoomTests(RoomTestCase):
             patch.object(deezer, "get", return_value={"data": deezer_rows}),
             patch.object(musicbrainz, "search", return_value={"recordings": recordings}) as search,
             patch.object(recording_requests, "recording_states", side_effect=self.real_states),
-            patch.object(routes, "_search_response", side_effect=AssertionError("Generic track search")),
+            patch.object(service, "search_tracks", side_effect=AssertionError("Generic track search")),
         ):
             response = self.client.get(
                 f"/api/rooms/{room['code']}/search", query_string={"q": artist["name"]},
@@ -1874,7 +1876,7 @@ class RoomTests(RoomTestCase):
         }
         with (
             patch.object(musicbrainz, "search", side_effect=[partial, {"artists": [artist]}]) as search,
-            patch.object(discovery, "_popular_artist_track_results", return_value=[popular]) as ranking,
+            patch.object(providers, "popular_artist_track_results", return_value=[popular]) as ranking,
         ):
             response = self.client.get(
                 f"/api/rooms/{room['code']}/search", query_string={"q": artist["name"]},
@@ -1899,11 +1901,10 @@ class RoomTests(RoomTestCase):
             "matchedTrack": title, "matchedTrackArtist": "Taylor Dayne",
             "recordingState": {"status": "downloading"},
         }
-        with patch.object(routes, "_search_response", side_effect=lambda **kw:
-                          self.app.json.response({"results": [
-                              original,
-                              {**original, "id": deluxe_group, "recordingMbid": RECORDING},
-                          ]})):
+        with patch.object(service, "search_tracks", return_value={"results": [
+            original,
+            {**original, "id": deluxe_group, "recordingMbid": RECORDING},
+        ]}):
             response = self.client.get(
                 f"/api/rooms/{room['code']}/search", query_string={"q": "Tell it to my heart"},
             )
@@ -1940,7 +1941,7 @@ class RoomTests(RoomTestCase):
         track_search_index.index_plex_library({"serverId": "other", "tracks": [
             {**local_track, "ratingKey": "504"},
         ]})
-        with patch.object(routes, "_search_response", side_effect=lambda **kw: ("", 502)):
+        with patch.object(service, "search_tracks", side_effect=service.SearchUnavailable):
             response = client.get(
                 f"/api/rooms/{room['code']}/search",
                 query_string={"q": "Tell It to My Heart - Taylor Dayne"},

@@ -8,13 +8,8 @@ from tempfile import NamedTemporaryFile
 from threading import Lock, RLock
 from urllib.parse import urlparse
 
-if __package__:
-    from .config import VAPID_PRIVATE_KEY_FILE
-    from .storage import db, get_service, save_service
-else:
-    from config import VAPID_PRIVATE_KEY_FILE
-    from storage import db, get_service, save_service
-
+from .config import VAPID_PRIVATE_KEY_FILE
+from .storage import db, get_service, save_service
 
 MBID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 EMAIL_RE = re.compile(r"^[^\s@]{1,64}@[^\s@]{1,253}$")
@@ -535,10 +530,7 @@ def queue_admin_request(
             return 0
 
     try:
-        if __package__:
-            from .workers.notifications import wake_requested
-        else:
-            from workers.notifications import wake_requested
+        from .workers.notifications import wake_requested
         wake_requested.set()
     except ImportError:
         pass

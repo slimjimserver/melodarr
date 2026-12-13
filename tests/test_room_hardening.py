@@ -1,7 +1,7 @@
 """Room-local retention, private inspection, lifecycle projections and device binding."""
 
 # isort: skip_file
-from ._test_environment import TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
 from .test_rooms import CONFIG, OTHER, RECORDING, RELEASE, RoomTestCase, item
 
 import json
@@ -13,6 +13,7 @@ import requests
 
 from backend import storage
 from backend.routes import rooms as routes
+from backend.search import service
 from backend.services import recording_requests, rooms
 from backend.services import plex_rooms
 from backend.services.plex_rooms import PMSQueue as RealPMSQueue
@@ -392,22 +393,19 @@ class RoomHardeningTests(RoomTestCase):
             self.request_queue(rooms.snapshot(room["code"]))[0]["state"], "downloading"
         )
         with patch.object(
-            routes,
-            "_search_response",
-            return_value=(
-                {
-                    "results": [
-                        {
-                            "recordingMbid": OTHER,
-                            "id": RELEASE,
-                            "name": "Song",
-                            "matchedTrack": "Song",
-                            "recordingState": {"status": "downloading"},
-                        }
-                    ]
-                },
-                200,
-            ),
+            service,
+            "search_tracks",
+            return_value={
+                "results": [
+                    {
+                        "recordingMbid": OTHER,
+                        "id": RELEASE,
+                        "name": "Song",
+                        "matchedTrack": "Song",
+                        "recordingState": {"status": "downloading"},
+                    }
+                ]
+            },
         ):
             result = guest.get(f"/api/rooms/{room['code']}/search?q=Song").get_json()
         self.assertEqual(result["results"][0]["state"], "requested")

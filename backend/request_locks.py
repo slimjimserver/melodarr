@@ -16,10 +16,7 @@ if os.name == "nt":
 else:
     import fcntl
 
-if __package__:
-    from . import storage
-else:
-    import storage
+from . import storage
 
 
 @contextmanager

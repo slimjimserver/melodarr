@@ -2,14 +2,9 @@
 
 from uuid import UUID
 
-if __package__ == "backend.services":
-    from .. import storage
-    from ..request_locks import request_lock
-    from . import lidarr, plex, recording_acquisition, release_requests
-else:
-    import storage
-    from request_locks import request_lock
-    from services import lidarr, plex, recording_acquisition, release_requests
+from .. import storage
+from ..request_locks import request_lock
+from . import lidarr, plex, recording_acquisition, release_requests
 
 
 def _availability(recording_mbid):

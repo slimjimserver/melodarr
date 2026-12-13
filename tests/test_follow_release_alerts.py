@@ -3,16 +3,15 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-    from .test_backend import DatabaseTestCase
-else:
-    from _test_environment import TEST_ROOT  # noqa: F401
-    from test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
+
 from backend import notifications
 from backend.storage import db
 from backend.workers import followed_releases
 from backend.workers import notifications as delivery
+from tests.helpers import DatabaseTestCase
 
 ARTIST = "80d3a261-92f2-41d6-ae6b-0822b1e336eb"
 BASELINE = "af1a7653-e07c-47a4-9944-c137893a93db"

@@ -6,14 +6,9 @@ from hmac import compare_digest
 
 from flask import current_app, g, has_request_context, jsonify, request, session
 
-if __package__:
-    from .instance_settings import application_identity
-    from .responses import api_error
-    from .storage import db, get_lastfm_api_key
-else:  # Support the existing `python backend/app.py` entry point.
-    from instance_settings import application_identity
-    from responses import api_error
-    from storage import db, get_lastfm_api_key
+from .instance_settings import application_identity
+from .responses import api_error
+from .storage import db, get_lastfm_api_key
 
 
 def get_user(user_id):

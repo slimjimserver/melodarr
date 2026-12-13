@@ -8,20 +8,17 @@ from datetime import datetime, timezone
 
 import requests
 
-if __package__:
-    from .recommendation_preferences import preferences_for
-    from . import recommendations as engine
-    from .recommendation_activity import feedback_for, exposure_counts, prune_exposures
-    from .storage import get_request_history, get_lastfm_api_key, get_service, pending_lidarr_search_mbids
-    from .services import musicbrainz, lidarr, plex, charts
-    from .media_urls import release_group_cover_art
-else:
-    from recommendation_preferences import preferences_for
-    import recommendations as engine
-    from recommendation_activity import feedback_for, exposure_counts, prune_exposures
-    from storage import get_request_history, get_lastfm_api_key, get_service, pending_lidarr_search_mbids
-    from services import musicbrainz, lidarr, plex, charts
-    from media_urls import release_group_cover_art
+from . import recommendations as engine
+from .media_urls import release_group_cover_art
+from .recommendation_activity import exposure_counts, feedback_for, prune_exposures
+from .recommendation_preferences import preferences_for
+from .services import charts, lidarr, musicbrainz, plex
+from .storage import (
+    get_lastfm_api_key,
+    get_request_history,
+    get_service,
+    pending_lidarr_search_mbids,
+)
 
 DAY = 86400
 FEED_VERSION = 5

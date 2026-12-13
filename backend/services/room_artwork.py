@@ -5,16 +5,9 @@ import re
 import sqlite3
 from urllib.parse import urlencode
 
-if __package__ == "backend.services":
-    from .. import storage, track_search_index
-    from ..artwork_cache import artwork_cache_file, plex_album_artwork_key, warm_artwork
-    from . import plex
-else:
-    import storage
-    import track_search_index
-    from artwork_cache import artwork_cache_file, plex_album_artwork_key, warm_artwork
-    from services import plex
-
+from .. import storage, track_search_index
+from ..artwork_cache import artwork_cache_file, plex_album_artwork_key, warm_artwork
+from . import plex
 
 logger = logging.getLogger(__name__)
 

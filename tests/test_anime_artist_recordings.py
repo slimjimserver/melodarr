@@ -1,18 +1,20 @@
 """Exact romaji matching against a verified artist's native recording catalog."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT as _TEST_ROOT  # noqa: F401
-else:  # Support unittest discovery with tests/ as the top-level directory.
-    from _test_environment import TEST_ROOT as _TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import unittest
 from unittest.mock import patch
+
 import requests
-from . import test_anime_artist_links as fixtures
-from .test_anime_resolver import recording, release
+
 from backend import storage
 from backend.services import anime_musicbrainz as resolver
+
+from . import test_anime_artist_links as fixtures
+from .test_anime_resolver import recording, release
 
 RECORDING = '8215997d-9674-4679-9527-00885b1c1b99'
 GROUP = '0900cca0-c3d6-45d7-9843-dde29880a09d'
@@ -121,6 +123,7 @@ class ArtistRecordingTests(unittest.TestCase):
     def test_old_limit_results_are_requeued_without_touching_successes(self):
         old = resolver._result(self.source(), "unmatched", "artist-recording-browse-limit")
         with storage.db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("INSERT INTO anime_automatic_matches VALUES (?, ?, ?, 1)",
                 (resolver.theme_mapping_key(self.source()), json.dumps(old), 9999999999))
             connection.execute("INSERT INTO anime_performance_jobs (anime_slug, theme_id, song_id, due_at) VALUES ('a', 1, 12787, 9999999999)")

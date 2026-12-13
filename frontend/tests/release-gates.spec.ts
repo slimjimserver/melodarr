@@ -59,6 +59,42 @@ for (const pending of [false, true]) {
   });
 }
 
+test("a late settings 401 from Discovery cannot sign out the next listener", async ({ page }) => {
+  // Simulate a response that has already arrived when logout aborts the fetch.
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (resource, options) => {
+      if (resource !== "/api/settings") return fetch(resource, options);
+      const response = new Response('{"error":"Expired"}', { status: 401 });
+      document.body.dataset.settingsRequest = "pending";
+      options?.signal?.addEventListener("abort", () => { document.body.dataset.settingsRequest = "aborted"; });
+      await new Promise<void>(resolve => window.addEventListener("release-settings", () => resolve(), { once: true }));
+      return response;
+    };
+  });
+  await page.goto("/artists/fixture-artist");
+  await signIn(page, "ada");
+  const body = page.locator("body");
+  await expect(body).toHaveAttribute("data-settings-request", "pending");
+  await page.locator("#logout").click();
+  await expect(body).toHaveAttribute("data-settings-request", "aborted");
+  await signIn(page, "bea");
+  await expect(page.locator("#followed-release-message")).toContainText("Find an artist");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-settings")));
+  await expect(page.locator("#status")).toContainText("Signed in as bea");
+  await expect(page.locator("#search-input")).toBeVisible();
+});
+
+test("a 401 for the active Discovery session returns the listener to sign-in", async ({ page }) => {
+  await page.route("**/api/search?*", route => route.fulfill({ status: 401, json: { error: "Expired" } }));
+  await page.goto("/");
+  await signIn(page, "ada");
+  await page.locator("#search-input").fill("Test Artist");
+  await page.locator("#search-input").press("Enter");
+  await expect(page.locator("#login-form")).toBeVisible();
+  await expect(page.locator("body")).not.toHaveClass(/authenticated/);
+});
+
 test("account switching refetches anime detail without leaking prior proposals", async ({ page }) => {
   await page.goto("/anime/switching-anime");
   await signIn(page, "ada");

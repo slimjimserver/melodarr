@@ -13,35 +13,19 @@ import requests
 from flask import current_app, has_app_context, redirect, send_file
 from PIL import Image, UnidentifiedImageError
 
-if __package__:
-    from .config import (
-        ARTWORK_BROWSER_CACHE_TTL,
-        ARTWORK_CACHE_DIRECTORY,
-        ARTWORK_CACHE_HIGH_WATER_BYTES,
-        ARTWORK_CACHE_LIMIT_BYTES,
-        ARTWORK_CACHE_TRIM_INTERVAL,
-        ARTWORK_MAX_DOWNLOAD_BYTES,
-        ARTWORK_MISS_CACHE_MAX_ENTRIES,
-        ARTWORK_MISS_TTL,
-        ARTWORK_SIZES,
-        ARTWORK_WEBP_QUALITY,
-    )
-    from .http_security import request_without_redirects
-else:
-    from config import (
-        ARTWORK_BROWSER_CACHE_TTL,
-        ARTWORK_CACHE_DIRECTORY,
-        ARTWORK_CACHE_HIGH_WATER_BYTES,
-        ARTWORK_CACHE_LIMIT_BYTES,
-        ARTWORK_CACHE_TRIM_INTERVAL,
-        ARTWORK_MAX_DOWNLOAD_BYTES,
-        ARTWORK_MISS_CACHE_MAX_ENTRIES,
-        ARTWORK_MISS_TTL,
-        ARTWORK_SIZES,
-        ARTWORK_WEBP_QUALITY,
-    )
-    from http_security import request_without_redirects
-
+from .config import (
+    ARTWORK_BROWSER_CACHE_TTL,
+    ARTWORK_CACHE_DIRECTORY,
+    ARTWORK_CACHE_HIGH_WATER_BYTES,
+    ARTWORK_CACHE_LIMIT_BYTES,
+    ARTWORK_CACHE_TRIM_INTERVAL,
+    ARTWORK_MAX_DOWNLOAD_BYTES,
+    ARTWORK_MISS_CACHE_MAX_ENTRIES,
+    ARTWORK_MISS_TTL,
+    ARTWORK_SIZES,
+    ARTWORK_WEBP_QUALITY,
+)
+from .http_security import request_without_redirects
 
 _trim_lock = Lock()
 _size_lock = Lock()

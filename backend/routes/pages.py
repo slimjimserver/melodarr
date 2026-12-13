@@ -6,13 +6,8 @@ from hashlib import sha256
 
 from flask import Blueprint, Response, redirect, request, send_from_directory
 
-if __package__ == "backend.routes":
-    from ..config import FRONTEND_ROOT
-    from ..storage import db
-else:  # Support the existing `python backend/app.py` entry point.
-    from config import FRONTEND_ROOT
-    from storage import db
-
+from ..config import FRONTEND_ROOT
+from ..storage import db
 
 blueprint = Blueprint("pages", __name__)
 

@@ -1,21 +1,20 @@
 """Public chart mapping, shared caching, and personal availability checks."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-    from .test_backend import DatabaseTestCase
-else:
-    from _test_environment import TEST_ROOT
-    from test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 from datetime import date
 from unittest.mock import patch
+
 import requests
 
-from backend.services import charts
-from backend import recommendation_feed as feed
 from backend import chart_diagnostics
+from backend import recommendation_feed as feed
 from backend.api_cache import set_cache_document
-from backend.storage import save_recommendation_cache, record_request
+from backend.services import charts
+from backend.storage import record_request, save_recommendation_cache
+from tests.helpers import DatabaseTestCase
 
 
 def entry(title="Chart Album", artist="Artist"):

@@ -14,17 +14,10 @@ from uuid import UUID
 
 import requests
 
-if __package__ == "backend.services":
-    from ..api_cache import get_cache_document, set_cache_document
-    from ..media_urls import release_group_cover_art
-    from ..storage import db
-    from . import anime_mapping_registry, musicbrainz
-else:  # Support the existing ``python backend/app.py`` entry point.
-    from api_cache import get_cache_document, set_cache_document
-    from media_urls import release_group_cover_art
-    from services import anime_mapping_registry, musicbrainz
-    from storage import db
-
+from ..api_cache import get_cache_document, set_cache_document
+from ..media_urls import release_group_cover_art
+from ..storage import db
+from . import anime_mapping_registry, musicbrainz
 
 CACHE_SCHEMA_VERSION = 2
 CACHE_NAMESPACE = f"anime-musicbrainz-mapping-v{CACHE_SCHEMA_VERSION}"

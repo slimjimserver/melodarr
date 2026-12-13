@@ -4,22 +4,17 @@ from urllib.parse import quote
 
 import requests
 
-if __package__ == "backend.services":
-    from ..api_cache import (
-        cache_document_lock,
-        cached_json_get,
-        get_cache_document,
-        set_cache_document,
-    )
-    from ..config import (
-        LISTENBRAINZ_METADATA_CACHE_TTL,
-        LISTENBRAINZ_URL,
-        USER_AGENT,
-    )
-else:  # Support the existing `python backend/app.py` entry point.
-    from api_cache import cache_document_lock, cached_json_get, get_cache_document, set_cache_document
-    from config import LISTENBRAINZ_METADATA_CACHE_TTL, LISTENBRAINZ_URL, USER_AGENT
-
+from ..api_cache import (
+    cache_document_lock,
+    cached_json_get,
+    get_cache_document,
+    set_cache_document,
+)
+from ..config import (
+    LISTENBRAINZ_METADATA_CACHE_TTL,
+    LISTENBRAINZ_URL,
+    USER_AGENT,
+)
 
 SIMILAR_ARTISTS_URL = "https://labs.api.listenbrainz.org/similar-artists/json"
 SIMILAR_ARTISTS_ALGORITHM = (

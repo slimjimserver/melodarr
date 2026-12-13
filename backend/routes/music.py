@@ -9,68 +9,40 @@ from uuid import UUID
 import requests
 from flask import Blueprint, current_app, jsonify, request
 
-if __package__ == "backend.routes":
-    from .. import detail_cache, track_search_index
-    from ..media_urls import (
-        artist_cover_art,
-        artist_large_cover_art,
-        release_group_cover_art,
-    )
-    from ..responses import api_error
-    from ..security import api_key_authenticated, current_user, login_or_api_key_required, login_required
-    from ..services import (
-        anime_artist_links,
-        anime_theme_links,
-        deezer,
-        deezer_artist,
-        lastfm,
-        lidarr,
-        listenbrainz,
-        musicbrainz,
-        plex,
-        recording_acquisition,
-        recording_requests,
-    )
-    from ..storage import (
-        get_lastfm_api_key,
-        get_service,
-        pending_lidarr_search_mbids,
-    )
-    from ..workers import artist_metadata as artist_metadata_worker
-    from ..workers import similar_artists as similar_artist_worker
-    from ..workers import artist_summary as artist_summary_worker
-else:
-    import detail_cache
-    import track_search_index
-    from media_urls import (
-        artist_cover_art,
-        artist_large_cover_art,
-        release_group_cover_art,
-    )
-    from responses import api_error
-    from security import api_key_authenticated, current_user, login_or_api_key_required, login_required
-    from services import (
-        anime_artist_links,
-        anime_theme_links,
-        deezer,
-        deezer_artist,
-        lastfm,
-        lidarr,
-        listenbrainz,
-        musicbrainz,
-        plex,
-        recording_acquisition,
-        recording_requests,
-    )
-    from storage import (
-        get_lastfm_api_key,
-        get_service,
-        pending_lidarr_search_mbids,
-    )
-    from workers import artist_metadata as artist_metadata_worker
-    from workers import similar_artists as similar_artist_worker
-    from workers import artist_summary as artist_summary_worker
-
+from .. import detail_cache, track_search_index
+from ..media_urls import (
+    artist_cover_art,
+    artist_large_cover_art,
+    release_group_cover_art,
+)
+from ..responses import api_error
+from ..security import (
+    api_key_authenticated,
+    current_user,
+    login_or_api_key_required,
+    login_required,
+)
+from ..services import (
+    anime_artist_links,
+    anime_theme_links,
+    deezer,
+    deezer_artist,
+    lastfm,
+    lidarr,
+    listenbrainz,
+    musicbrainz,
+    plex,
+    recording_acquisition,
+    recording_requests,
+)
+from ..storage import (
+    get_lastfm_api_key,
+    get_service,
+    pending_lidarr_search_mbids,
+)
+from ..workers import artist_metadata as artist_metadata_worker
+from ..workers import artist_summary as artist_summary_worker
+from ..workers import similar_artists as similar_artist_worker
 
 blueprint = Blueprint("music", __name__)
 RELEASE_TRACK_INCLUDES = musicbrainz.RELEASE_TRACK_INCLUDES

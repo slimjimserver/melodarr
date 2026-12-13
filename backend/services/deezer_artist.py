@@ -5,16 +5,10 @@ from urllib.parse import quote
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import detail_cache
-    from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
-    from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
-    from . import deezer, musicbrainz
-else:
-    import detail_cache
-    from api_cache import cache_document_lock, get_cache_document, set_cache_document
-    from config import MUSICBRAINZ_METADATA_CACHE_TTL
-    from services import deezer, musicbrainz
+from .. import detail_cache
+from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
+from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
+from . import deezer, musicbrainz
 
 SELECTION_VERSION = 1
 SELECTION_TTL = MUSICBRAINZ_METADATA_CACHE_TTL

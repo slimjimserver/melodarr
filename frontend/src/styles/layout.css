@@ -1,0 +1,9 @@
+main { max-width: var(--content-width); margin: auto; padding: clamp(56px, 7vw, 88px) 28px; padding-bottom: calc(clamp(56px, 7vw, 88px) + var(--safe-bottom)); }
+.view { display: none; animation: reveal .32s var(--ease-out); }
+.view.active { display: block; }
+@keyframes reveal { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+.eyebrow { margin: 0 0 14px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px; font-weight: 750; letter-spacing: .13em; }
+h1 { margin: 0; max-width: var(--content-narrow); color: var(--foreground); font-size: clamp(44px, 6.5vw, 72px); font-weight: 700; letter-spacing: -.052em; line-height: .98; }
+h1 em { font-style: normal; }
+.intro { max-width: var(--reading-width); margin: 22px 0 30px; color: var(--foreground-muted); font-size: 16px; line-height: 1.62; }
+.artist-detail-link { color: var(--foreground); font-weight: 650; text-decoration-color: var(--accent); text-underline-offset: 3px; }

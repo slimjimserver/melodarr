@@ -10,7 +10,6 @@ from threading import Lock
 
 from flask import g, has_app_context
 
-
 DEFAULT_TTL_SECONDS = 30
 _REQUEST_STORE = "_melodarr_memoized_documents"
 _MISSING = object()

@@ -4,8 +4,9 @@ Matrix A–V from the action-layer request is defined here before implementation
 All writes use the test database and all providers are blocked unless mocked.
 """
 
-from ._test_environment import TEST_ROOT  # noqa: F401
-from .test_backend import DatabaseTestCase, Response
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import sqlite3
@@ -18,9 +19,17 @@ from unittest.mock import patch
 import requests
 
 from backend import api_cache, cache_memo, storage, track_search_index
-from backend.services import lidarr, musicbrainz, plex, recording_acquisition, recording_requests, release_requests
-from backend.workers import lidarr_searches, plex as plex_worker
-
+from backend.services import (
+    lidarr,
+    musicbrainz,
+    plex,
+    recording_acquisition,
+    recording_requests,
+    release_requests,
+)
+from backend.workers import lidarr_searches
+from backend.workers import plex as plex_worker
+from tests.helpers import DatabaseTestCase, Response
 
 RECORDING = "a1111111-1111-4111-8111-111111111111"
 OTHER_RECORDING = "11111111-1111-4111-8111-111111111112"
@@ -465,6 +474,7 @@ class RecordingRequestTests(DatabaseTestCase):
         storage.record_request(self.user_id, "release-group", ALBUM, "Legacy Album")
         before = self.rows("request_history")
         with storage.db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("DROP TABLE recording_acquisition_requesters")
             connection.execute("DROP TABLE recording_acquisitions")
         storage.init_db()

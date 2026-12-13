@@ -1,18 +1,25 @@
 """Machine recording/search authentication, explicit origin, and shared work."""
 
-from ._test_environment import TEST_ROOT  # noqa: F401
-from .test_backend import DatabaseTestCase, Response
-from . import test_recording_requests as fixtures
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import sqlite3
 from threading import Event, Thread
 from unittest.mock import patch
 
-from backend import api_cache, notifications, storage, track_search_index
-from backend.routes import discovery
-from backend.services import lidarr, musicbrainz, plex, recording_acquisition, release_requests
+from backend import api_cache, notifications, storage
+from backend.search import local
+from backend.services import (
+    lidarr,
+    musicbrainz,
+    recording_acquisition,
+    release_requests,
+)
 from backend.workers import plex as plex_worker
+from tests.helpers import DatabaseTestCase, Response
 
+from . import test_recording_requests as fixtures
 
 API_KEY = "machine-test-secret-01234567890123456789"
 BASE = f"/api/v1/music/recordings/{fixtures.RECORDING}"
@@ -209,7 +216,7 @@ class MachineRecordingAPITests(DatabaseTestCase):
         self.plex_copies(2)
         recording = {"id": fixtures.RECORDING, "title": "Song", "score": 100,
                      "releases": [{"title": "Song Single", "release-group": {"id": fixtures.SINGLE, "primary-type": "Single"}}]}
-        with patch.object(discovery, "_local_track_resolution", side_effect=lambda plan: {"plan": plan, "results": []}), \
+        with patch.object(local, "local_track_resolution", side_effect=lambda plan: {"plan": plan, "results": []}), \
              patch.object(musicbrainz, "search", side_effect=[{"recordings": [recording]}, {"release-groups": []}]):
             response = self.machine.get("/api/v1/search?type=track&q=Song", headers={"X-Api-Key": API_KEY})
         self.assertEqual(response.status_code, 200)
@@ -261,6 +268,7 @@ class MachineRecordingAPITests(DatabaseTestCase):
             rows = self.rows(table)
             columns = [identity, "user_id", *(["requested_at"] if timestamp else [])]
             with storage.db() as connection:
+                connection.execute("PRAGMA user_version = 0")
                 connection.execute(f"DROP TABLE {table}")
                 connection.execute(f"CREATE TABLE {table} ({identity} {'TEXT' if timestamp else 'INTEGER'} NOT NULL REFERENCES {reference} ON DELETE CASCADE, "
                                    "user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, "

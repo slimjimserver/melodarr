@@ -5,10 +5,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import requests
 
-if __package__ == "backend.services":
-    from ..config import USER_AGENT
-else:
-    from config import USER_AGENT
+from ..config import USER_AGENT
 
 
 def _get(url, **params):

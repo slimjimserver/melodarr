@@ -5,13 +5,8 @@ from urllib.parse import urlsplit
 
 import requests
 
-if __package__ == "backend.services":
-    from ..http_security import request_without_redirects
-    from . import plex
-else:  # Support the existing `python backend/app.py` entry point.
-    from http_security import request_without_redirects
-    from services import plex
-
+from ..http_security import request_without_redirects
+from . import plex
 
 HISTORY_ENDPOINT = "/status/sessions/history/all"
 DEFAULT_PAGE_SIZE = 200

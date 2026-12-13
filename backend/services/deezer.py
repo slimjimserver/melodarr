@@ -8,12 +8,8 @@ from urllib.parse import urlsplit
 
 import requests
 
-if __package__ == "backend.services":
-    from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
-    from ..config import USER_AGENT
-else:
-    from api_cache import cache_document_lock, get_cache_document, set_cache_document
-    from config import USER_AGENT
+from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
+from ..config import USER_AGENT
 
 _lock = Lock()
 _next_request_at = 0.0

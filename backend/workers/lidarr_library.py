@@ -6,15 +6,9 @@ from threading import Event
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..config import LIDARR_LIBRARY_SCAN_INTERVAL
-    from ..services import lidarr
-    from ..storage import get_service
-else:
-    from config import LIDARR_LIBRARY_SCAN_INTERVAL
-    from services import lidarr
-    from storage import get_service
-
+from ..config import LIDARR_LIBRARY_SCAN_INTERVAL
+from ..services import lidarr
+from ..storage import get_service
 
 logger = logging.getLogger(__name__)
 wake_requested = Event()

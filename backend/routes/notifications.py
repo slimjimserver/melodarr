@@ -5,19 +5,11 @@ from urllib.parse import urlparse
 
 from flask import Blueprint, jsonify
 
-if __package__ == "backend.routes":
-    from ._safe_errors import public_exception_message
-    from .. import notifications
-    from ..responses import api_error, request_json_object
-    from ..security import admin_required, current_user, login_required
-    from ..storage import db
-else:
-    from routes._safe_errors import public_exception_message
-    import notifications
-    from responses import api_error, request_json_object
-    from security import admin_required, current_user, login_required
-    from storage import db
-
+from .. import notifications
+from ..responses import api_error, request_json_object
+from ..security import admin_required, current_user, login_required
+from ..storage import db
+from ._safe_errors import public_exception_message
 
 blueprint = Blueprint("notifications", __name__)
 PUSH_HOSTS = (
@@ -163,10 +155,7 @@ def test_notification_email():
     if not target:
         return api_error("Your account needs a custom or Plex notification email before testing.")
     try:
-        if __package__ == "backend.routes":
-            from ..workers.notifications import _email
-        else:
-            from workers.notifications import _email
+        from ..workers.notifications import _email
         _email(_test_delivery(user, email_target=target), test=True)
     except Exception:
         return api_error("Melodarr could not send the test email. Check the saved SMTP settings and try again.")
@@ -189,10 +178,7 @@ def test_notification_web_push():
     if not subscriptions:
         return api_error("Register a Web Push device for your account before testing.")
     try:
-        if __package__ == "backend.routes":
-            from ..workers.notifications import _push
-        else:
-            from workers.notifications import _push
+        from ..workers.notifications import _push
         failures = 0
         for subscription in subscriptions:
             try:

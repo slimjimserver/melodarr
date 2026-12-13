@@ -1,10 +1,6 @@
 """Cached AnimeThemes API access and response normalization."""
 
-if __package__ == "backend.services":
-    from . import _animethemes_graphql as graphql
-else:  # Support the existing `python backend/app.py` entry point.
-    from services import _animethemes_graphql as graphql
-
+from . import _animethemes_graphql as graphql
 
 # Retained only for reading old request-history cache documents.
 _ANIMETHEMES_URL = "https://api.animethemes.moe"
@@ -278,10 +274,7 @@ def detail(slug):
     if isinstance(anime, dict):
         # Retain only known names in application storage; Requests search never
         # calls this lookup and does not depend on this HTTP cache's lifetime.
-        if __package__ == "backend.services":
-            from ..request_history_search import remember_anime_names
-        else:
-            from request_history_search import remember_anime_names
+        from ..request_history_search import remember_anime_names
         remember_anime_names(anime)
     return _normalize_detail(anime) if isinstance(anime, dict) else None
 

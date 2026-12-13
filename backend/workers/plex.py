@@ -6,22 +6,14 @@ from threading import Event, Lock
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..artwork_cache import (
-        plex_artist_artwork_key,
-        remove_stale_plex_artist_artwork,
-    )
-    from ..config import PLEX_FULL_SCAN_INTERVAL, PLEX_RECENT_SCAN_INTERVAL
-    from ..services import plex, room_artwork
-    from ..storage import get_service
-    from . import plex_metadata
-else:
-    from artwork_cache import plex_artist_artwork_key, remove_stale_plex_artist_artwork
-    from config import PLEX_FULL_SCAN_INTERVAL, PLEX_RECENT_SCAN_INTERVAL
-    from services import plex, room_artwork
-    from storage import get_service
-    from workers import plex_metadata
-
+from ..artwork_cache import (
+    plex_artist_artwork_key,
+    remove_stale_plex_artist_artwork,
+)
+from ..config import PLEX_FULL_SCAN_INTERVAL, PLEX_RECENT_SCAN_INTERVAL
+from ..services import plex, room_artwork
+from ..storage import get_service
+from . import plex_metadata
 
 logger = logging.getLogger(__name__)
 wake_requested = Event()

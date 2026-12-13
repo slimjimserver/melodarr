@@ -20,27 +20,15 @@ from threading import Event
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..artist_follows import ALERT_GRACE_DAYS
-    from ..config import VAPID_PRIVATE_KEY_FILE
-    from ..notifications import (
-        delivery_email,
-        global_channels,
-        notification_config,
-        wants_availability,
-    )
-    from ..storage import db
-else:
-    from artist_follows import ALERT_GRACE_DAYS
-    from config import VAPID_PRIVATE_KEY_FILE
-    from notifications import (
-        delivery_email,
-        global_channels,
-        notification_config,
-        wants_availability,
-    )
-    from storage import db
-
+from ..artist_follows import ALERT_GRACE_DAYS
+from ..config import VAPID_PRIVATE_KEY_FILE
+from ..notifications import (
+    delivery_email,
+    global_channels,
+    notification_config,
+    wants_availability,
+)
+from ..storage import db
 
 POLL_INTERVAL = 10
 LEASE_SECONDS = 90

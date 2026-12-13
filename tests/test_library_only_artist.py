@@ -1,6 +1,8 @@
 """The Various Artists exception stays limited to local library inventory."""
 
-from ._test_environment import TEST_DATA, TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 from contextlib import contextmanager
 from unittest.mock import patch
@@ -11,8 +13,7 @@ from backend import detail_cache
 from backend.routes import music as music_routes
 from backend.services import musicbrainz
 from backend.workers import artist_metadata
-from .test_backend import DatabaseTestCase
-
+from tests.helpers import DatabaseTestCase
 
 VARIOUS = musicbrainz.VARIOUS_ARTISTS_ID
 OTHER = "11111111-1111-4111-8111-111111111111"

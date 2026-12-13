@@ -14,37 +14,41 @@ const compressibleExtensions = new Set([
   ".webmanifest",
 ]);
 
-await build({
-  entryPoints: ["src/theme.ts", "src/app.ts", "src/service-worker.ts", "src/style.css"],
+const sharedOptions = {
   outdir: staticDirectory,
+  legalComments: "none",
+  minify: true,
+  sourcemap: false,
+  target: "es2022",
+};
+
+await build({
+  ...sharedOptions,
+  entryPoints: ["src/theme.ts", "src/service-worker.ts"],
   bundle: false,
-  legalComments: "none",
-  minify: true,
-  sourcemap: false,
-  target: "es2022",
 });
 
 await build({
-  entryPoints: ["src/discovery.ts"],
-  outdir: staticDirectory,
+  ...sharedOptions,
+  entryPoints: ["src/app.ts", "src/style.css"],
   bundle: true,
+  external: ["/icons/*"],
   format: "iife",
-  legalComments: "none",
-  minify: true,
-  sourcemap: false,
-  target: "es2022",
 });
 
 await build({
+  ...sharedOptions,
+  entryPoints: ["src/discovery.ts"],
+  bundle: true,
+  format: "esm",
+});
+
+await build({
+  ...sharedOptions,
   entryPoints: ["src/rooms.ts"],
-  outdir: staticDirectory,
   bundle: true,
   format: "esm",
   banner: { js: "/*! qrcode-generator 2.0.4 · Copyright (c) 2009 Kazuhiko Arase · MIT · /static/third-party-licenses.txt */" },
-  legalComments: "none",
-  minify: true,
-  sourcemap: false,
-  target: "es2022",
 });
 
 const initialFiles = await readdir(staticDirectory);

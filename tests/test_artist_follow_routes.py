@@ -6,16 +6,14 @@ from uuid import UUID
 
 import requests
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-    from .test_backend import DatabaseTestCase
-else:
-    from _test_environment import TEST_ROOT  # noqa: F401
-    from test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 from backend.routes import artist_follows as routes
 from backend.services import musicbrainz
 from backend.storage import db
+from tests.helpers import DatabaseTestCase
 
 ARTIST = "ddc4bf83-cb61-4b4a-8c2e-6b4064815d97"
 FOLLOWING = "/api/me/followed-artists"

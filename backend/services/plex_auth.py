@@ -6,11 +6,7 @@ from urllib.parse import urlencode
 
 import requests
 
-if __package__ == "backend.services":
-    from ..http_security import request_without_redirects
-else:  # Support the existing `python backend/app.py` entry point.
-    from http_security import request_without_redirects
-
+from ..http_security import request_without_redirects
 
 PLEX_TV_URL = "https://plex.tv"
 PLEX_AUTH_URL = "https://app.plex.tv/auth/#!"

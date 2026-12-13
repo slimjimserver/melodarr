@@ -13,14 +13,15 @@ from uuid import UUID, uuid4
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import track_search_index
-    from ..api_cache import _cache_operation, cache_document_lock, document_cache_key, get_cache_document, set_cache_document
-    from . import deezer, deezer_artist, musicbrainz, wikipedia
-else:
-    import track_search_index
-    from api_cache import _cache_operation, cache_document_lock, document_cache_key, get_cache_document, set_cache_document
-    from services import deezer, deezer_artist, musicbrainz, wikipedia
+from .. import track_search_index
+from ..api_cache import (
+    _cache_operation,
+    cache_document_lock,
+    document_cache_key,
+    get_cache_document,
+    set_cache_document,
+)
+from . import deezer, deezer_artist, musicbrainz, wikipedia
 
 logger = logging.getLogger(__name__)
 TOP_TRACKS_TTL = 24 * 60 * 60

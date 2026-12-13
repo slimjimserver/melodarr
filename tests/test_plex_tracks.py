@@ -1,11 +1,8 @@
 """Exact Plex track identity, cache, scan, and availability regressions."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
 
-from tests.test_backend import DatabaseTestCase, Response
+# isort: split
 
 from unittest.mock import patch
 
@@ -14,8 +11,9 @@ import requests
 from backend import api_cache, track_search_index
 from backend.services import musicbrainz, plex
 from backend.storage import save_service
-from backend.workers import plex as plex_worker, plex_metadata
-
+from backend.workers import plex as plex_worker
+from backend.workers import plex_metadata
+from tests.helpers import DatabaseTestCase, Response
 
 TRACK = "61e427a8-62f1-4000-b24b-35ecf1b6ce18"
 TRACK2 = "11111111-1111-1111-1111-111111111111"

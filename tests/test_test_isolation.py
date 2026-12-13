@@ -1,16 +1,16 @@
 """Fail-closed regression coverage for test filesystem isolation."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:  # Support unittest discovery with tests/ as the top-level directory.
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT
+
+# isort: split
 
 import os
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from backend import application, config as backend_config
+from backend import application
+from backend import config as backend_config
 
 
 class TestFilesystemIsolationTests(unittest.TestCase):

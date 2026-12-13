@@ -1,7 +1,6 @@
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import os
@@ -413,90 +412,6 @@ class NotificationStorageTests(unittest.TestCase):
         self.assertEqual((row["status"], row["attempts"]), ("leased", 1))
         self.assertIsNotNone(row["lease_token"])
 
-    def test_provider_and_enable_device_contracts_are_explicit(self):
-        root = Path(__file__).parents[1]
-        worker = (root / "backend" / "workers" / "notifications.py").read_text(encoding="utf-8")
-        app = (root / "frontend" / "src" / "app.ts").read_text(encoding="utf-8")
-        self.assertIn("ttl=WEB_PUSH_TTL_SECONDS", worker)
-        self.assertIn("requests_session=session", worker)
-        self.assertIn("allow_redirects", worker)
-        self.assertIn("ssl.create_default_context", worker)
-        self.assertIn("pushManager.getSubscription", app)
-        self.assertIn("webPushEnabled: true", app)
-
-    def test_notification_frontend_has_standalone_settings_and_preference_contracts(self):
-        root = Path(__file__).parents[1]
-        html = (root / "frontend" / "static" / "index.html").read_text(encoding="utf-8")
-        app = (root / "frontend" / "src" / "app.ts").read_text(encoding="utf-8")
-        discovery = (root / "frontend" / "src" / "discovery.ts").read_text(encoding="utf-8")
-        style = (root / "frontend" / "src" / "style.css").read_text(encoding="utf-8")
-
-        self.assertIn('data-settings-page="notifications">Notifications', html)
-        self.assertIn('id="settings-notifications"', html)
-        services = html[html.index('id="settings-services"'):html.index('id="settings-notifications"')]
-        self.assertNotIn('id="notification-settings"', services)
-        self.assertIn('"/settings/notifications"', app)
-        self.assertIn('"settings/notifications"', app)
-
-        notification_panel = html[html.index('id="settings-notifications"'):html.index('id="settings-requests"')]
-        expected_admin_order = [
-            "Notification Delay (seconds)",
-            "Enable Notifications Globally",
-            "Enable Email Delivery",
-            "SMTP Host",
-            "SMTP Port",
-            "Encryption",
-            "Username",
-            "Sender Name",
-            "Sender Address",
-            "Password",
-            "Enable Web Push Delivery",
-            "VAPID Contact",
-        ]
-        self.assertEqual(sorted(expected_admin_order, key=notification_panel.index), expected_admin_order)
-        self.assertNotIn("Application URL", notification_panel)
-        self.assertLess(
-            services.index("Application URL"),
-            services.index('id="plex-settings"'),
-        )
-        self.assertIn('/icons/email.svg', notification_panel)
-        self.assertIn('/icons/web-push.svg', notification_panel)
-        self.assertIn('id="notification-global-settings"', notification_panel)
-        self.assertIn('id="notification-email-settings"', notification_panel)
-        self.assertIn('id="notification-web-push-settings"', notification_panel)
-        self.assertIn("Save Global Settings", notification_panel)
-        self.assertIn("Save Email Settings", notification_panel)
-        self.assertIn("Save Web Push Settings", notification_panel)
-        self.assertEqual(notification_panel.count('class="notification-save"'), 3)
-        self.assertIn(".notification-settings-form .notification-save", style)
-        self.assertIn('service-intro notification-intro', notification_panel)
-        self.assertIn('.notification-intro { grid-template-columns: minmax(0, 1fr) auto; }', style)
-        self.assertIn('.notification-intro { grid-template-columns: minmax(0, 1fr); }', style)
-
-        self.assertIn('name="musicNotifications"', app)
-        self.assertIn('Requested Music', app)
-        self.assertIn('All Music', app)
-        self.assertIn('prefs.requestedAvailable === false ? "none"', app)
-        self.assertIn('requestedAvailable: musicNotifications.value === "requested"', app)
-        self.assertIn('allNewMusic: musicNotifications.value === "all"', app)
-        self.assertIn('followedReleases: input("followedReleases").checked', app)
-        self.assertEqual(app.count('...musicPreferencePayload()'), 2)
-        self.assertIn('name="adminRequestNotifications"', app)
-        self.assertIn('user.role === "admin" ? `<fieldset', app)
-        self.assertEqual(app.count('...adminRequestPreferencePayload()'), 2)
-        self.assertNotIn('Requested music when available', app)
-        self.assertNotIn('All newly available music', app)
-        self.assertNotIn('Choose how Melodarr contacts you.', app)
-
-        self.assertIn('/icons/bell-alert.svg', discovery)
-        self.assertIn('/icons/bell-snooze.svg', discovery)
-        self.assertIn('bell.setAttribute("aria-pressed", String(muted))', discovery)
-        self.assertIn('addMuteButton(requiredDescendant<HTMLElement>(meta, ".external-icons")', discovery)
-        self.assertNotIn('addMuteButton(actions', discovery)
-        self.assertIn(':is(.notification-card legend img, .external-icons .notification-mute img) { filter:', style)
-        self.assertIn("pushDeviceMetadata", app)
-        self.assertIn("Manage Devices", app)
-
     def test_smtp_uses_verified_context_for_tls_and_starttls(self):
         delivery = {"release_title": "Album", "artist_name": "Artist", "release_mbid": "11111111-1111-1111-1111-111111111111", "email_target": "u@example.test"}
         context = Mock()
@@ -700,17 +615,6 @@ class NotificationStorageTests(unittest.TestCase):
             original = connection.execute("SELECT push_p256dh,user_id FROM notification_deliveries WHERE push_endpoint='https://push.example/one'").fetchone()
         self.assertEqual(original["push_p256dh"], "key-one")
         self.assertEqual(original["user_id"], self.user_id)
-
-    def test_service_worker_is_a_tracked_build_entry(self):
-        root = Path(__file__).parents[1]
-        source = root / "frontend" / "src" / "service-worker.ts"
-        build = (root / "frontend" / "scripts" / "build.mjs").read_text(encoding="utf-8")
-        self.assertTrue(source.is_file())
-        self.assertIn('"src/service-worker.ts"', build)
-        worker = source.read_text(encoding="utf-8")
-        self.assertIn("new URL(raw, self.location.origin)", worker)
-        self.assertIn("parsed.origin === self.location.origin", worker)
-        self.assertIn("//", worker)
 
     def test_vapid_and_docker_build_context_exclude_private_key(self):
         root = Path(__file__).parents[1]

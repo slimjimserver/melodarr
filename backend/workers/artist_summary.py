@@ -7,12 +7,8 @@ from queue import Queue
 from threading import Lock, Thread
 from uuid import uuid4
 
-if __package__ == "backend.workers":
-    from ..api_cache import _cache_operation, document_cache_key, get_cache_document, set_cache_document
-    from ..services import artist_summary as service
-else:
-    from api_cache import _cache_operation, document_cache_key, get_cache_document, set_cache_document
-    from services import artist_summary as service
+from ..api_cache import _cache_operation, document_cache_key, get_cache_document
+from ..services import artist_summary as service
 
 logger = logging.getLogger(__name__)
 jobs = Queue(maxsize=32)

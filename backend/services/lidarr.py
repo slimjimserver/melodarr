@@ -10,37 +10,20 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import track_search_index
-    from ..api_cache import cached_json_get, get_cache_document, set_cache_document
-    from ..cache_memo import invalidate_document, memoized_document
-    from ..config import (
-        LIDARR_DOWNLOAD_CACHE_TTL,
-        LIDARR_LIBRARY_CACHE_TTL,
-        LIDARR_METADATA_CACHE_TTL,
-        LIDARR_METADATA_URL,
-        LIDARR_OPTIONS_CACHE_TTL,
-        USER_AGENT,
-    )
-    from ..detail_cache import invalidate_all as invalidate_detail_payloads
-    from ..http_security import request_without_redirects
-    from ..storage import get_service
-else:  # Support the existing `python backend/app.py` entry point.
-    import track_search_index
-    from api_cache import cached_json_get, get_cache_document, set_cache_document
-    from cache_memo import invalidate_document, memoized_document
-    from config import (
-        LIDARR_DOWNLOAD_CACHE_TTL,
-        LIDARR_LIBRARY_CACHE_TTL,
-        LIDARR_METADATA_CACHE_TTL,
-        LIDARR_METADATA_URL,
-        LIDARR_OPTIONS_CACHE_TTL,
-        USER_AGENT,
-    )
-    from detail_cache import invalidate_all as invalidate_detail_payloads
-    from http_security import request_without_redirects
-    from storage import get_service
-
+from .. import track_search_index
+from ..api_cache import cached_json_get, get_cache_document, set_cache_document
+from ..cache_memo import invalidate_document, memoized_document
+from ..config import (
+    LIDARR_DOWNLOAD_CACHE_TTL,
+    LIDARR_LIBRARY_CACHE_TTL,
+    LIDARR_METADATA_CACHE_TTL,
+    LIDARR_METADATA_URL,
+    LIDARR_OPTIONS_CACHE_TTL,
+    USER_AGENT,
+)
+from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..http_security import request_without_redirects
+from ..storage import get_service
 
 LIBRARY_INDEX_KEY = "lidarr-library-index"
 DOWNLOAD_SNAPSHOT_NAMESPACE = "lidarr-downloads"
@@ -463,10 +446,7 @@ def scan_library_availability(config=None):
     invalidate_document(LIBRARY_INDEX_KEY)
     invalidate_detail_payloads()
     # This receives only a complete successful scan; absent records remain unknown.
-    try:
-        from ..notifications import observe_availability
-    except ImportError:
-        from notifications import observe_availability
+    from ..notifications import observe_availability
     observe_availability(albums)
     return payload
 

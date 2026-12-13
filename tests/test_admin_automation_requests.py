@@ -1,11 +1,13 @@
 """Admin history includes machine-origin audits without inventing an account."""
 
-from ._test_environment import TEST_ROOT  # noqa: F401
-from .test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 from unittest.mock import patch
 
 from backend import storage
+from tests.helpers import DatabaseTestCase
 
 
 class AdminAutomationRequestTests(DatabaseTestCase):

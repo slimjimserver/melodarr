@@ -8,13 +8,8 @@ import json
 
 import requests
 
-if __package__ == "backend.services":
-    from ..api_cache import cache_key, cached_json_get
-    from ..config import USER_AGENT
-else:
-    from api_cache import cache_key, cached_json_get
-    from config import USER_AGENT
-
+from ..api_cache import cache_key, cached_json_get
+from ..config import USER_AGENT
 
 URL = "https://graphql.animethemes.moe/"
 PAGE_SIZE = 100

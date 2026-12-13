@@ -4,7 +4,6 @@ import os
 import tempfile
 from tempfile import NamedTemporaryFile
 
-
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONTEND_ROOT = os.path.join(PROJECT_ROOT, "frontend")
 

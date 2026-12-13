@@ -5,27 +5,15 @@ import re
 import requests
 from flask import Blueprint, jsonify
 
-if __package__ == "backend.routes":
-    from ._safe_errors import public_exception_message
-    from ..responses import api_error, request_json_object
-    from ..security import current_user, login_required
-    from ..services import lidarr, release_requests
-    from ..storage import (
-        get_service,
-        record_request,
-    )
-    from ..workers import lidarr_library as lidarr_library_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from routes._safe_errors import public_exception_message
-    from responses import api_error, request_json_object
-    from security import current_user, login_required
-    from services import lidarr, release_requests
-    from storage import (
-        get_service,
-        record_request,
-    )
-    from workers import lidarr_library as lidarr_library_worker
-
+from ..responses import api_error, request_json_object
+from ..security import current_user, login_required
+from ..services import lidarr, release_requests
+from ..storage import (
+    get_service,
+    record_request,
+)
+from ..workers import lidarr_library as lidarr_library_worker
+from ._safe_errors import public_exception_message
 
 blueprint = Blueprint("requests", __name__)
 

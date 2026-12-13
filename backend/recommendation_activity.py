@@ -3,12 +3,8 @@
 import json
 import time
 
-if __package__:
-    from .storage import db, get_service, get_plex_listens
-    from .services import plex
-else:
-    from storage import db, get_service, get_plex_listens
-    from services import plex
+from .services import plex
+from .storage import db, get_plex_listens, get_service
 
 DAY = 86400
 

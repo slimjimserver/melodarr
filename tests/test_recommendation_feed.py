@@ -1,23 +1,30 @@
 """Personal recommendations, privacy, availability and outcome regressions."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-    from .test_backend import DatabaseTestCase
-else:
-    from _test_environment import TEST_ROOT
-    from test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import time
 import unittest
 from unittest.mock import patch
+
 import requests
 
-from backend import recommendations as engine, recommendation_feed as feed
 from backend import recommendation_activity as activity
-from backend.storage import (db, record_request, save_recommendation_cache, get_recommendation_cache,
-                             save_service, init_db, enqueue_lidarr_search)
+from backend import recommendation_feed as feed
+from backend import recommendations as engine
+from backend.storage import (
+    db,
+    enqueue_lidarr_search,
+    get_recommendation_cache,
+    init_db,
+    record_request,
+    save_recommendation_cache,
+    save_service,
+)
 from backend.workers import recommendations as worker
+from tests.helpers import DatabaseTestCase
 
 
 def album(mbid="new-album", artist="New Artist", **extra):

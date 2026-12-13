@@ -1,7 +1,12 @@
+import { showToast } from "./ui";
+import type { DiscoverySession } from "./discovery/client";
+import type { FollowedRelease } from "./discovery/catalog";
+
+
 type Artist = { id: string; name: string };
 type FollowedArtist = Artist & { status: "ready" | "pending" | "retrying" };
 type Page<T> = { items: T[]; page: number; limit: number; total: number; hasMore: boolean };
-type ReleaseFeed = Page<JsonObject> & { followedCount: number; pendingCount: number; retryingCount: number };
+type ReleaseFeed = Page<FollowedRelease> & { followedCount: number; pendingCount: number; retryingCount: number };
 
 function button(label: string, action: () => void, className = "outline") {
   const control = document.createElement("button");
@@ -27,11 +32,12 @@ function pageControls(data: Page<unknown>, label: string, load: (page: number) =
   return nav;
 }
 
-export function createArtistFollows(options: {
-  releaseCard: (release: JsonObject) => HTMLElement;
+export function createArtistFollows(sessionContext: DiscoverySession, options: {
+  releaseCard: (release: FollowedRelease) => HTMLElement;
   artistLink: (artist: Artist) => HTMLAnchorElement;
   findArtists: () => void;
 }) {
+  const { api } = sessionContext;
   const panel = document.querySelector<HTMLElement>("#followed-releases")!;
   const title = document.querySelector<HTMLElement>("#followed-releases-title")!;
   const message = document.querySelector<HTMLElement>("#followed-release-message")!;
@@ -52,7 +58,7 @@ export function createArtistFollows(options: {
   let poll: ReturnType<typeof setTimeout> | undefined;
   const mutations = new Map<string, Promise<{ following: boolean }>>();
   const artistPath = (id: string) => `/api/me/followed-artists/${encodeURIComponent(id)}`;
-  const visible = () => Boolean(currentUser && !document.hidden && document.querySelector("#discover.active"));
+  const visible = () => Boolean(sessionContext.currentUser && !document.hidden && document.querySelector("#discover.active"));
 
   function reset() {
     session.abort();
@@ -180,7 +186,7 @@ export function createArtistFollows(options: {
     }
   }
 
-  function renderReleases(items: JsonObject[]) {
+  function renderReleases(items: FollowedRelease[]) {
     const active = document.activeElement;
     const focusedId = active?.closest<HTMLElement>("[data-followed-release]")?.dataset.followedRelease;
     const updated = new Map<string, { node: HTMLElement; signature: string }>();

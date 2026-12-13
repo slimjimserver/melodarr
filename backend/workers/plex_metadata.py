@@ -6,13 +6,8 @@ from threading import Event, Lock
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..services import musicbrainz, plex
-    from ..storage import get_service
-else:
-    from services import musicbrainz, plex
-    from storage import get_service
-
+from ..services import musicbrainz, plex
+from ..storage import get_service
 
 logger = logging.getLogger(__name__)
 wake_requested = Event()

@@ -1,0 +1,134 @@
+@media (max-width: 700px) {
+  :root { --tab-bar-height: calc(56px + var(--safe-bottom)); --bottom-ui-offset: var(--tab-bar-height); }
+  input, select, textarea { font-size: 16px; }
+  header { display: flex; gap: 12px; height: calc(62px + var(--safe-top)); padding: 0 16px; padding-top: var(--safe-top); }
+  .header-nav { display: none; }
+  .status { display: none; }
+  .brand { min-width: 0; margin-right: auto; font-size: 20px; }
+  .brand img { width: 38px; height: 38px; border-radius: 10px; }
+
+  .tab-bar {
+    display: grid; position: fixed; right: 0; bottom: 0; left: 0; z-index: 30;
+    grid-auto-flow: column; grid-auto-columns: 1fr; height: var(--tab-bar-height); gap: 0;
+    border-top: 1px solid var(--border); background: #fffaf3;
+    padding-bottom: var(--safe-bottom); box-shadow: 0 -5px 18px rgba(68, 50, 38, .08);
+  }
+  .tab-bar .nav-link { display: grid; align-content: center; justify-items: center; min-width: 0; min-height: 0; gap: 4px; border: 0; border-top: 2px solid transparent; padding: 7px 4px 6px; white-space: nowrap; font-size: 11px; font-weight: 650; }
+  .tab-bar .nav-link.active { border-top-color: var(--accent); border-bottom-color: transparent; color: var(--accent-bright); }
+  .tab-icon { display: block; width: 20px; height: 20px; line-height: 1; }
+
+  main { padding: 28px 16px calc(32px + var(--tab-bar-height)); }
+  h1 { font-size: clamp(34px, 10vw, 52px); letter-spacing: -.045em; }
+  .eyebrow { margin-bottom: 12px; }
+  .intro { margin: 16px 0 22px; font-size: 15px; }
+  .search { height: auto; flex-wrap: wrap; }
+  .search select { height: 52px; flex-basis: 105px; font-size: 16px; }
+  .search input { height: 52px; }
+  .search button { width: 100%; height: 48px; }
+  .library-top { flex-direction: column; align-items: flex-start; gap: 0; }
+  .settings-fields, .settings-hero, .detail-heading { grid-template-columns: 1fr; }
+  #musicbrainz-settings .form-actions { align-items: stretch; flex-direction: column; }
+  #musicbrainz-settings .service-actions { width: 100%; justify-content: stretch; }
+  #musicbrainz-settings .service-actions button { width: 100%; }
+  .settings-hero { gap: 18px; margin-bottom: 38px; }
+  .settings-tabs { margin-top: -14px; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
+  .settings-tabs a { flex: 0 0 auto; scroll-snap-align: center; }
+  .push-device-row { align-items: stretch; flex-direction: column; }
+  .push-device-row .enable-push { width: 100%; }
+  .notification-device-card { grid-template-columns: 42px minmax(0, 1fr); }
+  .notification-device-card .notification-device-metadata { grid-column: 1 / -1; margin-top: 4px; }
+  .notification-device-card .notification-delete-subscription { grid-column: 1 / -1; width: 100%; }
+  .maintenance-heading { align-items: flex-start; flex-direction: column; }
+  .users-heading { align-items: stretch; flex-direction: column; }
+  .users-heading .outline { width: 100%; }
+  .admin-requests-heading { align-items: stretch; flex-direction: column; }
+  .admin-requests-heading .outline { width: 100%; }
+  .user-stats { gap: 7px; }
+  .user-stats > div { padding: 12px; }
+  .user-stats strong { font-size: 19px; }
+  .users-filter { max-width: none; }
+  .users-table-wrap { overflow: visible; border: 0; background: transparent; }
+  .users-table, .users-table tbody { display: block; }
+  .users-table thead { display: none; }
+  .users-table tbody { display: grid; gap: 11px; }
+  .users-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); }
+  .users-table td { display: grid; min-width: 0; gap: 5px; border-bottom: 0; padding: 10px 13px; white-space: normal; }
+  .users-table td::before { color: var(--foreground-muted); content: attr(data-label); font-size: 9px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+  .users-table td:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--border); padding-top: 13px; padding-bottom: 13px; }
+  .users-table td:first-child::before, .users-table .user-actions::before, .users-table .table-empty::before { display: none; }
+  .users-table .user-actions { grid-column: 1 / -1; padding-top: 3px; padding-bottom: 13px; text-align: left; }
+  .user-action-buttons { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .users-table .user-actions :is(button, a) { width: 100%; }
+  .users-table .table-empty { grid-column: 1 / -1; padding: 24px 16px; text-align: center; }
+  .user-identity { min-width: 0; }
+  .user-identity strong, .user-identity small { max-width: min(72vw, 380px); }
+  .user-load-error > span { display: block; margin: 0 0 12px; }
+  .admin-request-filters { grid-template-columns: 1fr; max-width: none; }
+  .admin-request-item { grid-template-columns: minmax(0, 1fr) 48px; }
+  .admin-request-detail { grid-column: 1 / -1; border-bottom: 1px solid var(--border); }
+  .admin-request-requester { grid-column: 1; border-left: 0; padding: 10px 13px 12px; }
+  .admin-request-plex { grid-column: 2; grid-row: 2; justify-self: end; margin-right: 12px; }
+  .admin-request-load-error { align-items: stretch; flex-direction: column; text-align: center; }
+  .recommendations-heading { align-items: start; flex-direction: column; }
+
+  /* Carousels run to the viewport edge so the last card is not clipped by the
+     page gutter, while their first card stays aligned with the heading. */
+  .recommendations, .followed-releases { width: 100%; margin-left: 0; transform: none; }
+  .recommendation-carousel { margin: 0 -16px; padding-right: 16px; padding-left: 16px; scroll-padding-left: 16px; }
+  .recommendation-carousel { --recommendation-art-size: 132px; }
+  .detail-heading { gap: 22px; }
+  .detail-cover { width: min(280px, 100%); }
+  .detail-cover.anime-cover { width: min(116px, 34vw); justify-self: start; border-radius: 12px; }
+  .anime-theme-card { grid-template-columns: 1fr; padding: 15px; }
+  .anime-theme-mapping { border-top: 1px solid var(--border); border-left: 0; padding-top: 15px; padding-left: 0; }
+  .anime-release-candidate > .card-open { grid-area: content; width: 100%; align-items: flex-start; }
+  .anime-release-candidate .artist-info h2,
+  .anime-release-candidate .artist-info p { overflow: visible; text-overflow: clip; overflow-wrap: anywhere; white-space: normal; line-height: 1.35; }
+  .anime-mapping-field { grid-template-columns: 1fr; }
+  .anime-musicbrainz-search { min-height: 32px; }
+  .anime-mapping-proposal { grid-template-columns: 1fr; }
+  .anime-mapping-proposal-actions { justify-content: flex-start; }
+  .anime-series-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .anime-series-card-info { padding: 12px; }
+  .service-intro { grid-template-columns: 42px minmax(0, 1fr); }
+  .service-state { grid-column: 2; justify-self: start; }
+  .notification-intro { grid-template-columns: minmax(0, 1fr); }
+  .notification-intro .service-state { grid-column: auto; justify-self: start; }
+  #detail-title { font-size: clamp(32px, 11vw, 50px); }
+  #detail .outline { margin-bottom: 20px; }
+
+  .discography-layout, .account-layout { grid-template-columns: 1fr; }
+  .discography-sidebar { position: static; display: grid; grid-template-columns: minmax(0, 1fr) auto; width: calc(100% + 16px); max-width: none; margin-inline: -8px; gap: 8px; overflow: visible; padding: 2px 8px 8px; }
+  .discography-nav { position: static; display: flex; min-width: 0; justify-content: space-between; gap: 2px; padding-inline: 6px; }
+  .discography-nav a, .discography-similar-nav { min-width: 0; min-height: 44px; white-space: nowrap; }
+  .discography-nav a { flex: 0 1 auto; padding-inline: 2px; font-size: 12px; }
+  .discography-similar-nav { width: auto; padding-inline: 10px; font-size: 12px; }
+  .account-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .account-nav p { grid-column: 1 / -1; }
+  .history-detail { align-items: flex-start; }
+  .request-pagination { grid-template-columns: 1fr 1fr; }
+  .request-pagination span { grid-column: 1 / -1; grid-row: 1; }
+  .request-pagination button { width: 100%; }
+  #back-to-top { right: 16px; width: 44px; height: 44px; padding: 0; }
+  #back-to-top span { display: none; }
+  .dialog-actions { position: sticky; bottom: 0; background: #fffaf3; padding-bottom: calc(17px + var(--safe-bottom)); }
+  .auth-view { padding: 18px 12px; }
+  .setup-card { padding: 20px 16px; }
+  .setup-brand { margin-bottom: 20px; font-size: 28px; }
+  .setup-brand img { width: 48px; height: 48px; }
+  .setup-steps { margin-bottom: 22px; }
+  .setup-steps li { min-height: 54px; justify-content: center; padding: 8px; }
+  .setup-steps li strong { display: none; }
+  .setup-steps li span { flex-basis: 30px; width: 30px; height: 30px; }
+  .server-choice { grid-template-columns: 1fr; justify-items: start; gap: 15px; }
+  .server-choice .plex-button { width: 100%; }
+  .setup-server-fields { grid-template-columns: 1fr; }
+  .setup-actions { align-items: stretch; flex-direction: column; }
+  .setup-actions button { width: 100%; }
+  .plex-connect-intro { align-items: stretch; flex-direction: column; }
+  .plex-connect-intro .plex-button { width: 100%; }
+  .service-card > .plex-current-connection { grid-template-columns: 1fr; }
+  .linked-account-summary { align-items: stretch; flex-direction: column; }
+  .linked-account-summary > img { align-self: flex-start; }
+  .linked-account-summary .plex-button { width: 100%; }
+}

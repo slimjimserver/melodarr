@@ -1,23 +1,15 @@
 """Artist and release-group artwork routes."""
 
-from uuid import UUID
 from urllib.parse import urlencode
+from uuid import UUID
 
 from flask import Blueprint, request
 
-if __package__ == "backend.routes":
-    from ..artwork_cache import cached_artwork, plex_artist_artwork_key
-    from ..responses import api_error
-    from ..security import login_required
-    from ..services import lidarr, musicbrainz, plex
-    from ..storage import get_service
-else:
-    from artwork_cache import cached_artwork, plex_artist_artwork_key
-    from responses import api_error
-    from security import login_required
-    from services import lidarr, musicbrainz, plex
-    from storage import get_service
-
+from ..artwork_cache import cached_artwork, plex_artist_artwork_key
+from ..responses import api_error
+from ..security import login_required
+from ..services import lidarr, musicbrainz, plex
+from ..storage import get_service
 
 blueprint = Blueprint("artwork", __name__)
 

@@ -1,9 +1,8 @@
 """Focused regression tests for paged similar-artist enrichment."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:  # Support unittest discovery with tests/ as the top-level directory.
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 from typing import ClassVar
 from unittest.mock import patch
@@ -11,7 +10,7 @@ from unittest.mock import patch
 import requests
 
 from backend.workers import similar_artists as similar_artist_worker
-from tests.test_backend import DatabaseTestCase
+from tests.helpers import DatabaseTestCase
 
 
 class SimilarArtistWorkerTests(DatabaseTestCase):

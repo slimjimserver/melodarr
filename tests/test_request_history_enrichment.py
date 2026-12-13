@@ -1,11 +1,8 @@
 """Retryable, local-only backfill and page-bounded Requests enrichment."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-    from .test_backend import DatabaseTestCase
-else:
-    from _test_environment import TEST_ROOT
-    from test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import os
@@ -15,9 +12,11 @@ import time
 import unittest
 from unittest.mock import patch
 
-from backend import api_cache, request_history_search as search, storage
+from backend import api_cache, storage
+from backend import request_history_search as search
 from backend.routes import account
 from backend.services import anime_theme_links, musicbrainz
+from tests.helpers import DatabaseTestCase
 
 
 class RequestHistoryFreshStartupTests(unittest.TestCase):
@@ -81,6 +80,7 @@ class RequestHistoryEnrichmentTests(DatabaseTestCase):
 
     def legacy_schema(self):
         with storage.db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             for table in ("request_history_search_entities", "request_history_search_aliases", "request_history_search_migrations"):
                 connection.execute("DROP TABLE " + table)
 
@@ -99,6 +99,7 @@ class RequestHistoryEnrichmentTests(DatabaseTestCase):
         storage.record_request(self.user_id, "artist", self.artist, "Artist", search_metadata=({"aliases": ["Artist Alias"]},))
         storage.record_request(self.user_id, "release-group", "group", "Album", anime_slug="shared-anime", anime_name="Row Local Name", search_metadata=({"aliases": ["Album Alias"]},))
         with storage.db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("DELETE FROM request_history_search_migrations")
             connection.execute("INSERT INTO request_history_search_aliases VALUES ('anime', 'shared-anime', 'untrustedalias')")
             connection.execute(

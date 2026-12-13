@@ -12,16 +12,9 @@ import time
 from hashlib import sha256
 from uuid import UUID, uuid4
 
-if __package__ == "backend.services":
-    from .. import storage, track_search_index
-    from ..request_locks import request_lock
-    from . import plex_rooms, recording_requests, room_artwork, room_invites
-else:
-    import storage
-    import track_search_index
-    from request_locks import request_lock
-    from services import plex_rooms, recording_requests, room_artwork, room_invites
-
+from .. import storage, track_search_index
+from ..request_locks import request_lock
+from . import plex_rooms, recording_requests, room_artwork, room_invites
 
 logger = logging.getLogger(__name__)
 CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"

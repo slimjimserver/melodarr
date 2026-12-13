@@ -1,11 +1,16 @@
 """Persistent anime artist evidence and complete performance expansion."""
-from ._test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT
+
+# isort: split
+
 import os
 import tempfile
 import unittest
 from unittest.mock import patch
+
 from backend import storage
-from backend.services import anime_artist_links as links, anime_theme_links, animethemes
+from backend.services import anime_artist_links as links
+from backend.services import anime_theme_links, animethemes
 
 ALI = "a0bb95b8-9fd9-47dd-af28-d4210f7f2a11"
 OTHER = "cccccccc-dddd-4eee-8fff-000000000000"
@@ -114,6 +119,7 @@ class ArtistLinksTests(unittest.TestCase):
     def test_route_authentication_validation_and_provider_failure(self):
         import requests
         from flask import Flask
+
         from backend.routes.music import blueprint
         app = Flask(__name__)
         app.config.update(TESTING=True, SECRET_KEY="test-secret")
@@ -193,6 +199,7 @@ class ArtistLinksTests(unittest.TestCase):
 
     def test_artist_anime_endpoint_adds_live_request_states(self):
         from flask import Flask
+
         from backend.routes import music
         app = Flask(__name__)
         app.config.update(TESTING=True, SECRET_KEY="test-secret")

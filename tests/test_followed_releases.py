@@ -1,11 +1,8 @@
 """Follow persistence and complete, shared new-release snapshot refreshes."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-    from .test_backend import DatabaseTestCase
-else:
-    from _test_environment import TEST_ROOT  # noqa: F401
-    from test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
@@ -17,6 +14,7 @@ import requests
 from backend import artist_follows as follows
 from backend.storage import db, init_db
 from backend.workers import followed_releases as worker
+from tests.helpers import DatabaseTestCase
 
 ARTIST = str(UUID(int=1))
 OTHER_ARTIST = str(UUID(int=2))
@@ -112,6 +110,7 @@ class FollowedReleasesTests(DatabaseTestCase):
         with patch.object(worker.musicbrainz, "get", return_value=page(group())):
             worker.refresh_one()
         with db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("ALTER TABLE followed_artists_catalog DROP COLUMN scanned_types")
         init_db()
         self.assertEqual(self.feed()["pendingArtists"], 1)

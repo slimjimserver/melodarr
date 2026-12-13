@@ -8,63 +8,34 @@ from datetime import timedelta
 from flask import Flask, current_app, request, send_file
 from werkzeug.utils import safe_join
 
-if __package__:
-    from . import track_search_index
-    from .api_cache import init_cache_db, migrate_legacy_cache
-    from .config import (
-        FRONTEND_ROOT,
-        assert_test_storage_isolation,
-        load_automation_api_key,
-        load_session_secret,
-    )
-    from .instance_settings import ensure_instance_settings
-    from .logging_filters import protect_invite_logs
-    from .responses import api_error
-    from .routes.account import blueprint as account_blueprint
-    from .routes.admin import blueprint as admin_blueprint
-    from .routes.anime import blueprint as anime_blueprint
-    from .routes.artist_follows import blueprint as artist_follows_blueprint
-    from .routes.artwork import blueprint as artwork_blueprint
-    from .routes.auth import blueprint as auth_blueprint
-    from .routes.discovery import blueprint as discovery_blueprint
-    from .routes.library import blueprint as library_blueprint
-    from .routes.music import blueprint as music_blueprint
-    from .routes.notifications import blueprint as notifications_blueprint
-    from .routes.pages import blueprint as pages_blueprint
-    from .routes.requests import blueprint as requests_blueprint
-    from .routes.rooms import blueprint as rooms_blueprint
-    from .routes.settings import blueprint as settings_blueprint
-    from .security import verify_csrf_token
-    from .storage import init_db
-else:  # Support the existing `python backend/app.py` entry point.
-    import track_search_index
-    from api_cache import init_cache_db, migrate_legacy_cache
-    from config import (
-        FRONTEND_ROOT,
-        assert_test_storage_isolation,
-        load_automation_api_key,
-        load_session_secret,
-    )
-    from instance_settings import ensure_instance_settings
-    from logging_filters import protect_invite_logs
-    from responses import api_error
-    from routes.account import blueprint as account_blueprint
-    from routes.admin import blueprint as admin_blueprint
-    from routes.anime import blueprint as anime_blueprint
-    from routes.artist_follows import blueprint as artist_follows_blueprint
-    from routes.artwork import blueprint as artwork_blueprint
-    from routes.auth import blueprint as auth_blueprint
-    from routes.discovery import blueprint as discovery_blueprint
-    from routes.library import blueprint as library_blueprint
-    from routes.music import blueprint as music_blueprint
-    from routes.notifications import blueprint as notifications_blueprint
-    from routes.pages import blueprint as pages_blueprint
-    from routes.requests import blueprint as requests_blueprint
-    from routes.rooms import blueprint as rooms_blueprint
-    from routes.settings import blueprint as settings_blueprint
-    from security import verify_csrf_token
-    from storage import init_db
-
+from . import track_search_index
+from .api_cache import init_cache_db, migrate_legacy_cache
+from .config import (
+    FRONTEND_ROOT,
+    assert_test_storage_isolation,
+    load_automation_api_key,
+    load_session_secret,
+)
+from .instance_settings import ensure_instance_settings
+from .logging_filters import protect_invite_logs
+from .responses import api_error
+from .routes.account import blueprint as account_blueprint
+from .routes.admin import blueprint as admin_blueprint
+from .routes.anime import blueprint as anime_blueprint
+from .routes.artist_follows import blueprint as artist_follows_blueprint
+from .routes.artwork import blueprint as artwork_blueprint
+from .routes.auth import blueprint as auth_blueprint
+from .routes.discovery import blueprint as discovery_blueprint
+from .routes.library import blueprint as library_blueprint
+from .routes.music import blueprint as music_blueprint
+from .routes.notifications import blueprint as notifications_blueprint
+from .routes.pages import blueprint as pages_blueprint
+from .routes.requests import blueprint as requests_blueprint
+from .routes.rooms import blueprint as rooms_blueprint
+from .routes.settings import blueprint as settings_blueprint
+from .security import verify_csrf_token
+from .storage import db, init_db
+from .storage.migrations import checked_version
 
 STATIC_CACHE_TTL = 365 * 24 * 60 * 60
 COMPRESSIBLE_MIMETYPES = frozenset({
@@ -169,6 +140,18 @@ BLUEPRINTS = (
 )
 
 
+def initialize_storage():
+    """Prepare cache and primary storage in dependency order before serving work."""
+    # Some installations store the cache and the application in the same file.
+    # Refuse newer schemas before even the cache or search index can write.
+    with db() as connection:
+        checked_version(connection)
+    init_cache_db()
+    migrate_legacy_cache()
+    track_search_index.initialize()
+    init_db()
+
+
 def create_app(config=None):
     """Construct and configure a Melodarr Flask application."""
     if config and config.get("TESTING"):
@@ -198,10 +181,7 @@ def create_app(config=None):
     def request_body_too_large(_error):
         return api_error("Request body is too large.", 413)
 
-    init_cache_db()
-    migrate_legacy_cache()
-    track_search_index.initialize()
-    init_db()
+    initialize_storage()
     explicit_api_key = str(app.config.get("AUTOMATION_API_KEY") or "").strip()
     api_key_override = str(
         app.config.get("AUTOMATION_API_KEY_OVERRIDE") or ""

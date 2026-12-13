@@ -5,21 +5,12 @@ from uuid import UUID
 import requests
 from flask import Blueprint, jsonify, request
 
-if __package__ == "backend.routes":
-    from .. import artist_follows
-    from ..media_urls import release_group_cover_art
-    from ..responses import api_error, request_json_object
-    from ..security import current_user, login_required
-    from ..services import lidarr, musicbrainz
-    from ..storage import db
-else:
-    import artist_follows
-    from media_urls import release_group_cover_art
-    from responses import api_error, request_json_object
-    from security import current_user, login_required
-    from services import lidarr, musicbrainz
-    from storage import db
-
+from .. import artist_follows
+from ..media_urls import release_group_cover_art
+from ..responses import api_error, request_json_object
+from ..security import current_user, login_required
+from ..services import lidarr, musicbrainz
+from ..storage import db
 from .music import _release_group_availability
 
 blueprint = Blueprint("artist_follows", __name__)

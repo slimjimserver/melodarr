@@ -1,9 +1,8 @@
 """GraphQL wire-format, caching, pagination, and normalization regressions."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT as _TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT as _TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import copy
 import json

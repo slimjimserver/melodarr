@@ -1,0 +1,70 @@
+/* A compact disclosure opens into a focused taste editor. */
+.taste-preferences { padding: 0; margin: 18px 0 24px; max-width: 880px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.taste-preferences > summary { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0; padding: 18px 20px; min-height: 72px; list-style: none; cursor: pointer; color: var(--foreground); }
+.taste-preferences > summary::-webkit-details-marker { display: none; }
+.taste-summary-copy { display: grid; gap: 5px; min-width: 0; }
+.taste-summary-copy strong { font-size: 14px; font-weight: 600; letter-spacing: -.02em; }
+.taste-summary-meta { font-size: 12px; color: var(--foreground-muted); }
+.taste-chevron { width: 8px; height: 8px; flex: none; border-right: 1.5px solid var(--foreground-muted); border-bottom: 1.5px solid var(--foreground-muted); transform: rotate(45deg); transition: transform .2s var(--ease-out); margin: 0 3px 4px; }
+.taste-preferences[open] .taste-chevron { transform: rotate(225deg); margin-bottom: -4px; }
+.taste-preferences[open] > summary { border-bottom: 1px solid var(--border); }
+.taste-preferences form { padding: 22px 20px 16px; }
+.taste-preferences fieldset { min-width: 0; margin: 0; border: 0; padding: 0; }
+.taste-layout { display: grid; grid-template-columns: 1fr 1fr; gap: 32px; }
+.taste-layout section { min-width: 0; }
+.taste-preferences legend, .taste-section-heading label { font-size: 13px; font-weight: 600; color: var(--foreground); padding: 0; }
+.taste-preferences .field-help { margin: 8px 0 16px; line-height: 1.6; font-size: 12px; }
+.taste-mix-options { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 3px; padding: 4px; background: var(--background-base); border: 1px solid var(--border); border-radius: 11px; }
+.taste-mix-options label { position: relative; display: block; min-width: 0; margin: 0; cursor: pointer; }
+.taste-mix-options input { position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; margin: 0; z-index: 1; cursor: pointer; }
+.taste-mix-options span { display: grid; place-items: center; min-height: 44px; border: 1px solid transparent; border-radius: 7px; padding: 8px 3px; font-size: 12px; font-weight: 500; color: var(--foreground-muted); }
+.taste-mix-options input:checked + span { background: var(--background-elevated); color: var(--accent-bright); border-color: var(--border-hover); box-shadow: 0 2px 5px rgba(0, 0, 0, .05); }
+.taste-mix-options input:focus-visible + span { outline: 2px solid var(--accent-bright); outline-offset: 2px; }
+.taste-mix-options input:disabled + span { opacity: .6; cursor: wait; }
+.taste-preview-heading { display: flex; justify-content: space-between; margin: 20px 0 6px; font-size: 11px; color: var(--foreground-muted); }
+.taste-row-preview { list-style: none; margin: 0; padding: 0; display: grid; }
+.taste-row-preview li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--foreground-subtle); }
+.taste-row-preview li:first-child { color: var(--foreground); }
+.taste-row-preview li:last-child { border-bottom: 0; }
+.taste-row-count { display: grid; place-items: center; flex: none; width: 25px; height: 25px; border-radius: 7px; background: var(--accent-glow); color: var(--accent-bright); font-variant-numeric: tabular-nums; }
+.taste-fine-print { margin: 10px 0 0; font-size: 11px; color: var(--foreground-muted); line-height: 1.6; }
+.taste-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.taste-artist-count { font-size: 11px; color: var(--foreground-muted); font-variant-numeric: tabular-nums; }
+.taste-artists { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
+.taste-artists:empty { display: none; }
+.taste-artists .taste-artist-chip { white-space: normal; overflow-wrap: anywhere; min-height: 44px; border-radius: 24px; padding: 8px 12px; border: 1px solid var(--border); background: var(--background-elevated); color: var(--foreground-subtle); font-size: 12px; font-weight: 400; box-shadow: none; }
+.taste-search-box { display: flex; gap: 8px; }
+.taste-search-box input { min-width: 0; width: 100%; flex: 1; min-height: 44px; margin: 0; font-size: 13px; }
+.taste-search-box .taste-search { flex: none; min-height: 44px; padding: 8px 12px; font-size: 12px; }
+.taste-search-results { display: grid; max-height: 260px; overflow-y: auto; margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; font-size: 12px; }
+.taste-search-results:empty { display: none; }
+.taste-search-results .taste-artist-result { min-height: 44px; padding: 12px; border: 0; border-bottom: 1px solid var(--border); border-radius: 0; background: transparent; color: var(--foreground); text-align: left; white-space: normal; overflow-wrap: anywhere; font-size: 12px; font-weight: 400; box-shadow: none; }
+.taste-search-results .taste-artist-result:last-child { border-bottom: 0; }
+.taste-artist-result:hover, .taste-artist-chip:hover { background: var(--accent-glow); }
+.taste-footer { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--border); }
+.taste-save-state { font-size: 11px; color: var(--foreground-muted); }
+.taste-footer .taste-save { min-height: 44px; padding: 10px 16px; font-size: 12px; }
+.taste-preferences .taste-status { font-size: 12px; margin: 12px 0 0; }
+.taste-status:empty { display: none; }
+.taste-request-note { border-top: 1px solid var(--border); margin: 16px 0 0; padding-top: 14px; color: var(--foreground-muted); font-size: 11px; line-height: 1.6; }
+.taste-request-note strong { font-weight: 500; color: var(--foreground-subtle); }
+@media (max-width: 640px) {
+  .taste-layout { grid-template-columns: 1fr; gap: 24px; }
+  .taste-preferences > summary { padding: 16px; }
+  .taste-preferences form { padding: 20px 16px 16px; }
+  .taste-favorites-section { padding-top: 20px; border-top: 1px solid var(--border); }
+}
+.request-taste-toggle { display: inline-flex; align-items: center; gap: 8px; width: fit-content; max-width: 100%; min-height: 44px; margin: 0; font-size: 12px; color: var(--foreground-muted); cursor: pointer; }
+.request-taste-toggle input { width: 16px; height: 16px; margin: 0; flex: none; accent-color: var(--accent-bright); }
+.request-taste-toggle input[aria-disabled="true"] { cursor: wait; }
+
+.request-taste-controls { min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; padding: 0 15px; border-top: 1px solid var(--border); }
+.request-taste-controls .field-help { flex: 1 1 220px; margin: 0; padding: 4px 0 8px; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.request-taste-controls .field-help:empty { display: none; }
+.request-taste-help { margin: 0 0 20px; color: var(--foreground-muted); font-size: 12px; line-height: 1.6; }
+@media (max-width: 480px) {
+  .history-detail { flex-wrap: wrap; gap: 5px 10px; padding: 10px 12px; }
+  .history-copy { flex-basis: 100%; }
+  .history-main .history-plex { margin-right: 12px; }
+  .request-taste-controls { padding: 0 12px; }
+}
