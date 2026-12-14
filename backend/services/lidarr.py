@@ -22,6 +22,7 @@ from ..config import (
     USER_AGENT,
 )
 from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..health import timed_request
 from ..http_security import request_without_redirects
 from ..storage import get_service
 
@@ -79,7 +80,8 @@ def url(path, config=None):
 
 def _request(method, path, *, config=None, timeout=15, **kwargs):
     config = config or get_service("lidarr")
-    return request_without_redirects(
+    return timed_request(
+        "Lidarr", request_without_redirects,
         requests.request,
         method,
         url(path, config),

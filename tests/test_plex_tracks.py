@@ -265,6 +265,26 @@ class PlexTrackTests(DatabaseTestCase):
         self.assertTrue(all(len(call.args[0]) == 25 for call in search.call_args_list))
         self.assertEqual(plex_metadata.queued_track_ids, set(targets[100:]))
 
+    def test_sparse_recent_scan_preserves_album_date_and_plexamp_link_until_rematched(self):
+        album = plex._normalize_release_group(CONFIG, SECTION, {
+            **album_item(), "addedAt": 1735228800, "guid": "plex://album/owned",
+            "key": "/library/metadata/265483/children",
+        })
+        self.snapshot(albums=[album])
+        sparse = plex._normalize_release_group(CONFIG, SECTION, album_item())
+        with (
+            patch.object(plex, "selected_music_sections", return_value=[SECTION]),
+            patch.object(plex, "_scan_sections", return_value={"artists": [], "releaseGroups": [sparse]}),
+        ):
+            plex.recently_added_scan(CONFIG)
+            saved = plex.cached_library_snapshot(CONFIG)["releaseGroups"][0]
+            self.assertEqual(saved["addedAt"], 1735228800)
+            self.assertEqual(saved["plexampUrl"],
+                             "https://listen.plex.tv/album/owned?source=server-1&key=%2Flibrary%2Fmetadata%2F265483")
+            sparse["musicbrainzReleaseId"] = "88888888-8888-8888-8888-888888888888"
+            plex.recently_added_scan(CONFIG)
+            self.assertFalse(plex.cached_library_snapshot(CONFIG)["releaseGroups"][0]["plexampUrl"])
+
     def test_recent_scan_upserts_only_new_tracks_and_keeps_existing_copies(self):
         self.snapshot()
         self.enrich()

@@ -6,10 +6,12 @@ from urllib.parse import quote, unquote, urlsplit
 import requests
 
 from ..config import USER_AGENT
+from ..health import timed_request
 
 
 def _get(url, **params):
-    response = requests.get(
+    response = timed_request(
+        "Wikipedia", requests.get,
         url, params={"format": "json", **params}, headers={"User-Agent": USER_AGENT},
         timeout=(3.05, 10), allow_redirects=False,
     )

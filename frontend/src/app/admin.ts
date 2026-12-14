@@ -1,4 +1,4 @@
-import type { AdminRequest, AdminRequestPagination, AdminUser, AdminUserIdentity, JsonObject } from "../types";
+import type { AdminRequest, AdminRequestPagination, AdminUser, AdminUserIdentity } from "../types";
 import { $, mobilePlexDestination, normalizeSearch, setMessage, showToast, skeletonBlock, tableCell } from "../ui";
 import { api, currentUser } from "./session";
 import {
@@ -91,7 +91,6 @@ function createAdminRequestItem(item: AdminRequest) {
   }
   const animeLinks = createAnimeHistoryLinks(item);
   if (animeLinks) copy.append(animeLinks);
-  appendRequestLifecycle(copy, item as unknown as JsonObject);
   detail.append(kind, copy);
 
   const requester = document.createElement("div");
@@ -133,6 +132,7 @@ function createAdminRequestItem(item: AdminRequest) {
   row.append(detail, requester);
   const plexBadge = createAdminRequestPlexBadge(item);
   if (plexBadge) row.append(plexBadge);
+  appendRequestLifecycle(copy, row, item, currentUser?.role === "admin");
   return row;
 }
 

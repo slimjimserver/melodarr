@@ -5,8 +5,9 @@ import type { DiscoveryClient } from "./client";
 import type { Cards } from "./cards";
 import type { AnimeTitle } from "./anime-types";
 import type { ArtistIdentity, PlexArtist } from "./catalog";
+import { createTrackActions, type TrackMatch } from "./track-actions";
 
-interface MusicResult extends ArtistIdentity {
+interface MusicResult extends ArtistIdentity, TrackMatch {
   title?: string;
   romanizedTitle?: string;
   artist?: string;
@@ -24,10 +25,13 @@ type SearchResponse =
   | { type: "anime"; results: AnimeTitle[] };
 
 export function setupSearch(
-  { getJson }: DiscoveryClient,
+  client: DiscoveryClient,
   { showDetail }: DetailActions,
   { createSearchArtistCard, createPlexArtistCard, createCard }: Cards,
+  onRequested: () => void,
 ) {
+  const { getJson } = client;
+  const trackActions = createTrackActions(client, onRequested);
   let searchRequestVersion = 0;
   let searchDebounce: ReturnType<typeof setTimeout>;
   let searchAbort: AbortController | undefined;
@@ -155,6 +159,7 @@ export function setupSearch(
     if (matchedTrack && description) {
       card.querySelector(".card-open")?.setAttribute("aria-label", `${title} · ${description}`);
     }
+    if (type === "track") trackActions.attach(card, result, matchedTrack || title, result.matchedTrackArtist || result.artist);
     container.append(card);
   }
 
@@ -234,6 +239,7 @@ export function setupSearch(
     const controller = new AbortController();
     searchAbort = controller;
     const keepLocalResults = forceMusicBrainz && canSearchMusicBrainz && !searchMusicBrainz.hidden;
+    if (!keepLocalResults) trackActions.beginQuery();
     searchMusicBrainz.disabled = keepLocalResults;
     if (!keepLocalResults) searchMusicBrainz.hidden = true;
     $("#search-message").textContent = type === "anime"
@@ -304,5 +310,5 @@ export function setupSearch(
     searchInput.select();
   }
 
-  return { resetSearch, findArtists };
+  return { resetSearch, findArtists, resetTrackActions: trackActions.reset };
 }

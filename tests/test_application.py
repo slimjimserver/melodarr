@@ -22,8 +22,12 @@ class ApplicationFactoryTests(DatabaseTestCase):
             for method in rule.methods
             if method not in {"HEAD", "OPTIONS"}
         }
-        self.assertEqual(len(rules), 142)
-        self.assertEqual(len(route_methods), 142)
+        self.assertEqual(len(rules), 146)
+        self.assertEqual(len(route_methods), 146)
+        self.assertIn(("/discover/following", "GET"), route_methods)
+        self.assertIn(("/api/me/discover", "GET"), route_methods)
+        self.assertIn(("/api/me/discover/layout", "PUT"), route_methods)
+        self.assertIn(("/api/me/upcoming-releases", "GET"), route_methods)
         self.assertTrue({
             ("/api/me/followed-artists/<mbid>", method) for method in ("GET", "PUT", "DELETE")
         } <= route_methods)

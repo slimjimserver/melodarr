@@ -7,6 +7,7 @@ import unicodedata
 from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
 
+from ..request_progress import apply_request_progress
 from ..responses import api_error
 from ..security import admin_required, current_user
 from ..services import lastfm
@@ -24,7 +25,6 @@ from .account import (
     _profile_history_item,
     _profile_plex_index,
     _requested_page,
-    apply_release_group_lifecycle,
 )
 
 blueprint = Blueprint("admin", __name__)
@@ -269,7 +269,7 @@ def requests():
         }
         for row in rows
     ]
-    apply_release_group_lifecycle(lifecycle_rows)
+    apply_request_progress(lifecycle_rows, plex_index, admin=True)
     anime_link_cache = _history_anime_links(lifecycle_rows)
     metadata_cache = {} if query else _history_metadata(lifecycle_rows, allow_expired=False)
     payload = []
@@ -282,7 +282,7 @@ def requests():
         )
         history_item["requester"] = _requester_payload(row)
         payload.append(history_item)
-    return jsonify({
+    response = jsonify({
         "requests": payload,
         "pagination": {
             "page": page,
@@ -293,6 +293,8 @@ def requests():
             ),
         },
     })
+    response.cache_control.no_store = True
+    return response
 
 
 @blueprint.patch("/api/admin/users/<int:user_id>")

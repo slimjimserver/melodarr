@@ -1,4 +1,4 @@
-import type { AdminRequest, AdminUserIdentity, JsonObject } from "../types";
+import type { AdminRequest, AdminUserIdentity, JsonObject, RequestProgress, RequestStage } from "../types";
 
 function animeRequestContexts(item: JsonObject) {
   const slug = String(item.animeSlug || item.anime_slug || "");
@@ -45,16 +45,93 @@ export function createAnimeHistoryLinks(item: JsonObject) {
   return links;
 }
 
-export function appendRequestLifecycle(container: HTMLElement, item: JsonObject) {
-  const status = String(item.requestStatus || "");
+const stageNames: Record<RequestStage, string> = {
+  requested: "Requested",
+  lidarr: "Added to Lidarr",
+  searching: "Searching",
+  downloading: "Downloading",
+  plex: "Waiting for Plex",
+  available: "Available",
+};
+
+function renderProgress(panel: HTMLElement, progress: RequestProgress, admin: boolean) {
+  const timeline = document.createElement("ol");
+  timeline.className = "request-progress-steps";
+  timeline.setAttribute("aria-label", "Request stages");
+  const current = progress.steps.indexOf(progress.stage);
+  progress.steps.forEach((step, index) => {
+    const point = document.createElement("li");
+    point.textContent = stageNames[step];
+    if (index < current) point.className = "complete";
+    if (index === current) point.setAttribute("aria-current", "step");
+    timeline.append(point);
+  });
+  const detail = document.createElement("p");
+  detail.textContent = progress.detail;
+  panel.append(timeline, detail);
+
+  const info = progress.diagnostics;
+  if (!admin || !info) return;
+  const diagnostics = document.createElement("dl");
+  diagnostics.setAttribute("aria-label", "Administrator diagnostics");
+  const field = (label: string, value?: string | number) => {
+    if (value === undefined) return;
+    const term = document.createElement("dt");
+    const description = document.createElement("dd");
+    term.textContent = label;
+    description.textContent = String(value);
+    diagnostics.append(term, description);
+  };
+  field("Lidarr", info.library);
+  field("Tracks", info.tracks);
+  field("Plex", info.plex);
+  field("Job", info.command);
+  field("Attempts", info.attempts);
+  if (info.retryAt) field("Next retry", joinedDate(info.retryAt)?.toLocaleString());
+  panel.append(diagnostics);
+}
+
+let progressId = 0;
+
+/** Keep the compact badge on older responses. Expand details only when requested. */
+export function appendRequestLifecycle(
+  copy: HTMLElement, row: HTMLElement,
+  item: Pick<AdminRequest, "requestStatus" | "downloadStatus" | "progress"> & { name?: string },
+  admin: boolean,
+) {
+  const progress = item.progress;
+  const stage = progress?.stage;
+  const status = stage === "lidarr" && item.requestStatus === "queued" ? "queued" : stage || item.requestStatus;
   if (!status) return;
-  const lifecycle = document.createElement("span");
-  lifecycle.className = `request-lifecycle ${status}`;
-  const progress = Number((item.downloadStatus as JsonObject | undefined)?.progress || 0);
-  lifecycle.textContent = status === "downloading"
-    ? `Downloading ${progress}%`
-    : status[0].toUpperCase() + status.slice(1);
-  container.append(lifecycle);
+  const badge = document.createElement("span");
+  badge.className = `request-lifecycle ${status}`;
+  const percent = item.downloadStatus?.progress;
+  badge.textContent = status === "downloading" && typeof percent === "number"
+    ? `Downloading ${Math.round(Math.max(0, Math.min(100, percent)))}%`
+    : status === "queued" ? "Queued" : stageNames[status];
+  if (!progress) {
+    copy.append(badge);
+    return;
+  }
+
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "request-progress-toggle";
+  button.setAttribute("aria-label", `Request progress for ${item.name}, ${badge.textContent}`);
+  button.setAttribute("aria-expanded", "false");
+  button.append(badge);
+  const panel = document.createElement("div");
+  panel.id = `request-progress-${++progressId}`;
+  panel.className = "request-progress";
+  panel.hidden = true;
+  button.setAttribute("aria-controls", panel.id);
+  button.addEventListener("click", () => {
+    if (!panel.childElementCount) renderProgress(panel, progress, admin);
+    panel.hidden = !panel.hidden;
+    button.setAttribute("aria-expanded", String(!panel.hidden));
+  });
+  copy.append(button);
+  row.append(panel);
 }
 
 export function adminUserDisplayName(user: AdminUserIdentity) {

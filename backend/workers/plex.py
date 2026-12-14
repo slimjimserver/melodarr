@@ -11,6 +11,7 @@ from ..artwork_cache import (
     remove_stale_plex_artist_artwork,
 )
 from ..config import PLEX_FULL_SCAN_INTERVAL, PLEX_RECENT_SCAN_INTERVAL
+from ..health import job_result
 from ..services import plex, room_artwork
 from ..storage import get_service
 from . import plex_metadata
@@ -49,6 +50,7 @@ def _run_scan(kind):
     config = get_service("plex")
     state = job_state[kind]
     state["running"] = True
+    failed = True
     try:
         if not config:
             return
@@ -78,12 +80,15 @@ def _run_scan(kind):
                 ),
             )
         room_artwork.warm_album_artwork(config)
+        failed = False
     except (ValueError, requests.RequestException) as exc:
         logger.warning("Plex %s music-library scan failed: %s", kind, exc)
     except Exception:
         logger.exception("Plex %s music-library scan failed", kind)
     finally:
         completed_at = time.time()
+        if config:
+            job_result(f"plex-{kind}", failed=failed)
         state["running"] = False
         state["lastCompletedAt"] = completed_at
         state["nextExecutionAt"] = completed_at + (

@@ -9,6 +9,7 @@ import requests
 
 from ..api_cache import get_cache_document, set_cache_document
 from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
+from ..health import job_result
 from ..services import musicbrainz
 
 logger = logging.getLogger(__name__)
@@ -143,9 +144,12 @@ def process_one():
             else MISSING_RESOLUTION_TTL
         )
         set_cache_document(RESOLUTION_NAMESPACE, key, resolution, ttl)
+        job_result("similar-artists")
     except (ValueError, requests.RequestException):
+        job_result("similar-artists", failed=True)
         logger.warning("Could not resolve a Last.fm similar-artist candidate")
     except Exception:
+        job_result("similar-artists", failed=True)
         logger.exception("Unexpected similar-artist resolution failure")
     finally:
         with queue_lock:

@@ -39,6 +39,30 @@ dialog::backdrop { background: rgba(48, 39, 32, .52); }
 .request-lifecycle { display: inline-flex; width: fit-content; align-items: center; gap: 6px; margin-top: 5px; border-radius: 999px; background: rgba(90, 112, 79, .1); color: var(--success); padding: 3px 7px; font-size: 11px; font-weight: 700; }
 .request-lifecycle::before { width: 6px; height: 6px; flex: none; border-radius: 50%; background: currentColor; content: ""; }
 .request-lifecycle.requested { background: var(--requested-surface); color: var(--requested); }
+.request-progress-toggle { display: inline-flex; width: fit-content; max-width: 100%; min-height: 44px; align-items: center; gap: 9px; margin-block: -5px; padding: 0 7px 0 0; border: 0; border-radius: 8px; background: none; color: var(--foreground-muted); cursor: pointer; text-align: left; }
+.request-progress-toggle .request-lifecycle { min-width: 0; margin: 0; overflow-wrap: anywhere; line-height: 1.4; }
+.request-progress-toggle .request-lifecycle:not(.available) { color: var(--requested); background: var(--requested-surface); }
+.request-progress-toggle::after { content: ""; flex: none; width: 6px; height: 6px; border-right: 2px solid; border-bottom: 2px solid; transform: rotate(45deg) translateY(-2px); }
+.request-progress-toggle[aria-expanded="true"]::after { transform: rotate(225deg) translateY(-2px); }
+.request-progress-toggle:is(:hover, [aria-expanded="true"]) { color: var(--accent-bright); }
+.request-progress { grid-column: 1 / -1; min-width: 0; border-top: 1px solid var(--border); padding: 16px; background: var(--surface-subtle); color: var(--foreground); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.request-progress-steps { display: flex; list-style: none; margin: 0; padding: 0; }
+.request-progress-steps li { display: grid; flex: 1; grid-template-rows: 16px auto; gap: 5px; position: relative; min-width: 0; justify-items: center; text-align: center; color: var(--foreground-muted); font-size: 12px; padding-inline: 3px; }
+.request-progress-steps li::before { content: ""; box-sizing: border-box; z-index: 1; margin: 3px 0; border: 2px solid var(--border-strong); width: 10px; height: 10px; border-radius: 50%; background: var(--surface-solid); }
+.request-progress-steps li:not(:last-child)::after { content: ""; position: absolute; top: 7px; left: 50%; width: 100%; height: 2px; background: var(--border); }
+.request-progress-steps li.complete::before, .request-progress-steps li.complete::after { background: var(--success); border-color: var(--success); }
+.request-progress-steps li[aria-current] { color: var(--accent-bright); font-weight: 700; }
+.request-progress-steps li[aria-current]::before { border-color: var(--accent); background: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow); }
+.request-progress p { margin: 14px 0 0; }
+.request-progress dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; padding-top: 10px; border-top: 1px solid var(--border); margin: 12px 0 0; font-size: 12px; }
+.request-progress dt { color: var(--foreground-muted); }
+.request-progress dd { min-width: 0; margin: 0; }
+@media (max-width: 700px) {
+  .request-progress-steps { display: grid; }
+  .request-progress-steps li { grid-template: auto / 16px 1fr; justify-items: start; gap: 8px; padding: 0 0 10px; text-align: left; }
+  .request-progress-steps li:last-child { padding-bottom: 0; }
+  .request-progress-steps li:not(:last-child)::after { left: 4px; top: 8px; width: 2px; height: 100%; }
+}
 .history-main { display: flex; align-items: center; min-width: 0; }
 .history-copy > .request-lifecycle { margin-top: 2px; }
 .history-detail { display: flex; flex: 1; align-items: center; justify-content: space-between; min-width: 0; gap: 16px; color: var(--foreground); padding: 11px 15px; text-decoration: none; }

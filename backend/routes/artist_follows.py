@@ -79,7 +79,10 @@ def artist_follow(mbid):
     return _private_response({"following": True})
 
 
-def _paginated(read_page):
+def _paginated(read_page, **filters):
+    query = request.args.get("q", "").strip()
+    if len(query) > 200:
+        return api_error("Use up to 200 characters to filter your follows.")
     try:
         page = int(request.args.get("page", 1))
         limit = int(request.args.get("limit", 20))
@@ -88,27 +91,44 @@ def _paginated(read_page):
     offset = (page - 1) * limit
     if page < 1 or not 1 <= limit <= 50 or offset > 2**63 - 1:
         return api_error("Use a positive page number and a limit between 1 and 50.")
-    result = read_page(current_user()["id"], limit=limit, offset=offset)
+    result = read_page(current_user()["id"], limit=limit, offset=offset, query=query, **filters)
     return _private_response({
         **result, "page": page, "limit": limit,
         "hasMore": offset + len(result["items"]) < result["total"],
     })
 
 
-def _new_releases(user_id, *, limit, offset):
-    result = artist_follows.list_new_releases(user_id, limit=limit, offset=offset)
+def _releases(user_id, *, upcoming, **options):
+    result = artist_follows.list_new_releases(user_id, upcoming=upcoming, **options)
     result["pendingCount"] = result.pop("pendingArtists")
     result["retryingCount"] = result.pop("retryingArtists")
-    states = followed_release_availability([item["id"] for item in result["items"]])
+    # Future releases are for browsing. Avoid library and request-history
+    # lookups until the release enters the ordinary feed.
+    if not upcoming:
+        states = followed_release_availability([item["id"] for item in result["items"]])
     for item in result["items"]:
-        item.update(states[item["id"]], coverArt=release_group_cover_art(item["id"]))
+        state = {"availability": "upcoming"} if upcoming else states[item["id"]]
+        item.update(state, coverArt=release_group_cover_art(item["id"]))
     return result
+
+
+def _release_feed(*, upcoming):
+    release_type = request.args.get("type", "")
+    if release_type and release_type not in artist_follows.RELEASE_TYPES:
+        return api_error("Filter by Album, EP or Single.")
+    return _paginated(_releases, upcoming=upcoming, release_type=release_type)
 
 
 @blueprint.get("/api/me/new-releases")
 @login_required
 def new_releases():
-    return _paginated(_new_releases)
+    return _release_feed(upcoming=False)
+
+
+@blueprint.get("/api/me/upcoming-releases")
+@login_required
+def upcoming_releases():
+    return _release_feed(upcoming=True)
 
 
 @blueprint.get("/api/me/followed-artists")

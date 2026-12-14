@@ -35,7 +35,7 @@ export interface AppElement extends HTMLElement {
   fetchPriority: string;
 }
 export type AccountPage = "profile" | "requests" | "general" | "linked-accounts" | "notifications" | "invitations";
-export type AppView = "discover" | "detail" | "library" | "settings" | "account" | "rooms";
+export type AppView = "discover" | "following" | "detail" | "library" | "settings" | "account" | "rooms";
 export type SettingsPage = "services" | "notifications" | "requests" | "users" | "jobs";
 export type ThemeName = "midnight" | "warm";
 
@@ -74,6 +74,22 @@ export interface AdminUser extends AdminUserIdentity {
   lastfmConfigured?: boolean;
 }
 
+export type RequestStage = "requested" | "lidarr" | "searching" | "downloading" | "plex" | "available";
+
+export interface RequestProgress {
+  stage: RequestStage;
+  steps: RequestStage[];
+  detail: string;
+  diagnostics?: {
+    plex: string;
+    library: string;
+    tracks?: string;
+    command?: string;
+    attempts?: number;
+    retryAt?: number;
+  };
+}
+
 export interface AdminRequest {
   id: number | string;
   source: "user" | "automation";
@@ -85,8 +101,9 @@ export interface AdminRequest {
   release_date?: string;
   created_at: number | string;
   availableInPlex: boolean;
-  requestStatus?: string;
+  requestStatus?: "requested" | "queued" | "downloading" | "available";
   downloadStatus?: { progress?: number };
+  progress?: RequestProgress;
   plexUrl?: string;
   plexampUrl?: string;
   animeSlug?: string;

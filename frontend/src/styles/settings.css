@@ -90,7 +90,21 @@
 .maintenance-table button { min-width: 88px; height: 36px; border: 1px solid rgba(255, 157, 157, .34); border-radius: 7px; background: rgba(255, 116, 126, .08); color: #ff9d9d; cursor: pointer; padding: 0 11px; box-shadow: inset 0 1px rgba(255, 255, 255, .04); transition: border-color .2s var(--ease-out), background .2s var(--ease-out), color .2s var(--ease-out), box-shadow .2s var(--ease-out), transform .2s var(--ease-out); font-size: 11px; font-weight: 650; }
 .maintenance-table .run-job { border-color: rgba(168, 68, 45, .55); background: var(--accent); color: #fffaf4; box-shadow: 0 5px 14px rgba(132, 49, 33, .16), inset 0 1px rgba(255, 255, 255, .18); }
 .maintenance-table button:disabled { border-color: var(--border); background: rgba(255, 255, 255, .035); color: var(--foreground-muted); cursor: default; opacity: .62; box-shadow: none; transform: none; }
-.job-type { display: inline-flex; border: 1px solid rgba(94, 106, 210, .45); border-radius: 999px; color: var(--accent-bright); padding: 3px 7px; font-size: 9px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.health-overview { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 205px), 1fr)); gap: 12px; }
+.health-overview > div { min-width: 0; padding: 18px; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-card); }
+.health-overview h3 { margin: 0; color: var(--foreground-muted); font-size: 13px; font-weight: 600; }
+.health-overview strong { display: block; margin-block: 8px 4px; font-size: 18px; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.health-overview span, .maintenance-table small { display: block; color: var(--foreground-muted); font-size: 12px; line-height: 1.5; font-weight: 400; }
+.health-workers { margin-top: 16px; }
+.health-workers summary { cursor: pointer; color: var(--accent-bright); font-size: 14px; font-weight: 650; padding-block: 12px; }
+.maintenance-table [data-retry-at] { color: var(--requested); font-variant-numeric: tabular-nums; }
+#settings-jobs .health-warning { color: var(--danger); }
+#settings-jobs .health-warning::before { background: currentColor; }
+#maintenance-message:empty { display: none; }
+@media (max-width: 590px) {
+  #settings-jobs .maintenance-heading { flex-wrap: wrap; gap: 12px; }
+  #settings-jobs .maintenance-section { min-width: 0; }
+}
 .job-status { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground-subtle); }
 .job-status::before { width: 7px; height: 7px; border-radius: 50%; background: var(--foreground-muted); content: ""; }
 .job-status.running::before { background: #79d6a3; box-shadow: 0 0 0 4px rgba(121, 214, 163, .1); }

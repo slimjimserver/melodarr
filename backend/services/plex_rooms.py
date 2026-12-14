@@ -17,6 +17,7 @@ import websocket
 MAX_QUEUE_ITEMS = 10000
 NO_ACTIVE_PLAYBACK = "No compatible active Plex music playback found. Start playing music in Plex and make sure there is another song in Up Next, then retry."
 
+from ..health import timed_request
 from ..http_security import request_without_redirects
 from . import plex
 
@@ -192,7 +193,8 @@ class PMSQueue:
 
     def call(self, method, path, **params):
         try:
-            response = request_without_redirects(
+            response = timed_request(
+                "Plex", request_without_redirects,
                 requests.request,
                 method,
                 self.config["url"].rstrip("/") + path,

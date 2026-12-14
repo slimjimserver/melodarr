@@ -10,6 +10,7 @@ import requests
 
 from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
 from ..config import USER_AGENT
+from ..health import timed_request
 
 _lock = Lock()
 _next_request_at = 0.0
@@ -73,7 +74,8 @@ def get(path, *, timeout=(3.05, 10), **params):
     with _lock:
         time.sleep(max(0, _next_request_at - time.monotonic()))
         _next_request_at = time.monotonic() + 0.25
-        response = requests.get(
+        response = timed_request(
+            "Deezer", requests.get,
             f"https://api.deezer.com{path}", params=params,
             headers={"User-Agent": USER_AGENT}, timeout=timeout, allow_redirects=False,
         )

@@ -366,8 +366,8 @@ class AccountProfileTests(DatabaseTestCase):
             )
         with (
             patch("backend.routes.account.get_service", return_value=None),
-            patch("backend.routes.account.lidarr.cached_library_availability", return_value={}),
-            patch("backend.routes.account.lidarr.cached_download_availability", return_value={
+            patch("backend.services.lidarr.cached_library_availability", return_value={}),
+            patch("backend.services.lidarr.cached_download_availability", return_value={
                 "profile-group": {"progress": 20,
                                   "status": {"title": "private nested status"},
                                   "trackedDownloadStatus": {"id": "private nested tracked status"},
@@ -376,7 +376,9 @@ class AccountProfileTests(DatabaseTestCase):
                                   "estimatedCompletionTime": {"path": "private nested eta"},
                                   "downloadId": 4, "title": "private", "path": "private"},
             }),
-            patch("backend.routes.account.pending_lidarr_search_mbids", return_value={"profile-group"}),
+            patch("backend.request_progress._pending_jobs", return_value={
+                "profile-group": {"searching": True, "retrying": False},
+            }),
         ):
             response = self.client.get("/api/account/profile")
 

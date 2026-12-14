@@ -10,6 +10,7 @@ import requests
 
 from ..api_cache import cache_key, cached_json_get
 from ..config import USER_AGENT
+from ..health import timed_request
 
 URL = "https://graphql.animethemes.moe/"
 PAGE_SIZE = 100
@@ -68,7 +69,8 @@ def _params(query, variables):
 
 def _post_query(url, *, params, headers, timeout):
     # Reuse the HTTP cache's locking, TTLs and refresh behavior for read-only POSTs.
-    return requests.post(
+    return timed_request(
+        "AnimeThemes", requests.post,
         url, json={"query": params["query"], "variables": json.loads(params["variables"])},
         headers=headers, timeout=timeout,
     )

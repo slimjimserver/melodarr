@@ -5,6 +5,7 @@ from urllib.parse import urlsplit
 
 import requests
 
+from ..health import timed_request
 from ..http_security import request_without_redirects
 from . import plex
 
@@ -83,7 +84,8 @@ def selected_music_section_ids(config):
 
 def accounts(config):
     """Return server-local Plex account IDs and their username-like aliases."""
-    response = request_without_redirects(
+    response = timed_request(
+        "Plex", request_without_redirects,
         requests.get,
         f"{config['url']}/accounts",
         headers=_headers(config),
@@ -249,7 +251,8 @@ def _server_history(
             "sort": "viewedAt:desc",
             **pagination,
         }
-        response = request_without_redirects(
+        response = timed_request(
+            "Plex", request_without_redirects,
             requests.get,
             f"{config['url']}{HISTORY_ENDPOINT}",
             params=params,

@@ -24,7 +24,8 @@ The `latest` image tracks stable releases. Use `slimjimserver/melodarr:develop` 
 
 ## What you can do
 
-- **Search and request.** Look up artists, albums, and tracks. Browse discographies, album editions, and tracklists, then request an artist or album through Lidarr. **Requests** shows what is queued, downloading, or available. Users can opt in to email or Web Push notifications when an administrator has enabled delivery.
+- **Search and request.** Track matches show Plex availability, queue status and download progress when Melodarr knows the recording. Choose **Request** to find a release containing that exact recording. Open a status in **Requests** to see its progress and what may be holding it up.
+- **Customize Discover.** Choose **Customize** to move or hide sections, including individual recommendation rows. Your layout follows your account across devices. See pending album requests and albums recently added to Plex when those lists have items. Existing Plex libraries populate the new list as scans collect addition dates.
 - **Explore an artist.** Open **Summary** for a Wikipedia biography and Deezer top tracks. You can request the album for a track that Melodarr has matched to MusicBrainz. **Similar artists** tries Last.fm, ListenBrainz, and Deezer in that order, moving to the next provider if one is unavailable or has no results.
 - **Follow artists.** Select **Follow artist** on an artist page. **New from artists you follow** on Discover shows their albums, EPs, and singles from the past 90 days, newest first. Open a release in Plex, see an existing request, or request a missing release. Manage your follows from the same section. Each household member has their own list.
 - **Find recommendations and charts.** Pick favorite artists, adjust how much new music you see, and tune the feed with **More like this** or **Not interested**. Browse Apple Music’s US and Japan Top 100 album charts and filter for recent releases.
@@ -37,6 +38,8 @@ Link a ListenBrainz or Last.fm username under **Linked accounts** to get recomme
 
 ### New releases from followed artists
 
+Open **Following** on Discover to browse recent releases, upcoming releases or your artist list. Search by title or artist and filter releases by album, EP or single. Upcoming dates keep the precision MusicBrainz provides, and future releases are for browsing.
+
 On Discover, swipe through **New from artists you follow** or use the previous and next buttons. With the carousel in focus, use the left and right arrow keys to move between releases. Older releases load as you reach the end. Queued albums and downloads update in place so you can keep browsing without losing your spot.
 
 Each account can follow up to 500 artists and choose which releases to send to Lidarr. Melodarr checks MusicBrainz when the first person follows an artist and every 12 hours after that. It shares each catalog check across the household and keeps serving the last successful result if MusicBrainz is unavailable. Administrators can check the worker or run it under **Settings → Jobs & Cache**.
@@ -44,6 +47,10 @@ Each account can follow up to 500 artists and choose which releases to send to L
 The feed uses MusicBrainz’s original release-group date, so editions of the same album share one entry. A known future release appears when its date arrives. For a month-only date, Melodarr waits until the month is complete and includes it when the whole month falls inside the feed window.
 
 For email or Web Push alerts, enable **New releases from followed artists** under your account’s **Notifications** and choose a configured delivery method. The first scan quietly fills your feed. Later checks can alert you to newly released albums, EPs, and singles with a confirmed day. Unfollowing removes an artist from your list immediately.
+
+### Check system health
+
+Administrators can open **Settings → Jobs & Cache** to check Plex and Lidarr scans, worker successes and retries, provider response times, recent notification deliveries and storage use. The page reads local data. Restarting Melodarr clears the live timing samples and in-memory worker outcomes. Saved delivery history and queued retries remain available.
 
 ## Rooms
 

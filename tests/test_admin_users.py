@@ -342,12 +342,14 @@ class AdminUsersTests(DatabaseTestCase):
             patch("backend.routes.admin._profile_plex_index", return_value={
                 "artistsByMbid": {}, "releaseGroupsByMbid": {},
             }),
-            patch("backend.routes.account.lidarr.cached_library_availability", return_value={}),
-            patch("backend.routes.account.lidarr.cached_download_availability", return_value={
+            patch("backend.services.lidarr.cached_library_availability", return_value={}),
+            patch("backend.services.lidarr.cached_download_availability", return_value={
                 "admin-group": {"progress": 70, "status": "downloading",
                                 "indexer": "private", "downloadClient": "private"},
             }),
-            patch("backend.routes.account.pending_lidarr_search_mbids", return_value={"admin-group"}),
+            patch("backend.request_progress._pending_jobs", return_value={
+                "admin-group": {"searching": True, "retrying": False},
+            }),
         ):
             response = self.client.get("/api/admin/requests")
 

@@ -16,6 +16,7 @@ from ..request_history_search import (
     local_release_group_metadata,
     local_release_group_metadata_batch,
 )
+from ..request_progress import apply_request_progress, release_group_snapshots
 from ..responses import api_error, request_json_object
 from ..security import (
     admin_required,
@@ -26,7 +27,6 @@ from ..security import (
 from ..services import (
     anime_theme_links,
     lastfm,
-    lidarr,
     listenbrainz,
     musicbrainz,
     plex,
@@ -39,7 +39,6 @@ from ..storage import (
     get_lastfm_api_key,
     get_request_history,
     get_service,
-    pending_lidarr_search_mbids,
 )
 from ..workers import recommendations as recommendation_worker
 
@@ -79,12 +78,18 @@ def _recommendation_inputs_changed(user_id):
 def _profile_plex_index():
     """Read current Plex availability without triggering a library scan."""
     config = get_service("plex")
-    if not config:
-        return {"artistsByMbid": {}, "releaseGroupsByMbid": {}}
-    try:
-        return plex.cached_library_index(config)
-    except (KeyError, TypeError, ValueError, requests.RequestException):
-        return {"artistsByMbid": {}, "releaseGroupsByMbid": {}}
+    index = {}
+    if config:
+        try:
+            index = plex.cached_library_index(config)
+        except (KeyError, TypeError, ValueError, requests.RequestException):
+            # Keep the distinction between an unavailable cache and no Plex.
+            index = {}
+    return {
+        "configured": bool(config),
+        "artistsByMbid": index.get("artistsByMbid", {}),
+        "releaseGroupsByMbid": index.get("releaseGroupsByMbid", {}),
+    }
 
 
 def _cached_release_group_metadata(mbid):
@@ -212,43 +217,9 @@ def _profile_history_item(row, plex_index, anime_link_cache=None, *, local_only=
     return item
 
 
-def _release_group_snapshots():
-    """Read the local snapshots shared by lifecycle badges and history filters."""
-    try:
-        albums = lidarr.cached_library_availability()
-    except Exception:
-        # Request history remains available when the short-lived worker cache is not.
-        albums = {}
-    try:
-        downloads = lidarr.cached_download_availability()
-    except Exception:
-        downloads = {}
-    return albums, downloads
-
-
 def _release_group_available(mbid, albums):
     album = albums.get(str(mbid).casefold())
     return bool(album and album.get("fullyAvailable"))
-
-
-def apply_release_group_lifecycle(items, *, snapshots=None):
-    """Decorate request rows from shared snapshots without per-row database reads."""
-    release_ids = [item["mbid"] for item in items if item["kind"] == "release-group"]
-    if not release_ids:
-        return items
-    albums, downloads = snapshots if snapshots is not None else _release_group_snapshots()
-    pending = pending_lidarr_search_mbids(release_ids)
-    for item in items:
-        if item["kind"] != "release-group":
-            continue
-        mbid = str(item["mbid"])
-        status, download = lidarr.release_group_lifecycle(
-            albums.get(mbid.casefold()), downloads.get(mbid.casefold()),
-            mbid.casefold() in pending,
-        )
-        item["requestStatus"] = status
-        item["downloadStatus"] = download
-    return items
 
 
 def _profile_user_payload(user):
@@ -337,7 +308,7 @@ def account_profile():
     if status not in {"all", "requested", "available"}:
         return api_error("Status must be all, requested, or available.")
     plex_index = _profile_plex_index()
-    snapshots = _release_group_snapshots() if status != "all" else None
+    snapshots = release_group_snapshots() if status != "all" else None
 
     def available(kind, mbid):
         if kind == "artist":
@@ -357,7 +328,7 @@ def account_profile():
         status=status,
         availability=available,
     )]
-    apply_release_group_lifecycle(rows, snapshots=snapshots)
+    apply_request_progress(rows, plex_index, snapshots=snapshots, admin=signed_in_user["role"] == "admin")
     anime_link_cache = _history_anime_links(rows)
     local_only = bool(query) or "status" in request.args
     metadata_cache = _history_metadata(rows, allow_expired=local_only)
@@ -365,7 +336,7 @@ def account_profile():
         history[row["kind"]].append(
             _profile_history_item(row, plex_index, anime_link_cache, local_only=local_only, metadata_cache=metadata_cache)
         )
-    return jsonify({
+    response = jsonify({
         "username": user["username"],
         "user": _profile_user_payload(user),
         "requests": history,
@@ -379,6 +350,8 @@ def account_profile():
             ),
         },
     })
+    response.cache_control.no_store = True
+    return response
 
 
 @blueprint.post("/api/account/general")

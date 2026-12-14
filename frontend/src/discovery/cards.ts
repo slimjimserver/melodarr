@@ -155,7 +155,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
       status.className = "followed-release-state";
       const labels: Record<string, string> = {
         downloading: requestStatusLabel(group), queued: "Queued", requested: "Requested",
-        available: group.availableInPlex ? "In Plex" : "Available",
+        available: group.availableInPlex ? "In Plex" : "Available", upcoming: "Upcoming",
       };
       status.textContent = labels[group.availability] || "View details";
       card.append(status);

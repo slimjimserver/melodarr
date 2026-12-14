@@ -20,7 +20,6 @@ import {
   selectedOptionPickerValues,
   setMessage,
   setServiceState,
-  tableCell,
 } from "../ui";
 import { api, currentUser, setCurrentUser } from "./session";
 import {
@@ -31,13 +30,14 @@ import {
   startPlexAuthentication,
 } from "./plex";
 import { refreshAdminRequests, refreshAdminUsers } from "./admin";
+import { startMaintenanceRefresh, stopMaintenanceRefresh } from "./maintenance";
+
+export { refreshMaintenance, stopMaintenanceRefresh } from "./maintenance";
 
 let lidarrDefaults: LidarrDefaults = {};
 
 let settingsPlexFlowToken = "";
 let settingsPlexServers: PlexServer[] = [];
-let maintenanceRefreshTimer: number | undefined;
-let maintenanceRefreshInFlight = false;
 
 function populateLidarrOptions(options: JsonObject) {
   addSelectOptions($("#default-root-folders"), options.rootFolders, "path", "path", [lidarrDefaults.rootFolderPath]);
@@ -259,108 +259,6 @@ async function refreshNotificationSettings() {
   } catch (error) { setMessage($<HTMLElement>("#notification-state"), error.message, true); }
 }
 
-function formatBytes(bytes: number) {
-  if (!bytes) return "0 B";
-  const units = ["B", "KB", "MB", "GB"];
-  const unit = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
-  const value = bytes / (1024 ** unit);
-  return `${value.toFixed(unit === 0 || value >= 10 ? 0 : 1)} ${units[unit]}`;
-}
-
-export async function refreshMaintenance() {
-  if (currentUser?.role !== "admin") return;
-  if (maintenanceRefreshInFlight) return;
-  maintenanceRefreshInFlight = true;
-  const jobsTable = $<HTMLTableSectionElement>("#jobs-table");
-  const cacheTable = $<HTMLTableSectionElement>("#cache-table");
-  const message = $("#maintenance-message");
-  try {
-    const data = await api("/api/settings/maintenance");
-    jobsTable.replaceChildren();
-    data.jobs.forEach((job: JsonObject) => {
-      const row = document.createElement("tr");
-      tableCell(row, job.name);
-      const type = tableCell(row, "");
-      const badge = document.createElement("span"); badge.className = "job-type"; badge.textContent = job.type; type.append(badge);
-      tableCell(row, job.schedule);
-      const statusCell = tableCell(row, "");
-      const status = document.createElement("span");
-      status.className = `job-status${job.running ? " running" : ""}`;
-      if (job.running) {
-        const progress = job.total ? ` · ${job.completed}/${job.total}` : "";
-        status.textContent = `${job.phase && job.phase !== "idle" ? job.phase : "Running"}${progress}`;
-      }
-      else if (job.queued) status.textContent = `${job.queued} queued${job.retrying ? ` · ${job.retrying} retrying` : ""}`;
-      else if (job.id === "plex-history" && job.lastError) {
-        status.textContent = `Error · ${job.lastError}`;
-      }
-      else if (job.id === "plex-history" && job.lastCompletedAt) {
-        const userCount = Number(job.users || 0);
-        const stored = Number(job.stored || 0).toLocaleString();
-        const users = userCount.toLocaleString();
-        status.textContent = `${stored} listens · ${users} ${userCount === 1 ? "user" : "users"}`;
-        const timing = [`Last ${new Date(Number(job.lastCompletedAt) * 1000).toLocaleString()}`];
-        if (job.nextExecutionAt) {
-          timing.push(`Next ${new Date(Number(job.nextExecutionAt) * 1000).toLocaleString()}`);
-        }
-        status.title = timing.join(" · ");
-      }
-      else if (job.nextExecutionAt) status.textContent = `Next ${new Date(job.nextExecutionAt * 1000).toLocaleString()}`;
-      else status.textContent = "Idle";
-      statusCell.append(status);
-      const actions = tableCell(row, "");
-      const run = document.createElement("button");
-      run.type = "button"; run.className = "run-job"; run.textContent = job.running ? "Running…" : "Run now"; run.disabled = Boolean(job.running);
-      run.addEventListener("click", async () => {
-        run.disabled = true;
-        try {
-          const result = await api(`/api/settings/jobs/${encodeURIComponent(job.id)}/run`, { method: "POST" });
-          setMessage(message, result.message);
-          await refreshMaintenance();
-        } catch (error) { setMessage(message, error.message, true); }
-        finally { run.disabled = false; }
-      });
-      actions.append(run);
-      jobsTable.append(row);
-    });
-
-    cacheTable.replaceChildren();
-    data.caches.forEach((cache: JsonObject) => {
-      const row = document.createElement("tr");
-      tableCell(row, cache.name);
-      tableCell(row, Number(cache.entries || 0).toLocaleString());
-      tableCell(row, Number(cache.expired || 0).toLocaleString());
-      tableCell(row, formatBytes(Number(cache.valueBytes || 0)));
-      tableCell(row, cache.latestExpiry ? new Date(cache.latestExpiry * 1000).toLocaleString() : "On demand");
-      const actions = tableCell(row, "");
-      const flush = document.createElement("button");
-      flush.type = "button"; flush.textContent = "Flush cache";
-      flush.addEventListener("click", async () => {
-        if (!window.confirm(`Flush ${cache.name}? It will be rebuilt as Melodarr uses it.`)) return;
-        flush.disabled = true;
-        try {
-          const result = await api(`/api/settings/cache/${encodeURIComponent(cache.id)}/flush`, { method: "POST" });
-          setMessage(message, result.message);
-          await refreshMaintenance();
-        } catch (error) { setMessage(message, error.message, true); }
-        finally { flush.disabled = false; }
-      });
-      actions.append(flush);
-      cacheTable.append(row);
-    });
-    $("#metadata-cache-size").textContent = `Metadata DB · ${formatBytes(data.metadataDatabaseBytes)}`;
-  } catch (error) {
-    setMessage(message, error.message, true);
-  } finally {
-    maintenanceRefreshInFlight = false;
-  }
-}
-
-export function stopMaintenanceRefresh() {
-  if (maintenanceRefreshTimer !== undefined) window.clearInterval(maintenanceRefreshTimer);
-  maintenanceRefreshTimer = undefined;
-}
-
 export function showSettingsPage(page: SettingsPage, updateHistory = true) {
   if (currentUser?.role !== "admin") {
     stopMaintenanceRefresh();
@@ -379,8 +277,7 @@ export function showSettingsPage(page: SettingsPage, updateHistory = true) {
   });
   stopMaintenanceRefresh();
   if (page === "jobs") {
-    refreshMaintenance();
-    maintenanceRefreshTimer = window.setInterval(refreshMaintenance, 10_000);
+    startMaintenanceRefresh();
   } else if (page === "notifications") {
     refreshNotificationSettings();
   } else if (page === "requests") {

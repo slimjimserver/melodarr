@@ -24,6 +24,7 @@ from ..config import (
     MUSICBRAINZ_URL,
     USER_AGENT,
 )
+from ..health import timed_request
 from ..storage import get_service
 
 TEST_RECORDING_ID = "5f396c8b-ae2e-48de-afbc-904f4f0d66fc"
@@ -176,7 +177,7 @@ def _http_get(*args, **kwargs):
     if session is None:
         session = requests.Session()
         _session_state.session = session
-    return session.get(*args, **kwargs)
+    return timed_request("MusicBrainz", session.get, *args, **kwargs)
 
 
 def _wait_for_background_circuit():

@@ -23,10 +23,10 @@ class AdminAutomationRequestTests(DatabaseTestCase):
         self.enterContext(patch("backend.routes.account._profile_plex_index", return_value={}))
         self.enterContext(patch("backend.routes.account._cached_release_group_metadata", return_value={}))
         self.library = self.enterContext(patch(
-            "backend.routes.account.lidarr.cached_library_availability", return_value={},
+            "backend.services.lidarr.cached_library_availability", return_value={},
         ))
         self.downloads = self.enterContext(patch(
-            "backend.routes.account.lidarr.cached_download_availability", return_value={},
+            "backend.services.lidarr.cached_download_availability", return_value={},
         ))
         self.enterContext(patch(
             "requests.sessions.Session.request", side_effect=AssertionError("Live provider call"),
@@ -204,7 +204,7 @@ class AdminAutomationRequestTests(DatabaseTestCase):
                 "group-1": {"artist_name": "Cached Artist", "release_type": "EP", "release_date": "2023"},
             }) as metadata,
             patch("backend.routes.account.anime_theme_links.links_for_release_groups", return_value={}) as links,
-            patch("backend.routes.account.pending_lidarr_search_mbids", return_value=set()) as pending,
+            patch("backend.request_progress._pending_jobs", return_value={}) as pending,
         ):
             payload = self.client.get("/api/admin/requests", query_string={"q": "artist ep"}).get_json()
         self.assertEqual([row["artist_name"] for row in payload["requests"]], ["Plex Artist", "Cached Artist"])

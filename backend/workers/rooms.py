@@ -5,6 +5,7 @@ import time
 from threading import Event
 
 from .. import storage
+from ..health import job_result
 from ..services import rooms
 
 logger = logging.getLogger(__name__)
@@ -16,11 +17,13 @@ _next_cleanup_at = 0
 
 def tick():
     global _next_cleanup_at
+    failed = False
     if time.monotonic() >= _next_cleanup_at:
         try:
             rooms.cleanup()
             _next_cleanup_at = time.monotonic() + MAINTENANCE_INTERVAL_SECONDS
         except Exception as exc:  # noqa: BLE001 - maintenance failure must not stop active Rooms.
+            failed = True
             logger.warning("Room cleanup failed (%s)", type(exc).__name__)
     with storage.db() as connection:
         codes = [
@@ -33,10 +36,12 @@ def tick():
         try:
             rooms.reconcile(code, initiate=True)
         except (rooms.RoomError, TimeoutError):
-            pass  # The reconciler persisted the safe error for browsers.
+            failed = True  # The reconciler persisted the safe error for browsers.
         except Exception as exc:  # noqa: BLE001 - isolate daemon jobs and redact provider exception text.
             # Never log raw provider exceptions: they may include credentials.
+            failed = True
             logger.warning("Room reconciliation failed (%s)", type(exc).__name__)
+    job_result("rooms", failed=failed, retry_after=POLL_INTERVAL_SECONDS)
 
 
 def run():
@@ -46,6 +51,7 @@ def run():
         try:
             tick()
         except Exception as exc:  # noqa: BLE001 - keep the sole sync loop alive on a failed pass.
+            job_result("rooms", failed=True, retry_after=retry_delay)
             logger.warning(
                 "Room synchronization pass failed (%s), retrying in %s seconds",
                 type(exc).__name__, retry_delay,

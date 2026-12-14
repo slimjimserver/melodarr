@@ -6,12 +6,14 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from hashlib import sha256
 from threading import Lock
 
 import requests
 
 from .config import API_CACHE_CLEANUP_INTERVAL, CACHE_DATABASE, DATABASE
+from .health import timed_request
 from .http_security import request_without_redirects
 from .storage.migrations import checked_version
 
@@ -23,6 +25,14 @@ _cleanup_lock = Lock()
 _last_cleanup_at = None
 _request_locks_lock = Lock()
 _request_locks = {}
+_CACHED_PROVIDERS = {
+    "lastfm": "Last.fm",
+    "listenbrainz-similar-artists": "ListenBrainz",
+    "listenbrainz-metadata": "ListenBrainz",
+    "apple-album-chart": "Apple Music",
+    "lidarr-artist-metadata": "Lidarr",
+    "lidarr-options": "Lidarr",
+}
 
 
 def _safe_error_label(error):
@@ -519,6 +529,9 @@ def _fetch_json_response(
     attempts = max(1, int(max_attempts))
     retry_statuses = set(retry_statuses)
     request_get = request_get or requests.get
+    # Only time live attempts. Private namespace suffixes stay out of metrics.
+    if provider := _CACHED_PROVIDERS.get(_safe_namespace_label(namespace)):
+        request_get = partial(timed_request, provider, request_get)
     for attempt in range(attempts):
         if before_request:
             before_request()

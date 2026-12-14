@@ -4,6 +4,7 @@ import logging
 import time
 from threading import Event, Lock
 
+from ..health import job_result
 from ..services import anime_musicbrainz
 
 logger = logging.getLogger(__name__)
@@ -126,6 +127,7 @@ def _drain_queue():
             total=len(batch),
         )
 
+    failed = False
     for index, (key, theme) in enumerate(batch, start=1):
         persist_to_cache = False
         try:
@@ -137,6 +139,7 @@ def _drain_queue():
                     "seed",
                 }
         except Exception:
+            failed = True
             logger.exception("Anime MusicBrainz resolution failed")
             mapping = anime_musicbrainz.failed_mapping(theme)
             persist_to_cache = True
@@ -144,6 +147,7 @@ def _drain_queue():
             if persist_to_cache:
                 anime_musicbrainz.cache_mapping(theme, mapping)
         except Exception:
+            failed = True
             logger.exception("Could not cache an anime MusicBrainz mapping")
         finally:
             with queue_lock:
@@ -156,6 +160,8 @@ def _drain_queue():
             queued=len(queued_themes),
             lastCompletedAt=time.time() if batch else job_state["lastCompletedAt"],
         )
+    if batch:
+        job_result("anime-metadata", failed=failed)
     return len(batch)
 
 

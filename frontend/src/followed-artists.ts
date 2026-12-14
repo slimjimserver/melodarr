@@ -40,6 +40,7 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
   releaseCard: (release: FollowedRelease) => HTMLElement;
   artistLink: (artist: Artist) => HTMLAnchorElement;
   findArtists: () => void;
+  changed: () => void;
 }) {
   const { api } = sessionContext;
   const panel = document.querySelector<HTMLElement>("#followed-releases")!;
@@ -65,7 +66,8 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
   let poll: ReturnType<typeof setTimeout> | undefined;
   const mutations = new Map<string, Promise<{ following: boolean }>>();
   const artistPath = (id: string) => `/api/me/followed-artists/${encodeURIComponent(id)}`;
-  const visible = () => Boolean(sessionContext.currentUser && !document.hidden && document.querySelector("#discover.active"));
+  const visible = () => Boolean(sessionContext.currentUser && !document.hidden
+    && !panel.parentElement?.hidden && document.querySelector("#discover.active"));
 
   function stopPolling() {
     clearTimeout(poll);
@@ -328,6 +330,7 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
         loading = false;
         feedPages = [];
         releases.scrollLeft = 0;
+        options.changed();
         void loadFeed();
       }
       return state;

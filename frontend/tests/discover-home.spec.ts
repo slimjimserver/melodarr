@@ -1,0 +1,211 @@
+import { devices, expect, test, type Page } from "@playwright/test";
+
+const initial = { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] as string[] };
+const album = { id: "fixture-album", name: "Third Light", artist: "Night Train", type: "Album", date: "2026-01-01" };
+
+test.beforeEach(async ({ request }) => {
+  await request.post("/__reset");
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+});
+
+async function home(page: Page, plexampUrl = "") {
+  let layout = initial;
+  await page.route("**/api/me/discover", route => route.fulfill({ json: {
+    layout,
+    pending: [{ ...album, requestStatus: "downloading", availability: "downloading", downloadStatus: { progress: 68 } }],
+    recent: [
+      { ...album, name: "On Record", addedAt: 1770000000, plexUrl: "https://app.plex.tv/desktop/#!/album", plexampUrl },
+      { ...album, name: "Local Copy", addedAt: 1769990000, plexUrl: "https://app.plex.tv/desktop/#!/local", plexampUrl: "" },
+    ],
+  } }));
+  await page.route("**/api/me/discover/layout", route => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().headers()["x-csrf-token"]).toBe("csrf-ada");
+    layout = route.request().postDataJSON();
+    return route.fulfill({ json: layout });
+  });
+  await page.route("**/api/me/upcoming-releases?*", route => route.fulfill({
+    json: { items: [{ ...album, name: "On the Horizon", date: "2030-03-01", availability: "upcoming" }] },
+  }));
+  await page.route("**/api/discover", route => route.fulfill({ json: {
+    feedVersion: 5, refreshedAt: 1769000000,
+    sections: [{ id: "discovery", title: "Try something new", description: "Based on your listens", items: [album] }],
+  } }));
+  await page.goto("/");
+  await expect(page.getByRole("button", { name: "Customize", exact: true })).toBeEnabled();
+}
+
+test("Discover shows pending albums, Plex additions and upcoming releases without early requests", async ({ page }) => {
+  await home(page);
+  await expect(page.getByRole("region", { name: "Upcoming releases" })).toContainText("On the Horizon");
+  await expect(page.locator('[data-section="upcoming"] button')).toHaveCount(0);
+  const pending = page.getByRole("region", { name: "Your pending requests" });
+  await expect(pending).toContainText("Downloading 68%");
+  await expect(pending.getByRole("link", { name: "View requests" })).toHaveAttribute("href", "/ada/requests?status=requested");
+  const recent = page.getByRole("region", { name: "Recently added to Plex" });
+  const web = recent.getByRole("link", { name: "Open in Plex · On Record · Night Train" });
+  await expect(web).toHaveAttribute("href", /app.plex.tv/);
+  await expect(web.getByText("Open in Plex", { exact: true })).toBeVisible();
+  await expect(recent.getByText("Open in Plexamp")).toHaveCount(0);
+  await expect(recent).toContainText("On Record");
+  await page.locator("#logout").click();
+  await expect(page.locator("#discover-sections")).not.toContainText("Third Light");
+  await expect(page.locator("#discover-sections")).not.toContainText("On Record");
+});
+
+const plexampUrl = "https://listen.plex.tv/album/record?source=server-1&key=%2Flibrary%2Fmetadata%2F123";
+
+test("recent albums offer a keyboard-accessible Plexamp link alongside Plex Web", async ({ page }) => {
+  await home(page, plexampUrl);
+  const recent = page.getByRole("region", { name: "Recently added to Plex" });
+  const web = recent.getByRole("link", { name: "Open in Plex · On Record · Night Train" });
+  const player = recent.getByRole("link", { name: "Open in Plexamp · On Record · Night Train" });
+  await expect(web).toHaveAttribute("href", "https://app.plex.tv/desktop/#!/album");
+  await expect(web).toHaveAttribute("target", "_blank");
+  await expect(player).toHaveText("Open in Plexamp");
+  await expect(player).toHaveAttribute("href", plexampUrl);
+  const tops = await recent.locator(".followed-release-action").evaluateAll(actions =>
+    actions.map(action => action.getBoundingClientRect().top));
+  expect(tops).toHaveLength(2);
+  expect(tops[0]).toBeCloseTo(tops[1], 0);
+  await web.focus();
+  await page.keyboard.press("Tab");
+  await expect(player).toBeFocused();
+  await page.route("https://listen.plex.tv/**", route => route.fulfill({ contentType: "text/html", body: "Plexamp" }));
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(plexampUrl);
+});
+
+test.describe("mobile recent albums", () => {
+  test.use({ viewport: { width: 320, height: 750 }, userAgent: devices["iPhone 13"].userAgent, hasTouch: true });
+
+  test("the artwork and visible Plexamp action share one tappable link", async ({ page }) => {
+    await home(page, plexampUrl);
+    const recent = page.getByRole("region", { name: "Recently added to Plex" });
+    const link = recent.getByRole("article").filter({ hasText: "On Record" }).getByRole("link");
+    await expect(link).toHaveCount(1);
+    await expect(link).toHaveAttribute("href", plexampUrl);
+    await expect(link).not.toHaveAttribute("target");
+    await expect(link).toHaveAccessibleName("Open in Plexamp · On Record · Night Train");
+    const action = link.getByText("Open in Plexamp", { exact: true });
+    await expect(action).toBeVisible();
+    expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+    expect(await action.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+    await page.route("https://listen.plex.tv/**", route => route.fulfill({ contentType: "text/html", body: "Plexamp" }));
+    await action.tap();
+    await expect(page).toHaveURL(plexampUrl);
+  });
+});
+
+test("listeners can dismiss, reorder and restore sections on a small screen", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 750 });
+  await home(page);
+  const row = page.locator('[data-recommendation-row="discovery"]');
+  await row.getByRole("button", { name: "Hide Try something new" }).click();
+  await expect(row).toBeHidden();
+  await page.getByRole("button", { name: "Customize", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Customize Discover" });
+  await expect(dialog.getByLabel("Try something new")).not.toBeChecked();
+  await dialog.getByRole("button", { name: "Move Upcoming releases up" }).click();
+  await dialog.getByRole("checkbox", { name: "Your pending requests" }).uncheck();
+  await expect.poll(() => dialog.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true);
+  await dialog.getByRole("button", { name: "Save layout" }).click();
+  await expect(dialog).toBeHidden();
+  await page.reload();
+  await expect(page.locator("#discover-sections > :first-child")).toHaveAttribute("data-section", "upcoming");
+  await expect(page.locator('[data-section="pending"]')).toBeHidden();
+  await expect(row).toBeHidden();
+  await page.getByRole("button", { name: "Customize", exact: true }).click();
+  await dialog.getByRole("button", { name: "Reset" }).click();
+  await dialog.getByRole("button", { name: "Save layout" }).click();
+  await expect(row).toBeVisible();
+  await expect(page.getByRole("region", { name: "Your pending requests" })).toBeVisible();
+});
+
+test("a failed layout save leaves the existing shelves intact", async ({ page }) => {
+  await home(page);
+  await page.route("**/api/me/discover/layout", route => route.fulfill({ status: 503, json: { error: "Try again shortly." } }));
+  await page.locator("#customize-discover").click();
+  await page.locator("#layout-sections").getByRole("checkbox", { name: "Recently added to Plex" }).uncheck();
+  await page.locator("#layout-save").click();
+  await expect(page.locator("#layout-error")).toContainText("Try again shortly");
+  await page.locator("#layout-cancel").click();
+  await expect(page.getByRole("region", { name: "Recently added to Plex" })).toBeVisible();
+});
+
+test("a listener can retry a failed layout read without saving over hidden sections", async ({ page }) => {
+  let reads = 0;
+  let writes = 0;
+  await page.route("**/api/me/discover", route => {
+    reads++;
+    if (reads === 1) return route.fulfill({ status: 503, json: { error: "Retry" } });
+    return route.fulfill({ json: { layout: { ...initial, hidden: ["recommendations"] }, pending: [], recent: [] } });
+  });
+  await page.route("**/api/me/discover/layout", route => { writes++; return route.fulfill({ json: {} }); });
+  await page.goto("/");
+  await expect(page.locator("#retry-discover")).toBeVisible();
+  await expect(page.locator("#customize-discover")).toBeDisabled();
+  await expect(page.locator("#search-input")).toBeEnabled();
+  await page.locator("#retry-discover").click();
+  await expect(page.locator("#customize-discover")).toBeEnabled();
+  await expect(page.locator(".recommendations")).toBeHidden();
+  expect(writes).toBe(0);
+});
+
+test("the upcoming shelf notices the first completed catalog check even when the recent feed is hidden", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  await page.route("**/api/me/discover", route => route.fulfill({
+    json: { layout: { ...initial, hidden: ["followed"] }, pending: [], recent: [] },
+  }));
+  await page.route("**/api/me/upcoming-releases?*", route => {
+    reads++;
+    return route.fulfill({ json: {
+      items: reads === 1 ? [] : [{ ...album, name: "Future album", date: "2030-03-01", availability: "upcoming" }],
+      pendingCount: reads === 1 ? 1 : 0, retryingCount: 0,
+    } });
+  });
+  await page.goto("/");
+  await expect.poll(() => reads).toBe(1);
+  await page.locator('header [data-view="library"]').click();
+  await page.clock.fastForward(16_000);
+  expect(reads).toBe(1);
+  await page.locator('header [data-view="discover"]').click();
+  await expect(page.locator('[data-section="upcoming"]')).toContainText("Future album");
+  await page.clock.fastForward(45_000);
+  expect(reads).toBe(2);
+});
+
+test("track search uses exact recording states and one request for duplicate editions", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 760 });
+  const statuses = ["ready", "downloading", "queued", "waiting_for_plex", "requested", "not_requested", "not_requested"];
+  const results = statuses.map((status, index) => ({
+    ...album, id: "edition-" + index, matchedTrack: "Song " + index,
+    recordingMbid: "recording-" + Math.min(index, 5),
+    recordingState: { status, downloadStatus: status === "downloading" ? { progress: 72 } : null },
+  }));
+  let calls = 0;
+  await page.route("**/api/search?*", route => route.fulfill({ json: {
+    type: "track", results: [...results, { ...album, matchedTrack: "Unknown availability" }],
+  } }));
+  await page.route("**/api/music/recording/*/request", route => {
+    calls++;
+    expect(route.request().method()).toBe("POST");
+    expect(route.request().url()).toContain("/recording/recording-5/request");
+    expect(route.request().headers()["x-csrf-token"]).toBe("csrf-ada");
+    return route.fulfill({ status: 202, json: { status: "queued" } });
+  });
+  await page.goto("/");
+  await page.locator("#search-type").selectOption("track");
+  await page.locator("#search-input").fill("Song");
+  await page.locator("#search-submit").click();
+  const list = page.locator("#results");
+  await expect(list.locator(".recording-status")).toHaveText(["In Plex", "Downloading 72%", "Queued", "Waiting for Plex", "Requested"]);
+  await expect(list.getByRole("button", { name: "Request" })).toHaveCount(2);
+  expect(calls).toBe(0);
+  await list.getByRole("button", { name: "Request" }).first().click();
+  await expect(list.locator('[data-recording="recording-5"]')).toHaveText(["Queued", "Queued"]);
+  expect(calls).toBe(1);
+  await expect(list.getByRole("link")).toHaveCount(8);
+  expect(await list.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+});

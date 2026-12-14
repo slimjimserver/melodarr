@@ -22,6 +22,7 @@ import requests
 
 from ..artist_follows import ALERT_GRACE_DAYS
 from ..config import VAPID_PRIVATE_KEY_FILE
+from ..health import job_result
 from ..notifications import (
     delivery_email,
     global_channels,
@@ -302,6 +303,7 @@ def run():
             while process_one():
                 pass
         except Exception:
+            job_result("notifications", failed=True, retry_after=failure_backoff)
             # Keep the sole delivery loop alive when claiming, settings reads,
             # or lease completion has a transient persistence failure. Do not
             # include exception details here: they can contain provider or
@@ -314,6 +316,7 @@ def run():
             wake_requested.clear()
             failure_backoff = min(failure_backoff * 2, FAILURE_BACKOFF_MAX_SECONDS)
             continue
+        job_result("notifications")
         failure_backoff = FAILURE_BACKOFF_INITIAL_SECONDS
         wake_requested.wait(POLL_INTERVAL)
         wake_requested.clear()

@@ -3,6 +3,7 @@
 import time
 from datetime import datetime, timedelta, timezone
 
+from .search.identity import normalize_text
 from .storage import db
 
 FEED_DAYS = 90
@@ -103,16 +104,36 @@ def unfollow_artist(user_id, mbid):
         ).rowcount)
 
 
-def list_followed_artists(user_id, *, limit=24, offset=0):
+def _register_search(connection, query):
+    # Match Discover's accent folding, but preserve artists named entirely
+    # with punctuation, such as !!!. Wildcards are always treated as text.
+    key = normalize_text(query)
+    if key:
+        def matches(value):
+            return key in normalize_text(value)
+    else:
+        def matches(value):
+            return query.casefold() in value.casefold()
+    connection.create_function("follow_matches", 1, matches, deterministic=True)
+
+
+def list_followed_artists(user_id, *, limit=24, offset=0, query=""):
     with db() as connection:
         connection.execute("BEGIN")
-        total = connection.execute("SELECT COUNT(*) FROM artist_follows WHERE user_id = ?", (user_id,)).fetchone()[0]
+        source = """
+            FROM artist_follows f JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
+            WHERE f.user_id = ?
+        """
+        if query:
+            _register_search(connection, query)
+            source += " AND follow_matches(a.name)"
+        total = connection.execute("SELECT COUNT(*) " + source, (user_id,)).fetchone()[0]
         rows = connection.execute("""
             SELECT a.mbid AS id, a.name, f.followed_at AS followedAt, a.last_checked_at AS lastCheckedAt,
                    CASE WHEN a.failures > 0 THEN 'retrying'
                         WHEN a.scanned_types <> ? THEN 'pending' ELSE 'ready' END AS status
-            FROM artist_follows f JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
-            WHERE f.user_id = ? ORDER BY a.name COLLATE NOCASE, a.mbid LIMIT ? OFFSET ?
+        """ + source + """
+            ORDER BY a.name COLLATE NOCASE, a.mbid LIMIT ? OFFSET ?
         """, (RELEASE_TYPE_FILTER, user_id, limit, offset))
         return {"items": [dict(row) for row in rows], "total": total}
 
@@ -121,26 +142,34 @@ _FEED_SOURCE = """
     FROM artist_follows f
     JOIN followed_artist_releases r ON r.artist_mbid = f.artist_mbid
     JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
-    WHERE f.user_id = ? AND r.earliest_date >= ? AND r.available_date <= ?
+    WHERE f.user_id = ?
 """
 
 
-def _feed_params(user_id):
+def _feed_window(user_id, upcoming=False):
     today = datetime.fromtimestamp(time.time(), timezone.utc).date()
+    # A month or year without a known day is upcoming only while the
+    # entire range is in the future. Never guess a release day.
+    if upcoming:
+        return _FEED_SOURCE + " AND r.earliest_date > ?", (user_id, today.isoformat())
     cutoff = today - timedelta(days=FEED_DAYS - 1)
-    return user_id, cutoff.isoformat(), today.isoformat()
+    return (
+        _FEED_SOURCE + " AND r.earliest_date >= ? AND r.available_date <= ?",
+        (user_id, cutoff.isoformat(), today.isoformat()),
+    )
 
 
 def feed_release_ids(user_id, mbids):
     """Restrict a status refresh to the listener's current feed without paging it."""
     if not mbids:
         return []
+    source, params = _feed_window(user_id)
     placeholders = ", ".join("?" for _ in mbids)
     with db() as connection:
         rows = connection.execute(
-            "SELECT DISTINCT r.release_mbid " + _FEED_SOURCE
+            "SELECT DISTINCT r.release_mbid " + source
             + f" AND r.release_mbid IN ({placeholders})",
-            (*_feed_params(user_id), *mbids),
+            (*params, *mbids),
         )
         return [row["release_mbid"] for row in rows]
 
@@ -161,11 +190,18 @@ def requested_release_ids(mbids):
         return {row["mbid"].casefold() for row in rows}
 
 
-def list_new_releases(user_id, *, limit=24, offset=0):
+def list_new_releases(user_id, *, limit=24, offset=0, upcoming=False, release_type="", query=""):
     """Read one chronological page from a consistent local snapshot."""
-    params = _feed_params(user_id)
+    source, params = _feed_window(user_id, upcoming)
+    order = "date ASC" if upcoming else "date DESC"
+    if release_type:
+        source += " AND r.release_type = ?"
+        params = (*params, release_type)
     with db() as connection:
         connection.execute("BEGIN")
+        if query:
+            _register_search(connection, query)
+            source += " AND (follow_matches(a.name) OR follow_matches(r.artist_credit) OR follow_matches(r.title))"
         status = connection.execute("""
             SELECT COUNT(*) AS followedCount,
                    COUNT(CASE WHEN scanned_types <> ? AND failures = 0 THEN 1 END) AS pendingArtists,
@@ -173,7 +209,7 @@ def list_new_releases(user_id, *, limit=24, offset=0):
             FROM artist_follows f JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
             WHERE f.user_id = ?
         """, (RELEASE_TYPE_FILTER, user_id)).fetchone()
-        total = connection.execute("SELECT COUNT(DISTINCT r.release_mbid) " + _FEED_SOURCE, params).fetchone()[0]
+        total = connection.execute("SELECT COUNT(DISTINCT r.release_mbid) " + source, params).fetchone()[0]
         # A collaboration may belong to several followed discographies. Choose
         # one stable link to a followed artist and preserve the full credit.
         rows = connection.execute("""
@@ -183,7 +219,7 @@ def list_new_releases(user_id, *, limit=24, offset=0):
                        r.release_type AS type, r.release_date AS date,
                        ROW_NUMBER() OVER (PARTITION BY r.release_mbid
                                           ORDER BY a.last_checked_at DESC, a.mbid) AS position
-        """ + _FEED_SOURCE + """
-            ) WHERE position = 1 ORDER BY date DESC, id LIMIT ? OFFSET ?
+        """ + source + f"""
+            ) WHERE position = 1 ORDER BY {order}, id LIMIT ? OFFSET ?
         """, (*params, limit, offset))
         return {**dict(status), "items": [dict(row) for row in rows], "total": total}

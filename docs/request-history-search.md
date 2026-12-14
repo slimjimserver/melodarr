@@ -27,3 +27,24 @@ source establishes an identity, and requires exactly one local candidate.
 Requests pagination accepts positive ASCII decimal numbers without leading
 zeroes, signs, whitespace, separators, or exponents. Existing SQLite offset
 bounds still apply.
+
+## Request progress
+
+Open the status badge on any request in **Requests** or **Settings → Requests**
+to see its current step and an explanation. Album requests can move through
+Requested, Added to Lidarr, Searching, Downloading, Waiting for Plex and
+Available. Artist requests show artist tracking and Plex availability.
+
+Each page reads local snapshots and pending jobs in batches. The timeline
+shows the current step, earlier steps supported by those records, and
+applicable next steps. For example, an album already in Plex can be available
+without a recorded download. A complete Lidarr import waits for a Plex match
+only when Plex is configured. The existing status filter still uses Lidarr
+completion for albums and Plex availability for artists.
+
+The account and administrator history responses include `progress.stage`,
+`progress.steps` and `progress.detail`. The existing `requestStatus` and
+`downloadStatus` fields retain their meanings. Administrators also receive
+selected `progress.diagnostics` fields for library and Plex matches, imported
+track counts, active jobs and retry schedules. Provider errors and internal
+command identifiers stay on the server.

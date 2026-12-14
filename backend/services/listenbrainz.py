@@ -15,6 +15,7 @@ from ..config import (
     LISTENBRAINZ_URL,
     USER_AGENT,
 )
+from ..health import timed_request
 
 SIMILAR_ARTISTS_URL = "https://labs.api.listenbrainz.org/similar-artists/json"
 SIMILAR_ARTISTS_ALGORITHM = (
@@ -32,7 +33,8 @@ def recording_listener_counts(recording_mbids):
         if cached is not None:
             return cached
 
-        response = requests.post(
+        response = timed_request(
+            "ListenBrainz", requests.post,
             f"{LISTENBRAINZ_URL}/popularity/recording",
             json={"recording_mbids": recording_mbids},
             headers={"User-Agent": USER_AGENT},
@@ -79,7 +81,8 @@ def similar_artists(artist_mbid):
 
 def user_listen_count(username):
     """Return the ListenBrainz response used to validate a linked username."""
-    return requests.get(
+    return timed_request(
+        "ListenBrainz", requests.get,
         f"{LISTENBRAINZ_URL}/user/{quote(username, safe='')}/listen-count",
         headers={"User-Agent": USER_AGENT},
         timeout=12,
@@ -88,7 +91,8 @@ def user_listen_count(username):
 
 def recording_recommendations(username, count=50):
     """Load collaborative-filtering recording recommendations for a user."""
-    response = requests.get(
+    response = timed_request(
+        "ListenBrainz", requests.get,
         f"{LISTENBRAINZ_URL}/cf/recommendation/user/{quote(username, safe='')}/recording",
         params={"count": count},
         headers={"User-Agent": USER_AGENT},

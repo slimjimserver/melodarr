@@ -11,6 +11,7 @@ from ..instance_settings import (
     rotate_api_key,
     save_instance_settings,
 )
+from ..maintenance import health_summary
 from ..responses import api_error, request_json_object
 from ..security import admin_required, login_required
 from ..services import lastfm, lidarr, musicbrainz
@@ -202,7 +203,7 @@ def maintenance():
     lidarr_queue = pending_lidarr_search_stats()
     recommendations = recommendation_cache_stats()
     artwork = artwork_cache_stats()
-    return jsonify({
+    payload = {
         "jobs": [
             {
                 "id": "recommendations",
@@ -284,7 +285,11 @@ def maintenance():
             },
         ],
         "metadataDatabaseBytes": metadata["databaseBytes"],
-    })
+    }
+    payload["health"] = health_summary(payload["jobs"], artwork)
+    response = jsonify(payload)
+    response.cache_control.no_store = True
+    return response
 
 
 @blueprint.post("/api/settings/jobs/<job_id>/run")

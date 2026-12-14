@@ -57,7 +57,7 @@ export interface FollowedRelease extends ReleaseGroup {
   artist: string;
   date: string;
   type: string;
-  availability: "available" | "missing" | "partial" | "requested" | "queued" | "downloading";
+  availability: "available" | "missing" | "partial" | "requested" | "queued" | "downloading" | "upcoming";
 }
 
 export interface ArtistDetail extends ArtistIdentity, MusicAvailability {

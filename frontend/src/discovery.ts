@@ -36,6 +36,8 @@ import { createRecommendations } from "./discovery/recommendations";
 import { createArtistPage } from "./discovery/artist";
 import { createAnimePages, releaseAnimeRequestContext } from "./discovery/anime";
 import { createArtistFollows } from "./followed-artists";
+import { createFollowing } from "./following";
+import { createDiscoverHome } from "./discovery/home";
 import type { ArtistDetail, ArtistIdentity, ReleaseGroupDetail } from "./discovery/catalog";
 
 export function setupDiscovery(session: DiscoverySession) {
@@ -92,8 +94,9 @@ export function setupDiscovery(session: DiscoverySession) {
   const actions = { showDetail, addDetailPrefetch, openRequestDialog, requestReleaseGroup };
   const cards = createCards(actions, getLidarrExternalUrl);
   const { createCard, followedReleaseCard } = cards;
-  const { resetSearch, findArtists } = setupSearch(client, actions, cards);
-  const recommendations = createRecommendations(client, actions);
+  const home = createDiscoverHome(session, followedReleaseCard, syncSections);
+  const { resetSearch, findArtists, resetTrackActions } = setupSearch(client, actions, cards, () => home.refresh());
+  const recommendations = createRecommendations(client, actions, home.layout.decorateRow);
   const { loadRecommendations, resetRecommendations } = recommendations;
   const availability = createAvailability(view, client);
   const { startDetailAvailability, stopDetailAvailability } = availability;
@@ -101,18 +104,42 @@ export function setupDiscovery(session: DiscoverySession) {
   const { createReleaseAnimeThemes, renderAnimeDetail, renderAnimeSeriesDetail, startAnimeResolution, stopAnimeResolution } = anime;
   const artist = createArtistPage(view, client, cards, availability, recommendations, anime);
   const { renderDiscography } = artist;
+  function artistLink(artist: ArtistIdentity) {
+    const link = document.createElement("a");
+    link.className = "artist-detail-link";
+    link.href = detailPath("artist", artist.id);
+    link.textContent = artist.name;
+    interceptInternalLink(link, () => showDetail("artist", artist.id));
+    return link;
+  }
   const artistFollows = createArtistFollows(session, {
-    releaseCard: followedReleaseCard,
-    artistLink: (artist) => {
-      const link = document.createElement("a");
-      link.className = "artist-detail-link";
-      link.href = detailPath("artist", artist.id);
-      link.textContent = artist.name;
-      interceptInternalLink(link, () => showDetail("artist", artist.id));
-      return link;
-    },
-    findArtists,
+    releaseCard: followedReleaseCard, artistLink, findArtists, changed: () => home.refresh(true),
   });
+  const returnToDiscover = () => window.dispatchEvent(new Event("melodarr-return-discover"));
+  const following = createFollowing(session, {
+    releaseCard: followedReleaseCard, artistLink,
+    findArtists: () => { returnToDiscover(); findArtists(); },
+  });
+  interceptInternalLink($("#following .following-back"), returnToDiscover);
+  let recommendationsLoaded = false;
+
+  function syncSections() {
+    if (!home.layout.ready()) return;
+    artistFollows.onView();
+    if (home.layout.hidden("recommendations")) {
+      if (recommendationsLoaded) resetRecommendations();
+      recommendationsLoaded = false;
+    } else if (!recommendationsLoaded && session.active && $("#discover").classList.contains("active")) {
+      recommendationsLoaded = true;
+      void loadRecommendations($("#load-recommendations"));
+    }
+  }
+
+  function sectionsOnView() {
+    following.onView();
+    home.onView();
+    syncSections();
+  }
 
   function invalidateAssociations(affectedReleaseGroupIds: string[]) {
     affectedReleaseGroupIds.forEach((id) => {
@@ -187,7 +214,8 @@ export function setupDiscovery(session: DiscoverySession) {
     }
     document.querySelectorAll(".view, .nav-link").forEach((element) => element.classList.remove("active"));
     $(`#${id}`).classList.add("active");
-    const currentNavigationView = id === "detail" ? detailOrigin.view : id;
+    const origin = id === "detail" ? detailOrigin.view : id;
+    const currentNavigationView = origin === "following" ? "discover" : origin;
     document.querySelectorAll<HTMLElement>("[data-view]").forEach((button) => {
       const isCurrent = button.dataset.view === currentNavigationView;
       button.classList.toggle("active", isCurrent);
@@ -196,7 +224,7 @@ export function setupDiscovery(session: DiscoverySession) {
     });
     resetPageScroll();
     $("#main-content").focus();
-    artistFollows.onView();
+    sectionsOnView();
   }
 
   function detailNavigationState(kind: DetailKind, id: string) {
@@ -463,7 +491,7 @@ export function setupDiscovery(session: DiscoverySession) {
     } else if (addToHistory) {
       detailHistory.length = 0;
       detailOrigin = {
-        view: activeView === "library" ? "library" : "discover",
+        view: activeView === "library" || activeView === "following" ? activeView : "discover",
         scrollY: window.scrollY,
       };
     }
@@ -486,6 +514,7 @@ export function setupDiscovery(session: DiscoverySession) {
           : previous?.kind === "series" ? "series" : "release";
     $("#back-to-search").textContent = previous
       ? `← Back to ${previousLabel}`
+      : detailOrigin.view === "following" ? "← Back to Following"
       : detailOrigin.view === "library" ? "← Back to library" : "← Back to search";
     showView("detail");
     const detailResults = $("#detail-results");
@@ -664,6 +693,7 @@ export function setupDiscovery(session: DiscoverySession) {
       // A listener can return to Discover before the detail request completes.
       if (action.sessionGeneration !== detailSessionGeneration) return;
       artistFollows.requestChanged(releaseGroup.id, Boolean(action.detail));
+      home.refresh();
       if (!isCurrentDetailAction(action)) return;
       showToast(result.message);
       button.textContent = result.alreadyExists
@@ -955,18 +985,26 @@ export function setupDiscovery(session: DiscoverySession) {
 
   window.addEventListener("melodarr-authenticated", () => {
     invalidateAuthenticatedDetailState();
+    home.reset();
+    following.reset();
     artistFollows.reset();
-    artistFollows.onView();
-    loadRecommendations($("#load-recommendations"));
+    recommendationsLoaded = false;
+    if (window.location.pathname !== "/discover/following") sectionsOnView();
   });
-  window.addEventListener("melodarr-view-changed", () => artistFollows.onView());
-  window.addEventListener("melodarr-recommendations-changed", () => loadRecommendations($("#load-recommendations")));
+  window.addEventListener("melodarr-view-changed", sectionsOnView);
+  window.addEventListener("melodarr-recommendations-changed", () => {
+    recommendationsLoaded = false;
+    syncSections();
+  });
   window.addEventListener("melodarr-lidarr-settings-changed", () => {
     lidarrExternalUrlVersion += 1;
     lidarrExternalUrl = undefined;
     lidarrExternalUrlRequest = undefined;
   });
   window.addEventListener("melodarr-signed-out", () => {
+    home.reset();
+    following.reset();
+    resetTrackActions();
     artistFollows.reset();
     resetRecommendations();
     resetSearch();
@@ -992,7 +1030,7 @@ export function setupDiscovery(session: DiscoverySession) {
       window.history.replaceState(
         { view: origin.view },
         "",
-        origin.view === "library" ? "/library" : "/",
+        origin.view === "following" ? "/discover/following" : origin.view === "library" ? "/library" : "/",
       );
       window.requestAnimationFrame(() => {
         window.scrollTo({ top: origin.scrollY, left: 0, behavior: "auto" });
@@ -1023,8 +1061,8 @@ export function setupDiscovery(session: DiscoverySession) {
     };
     const kind = routes[match[1]];
     const stateOrigin = window.history.state?.detailOrigin as DetailOrigin | undefined;
-    detailOrigin = stateOrigin?.view === "library"
-      ? { view: "library", scrollY: Number(stateOrigin.scrollY) || 0 }
+    detailOrigin = stateOrigin?.view === "library" || stateOrigin?.view === "following"
+      ? { view: stateOrigin.view, scrollY: Number(stateOrigin.scrollY) || 0 }
       : { view: "discover", scrollY: Number(stateOrigin?.scrollY) || 0 };
     const stateHistory = window.history.state?.detailHistory;
     detailHistory.length = 0;

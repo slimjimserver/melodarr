@@ -10,6 +10,27 @@ A machine-readable version of this contract is available in
 The session/guest Rooms API is documented separately in [`rooms.md`](rooms.md).
 Automation API keys do not authorize Room hosting or queue management.
 
+## Personal Discover sections (browser session)
+
+`GET /api/me/discover` returns the signed-in listener's `layout`, up to 12
+distinct pending album requests in `pending`, and up to 12 albums in
+`recent` ordered by Plex addition time. Hidden album lists are empty.
+Plex albums without an addition timestamp stay out of the recent list.
+The browser uses the separate followed-artist endpoints for release dates.
+
+`PUT /api/me/discover/layout` saves a JSON object for the current account.
+Supply the session's `X-CSRF-Token`. Include each section exactly once in
+`order`. The `hidden` list can also contain recommendation rows named
+`familiar`, `requests`, `discovery` and `charts`. Hiding a row leaves the
+account's taste preferences unchanged.
+
+```json
+{
+  "order": ["followed", "upcoming", "pending", "recent", "recommendations"],
+  "hidden": ["recent", "charts"]
+}
+```
+
 ## Artist follows and new releases (browser session)
 
 These endpoints use the signed-in account. Send the session's `X-CSRF-Token` on writes. Follow changes take effect immediately for that person. The first follow schedules a shared MusicBrainz catalog check.
@@ -21,9 +42,29 @@ These endpoints use the signed-in account. Send the session's `X-CSRF-Token` on 
 | DELETE | `/api/me/followed-artists/{artistMbid}` | Remove the follow. Repeating the request is safe. |
 | GET | `/api/me/followed-artists` | Followed artists in name order, with their last successful check and catalog status. |
 | GET | `/api/me/new-releases` | Albums, EPs, and singles from the past 90 days, ordered by original release date descending. |
+| GET | `/api/me/upcoming-releases` | Announced releases from followed artists, soonest first. |
 | GET | `/api/music/release-groups/availability?followed=1&releaseGroup={mbid}` | Current card status and player links for releases in the account's new releases feed. |
 
-The followed artists and new releases lists take `page` (starting at 1) and `limit` (1–50, default 20) and return `items`, `page`, `limit`, `total`, and `hasMore`. The release feed counts followed artists, initial checks, and scheduled retries in `followedCount`, `pendingCount`, and `retryingCount`. Each release includes its release-group `id`, `name`, artist credit, `artistId`, `date`, `type`, and `availability`. Matching Plex copies include player links. Rows for collaborations appear once.
+The Following page at `/discover/following` uses three lists. Each accepts
+`page` (starting at 1), `limit` (1–50, default 20), and an optional `q` of up
+to 200 characters. Search matches artist names and, in both release lists,
+titles and artist credits. Both release lists also accept `type=Album`,
+`type=EP`, or `type=Single`. Filters apply before pagination, so `total`
+counts matching results. Responses include `items`, `page`, `limit`, `total`,
+and `hasMore`.
+
+Both release feeds count followed artists, initial checks, and scheduled
+retries in `followedCount`, `pendingCount`, and `retryingCount`. Each release
+includes its release-group `id`, `name`, artist credit, `artistId`, `date`,
+`type`, and `availability`. Collaborations appear once. Recent releases with
+matching Plex copies include player links.
+
+Upcoming releases have `availability: "upcoming"` and use the original
+MusicBrainz date precision. A release with a known day moves into the recent
+feed on that day in UTC. A month or year qualifies as upcoming only while the
+whole period is in the future. It qualifies as recent only when the whole
+period falls within the 90-day window. Browsing upcoming releases makes no
+library or notification requests.
 
 For availability updates, repeat `releaseGroup` for up to 50 distinct IDs per
 request. With `followed=1`, the `releaseGroups` object maps eligible IDs to

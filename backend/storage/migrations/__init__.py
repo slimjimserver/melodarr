@@ -4,10 +4,10 @@ import sqlite3
 import time
 
 from ... import room_storage
-from . import v001
+from . import v001, v002
 
 # Append upgrades here. Their one-based positions are persisted in user_version.
-MIGRATIONS = (v001.upgrade,)
+MIGRATIONS = (v001.upgrade, v002.upgrade)
 
 
 def checked_version(connection: sqlite3.Connection) -> int:

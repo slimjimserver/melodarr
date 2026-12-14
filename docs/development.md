@@ -12,12 +12,14 @@ Follow the [local development instructions](../README.md#local-development) to i
 | Local index | `backend/track_search_index.py` owns the public API and transactions. `backend/track_index/` contains the cache schema, metadata extraction, writes, matching, and Plex lookups. |
 | Storage | `backend/storage/` exposes the connection helpers, settings, and feature-specific queries. Durable schema upgrades live in `backend/storage/migrations/`. |
 | Browser | `frontend/src/app.ts` starts authentication and navigation. Modules under `app/` handle accounts, settings, and the session. `app/loader.ts` loads `discovery.ts` on demand and passes it the active session. |
-| Discovery | `frontend/src/discovery/` contains the search, artist, anime, recommendations, and availability modules. Use the detail types and catalog interfaces when adding API fields. |
+| Discovery | `frontend/src/discovery/` contains the search, artist, anime, recommendations, personal layout and availability modules. `backend/discover_home.py` reads account-specific layout and album lists. `frontend/src/following.ts` handles the Following view. |
+| Request progress | `backend/request_progress.py` projects local request stages and admin diagnostics. `frontend/src/app/history.ts` renders the shared progress control. |
+| Health | `backend/health.py` holds bounded worker and request measurements. `backend/maintenance.py` combines them with saved status for `frontend/src/app/maintenance.ts`. |
 | Styles | `frontend/src/style.css` lists imports in cascade order. esbuild bundles the files under `styles/` into one public stylesheet. |
 
 ## Database upgrades
 
-The application database uses SQLite's `PRAGMA user_version`. New databases and installations from before versioning start at 0. The first migration builds or upgrades the existing schema to version 1. Startup rejects newer schemas before initializing the cache. The rebuildable search index has its own schema version.
+The application database uses SQLite's `PRAGMA user_version`. New databases and installations from before versioning start at 0. The first migration builds or upgrades the existing schema to version 1. Version 2 adds `discover_layouts`, with one optional row per user and cascading deletion. Startup rejects newer schemas before initializing the cache. The rebuildable search index has its own schema version.
 
 To add a migration, write an `upgrade(connection)` function in the next numbered module and append it to `MIGRATIONS` in `backend/storage/migrations/__init__.py`. Keep existing positions stable because the version records how many migrations have completed. Use the supplied connection and individual SQL statements. The runner owns the transaction, rechecks the version under a writer lock, and commits schema changes and the version together.
 

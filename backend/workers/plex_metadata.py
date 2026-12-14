@@ -6,6 +6,7 @@ from threading import Event, Lock
 
 import requests
 
+from ..health import job_result
 from ..services import musicbrainz, plex
 from ..storage import get_service
 
@@ -205,17 +206,20 @@ def _run_enrichment(artist_ids=None, release_ids=None, track_ids=None):
     if not config:
         return
     job_state["running"] = True
+    failed = True
     try:
         # Finish owned release/track mappings before optional discography work.
         inferred_artist_ids = _resolve_release_groups(config, release_ids)
         _resolve_tracks(config, track_ids)
         warm_artist_ids = None if artist_ids is None else set(artist_ids) | inferred_artist_ids
         _warm_artist_discographies(config, warm_artist_ids)
+        failed = False
     except (ValueError, requests.RequestException) as exc:
         logger.warning("Plex MusicBrainz enrichment failed: %s", exc)
     except Exception:
         logger.exception("Plex MusicBrainz enrichment failed")
     finally:
+        job_result("plex-metadata", failed=failed)
         job_state.update(
             running=False,
             lastCompletedAt=time.time(),

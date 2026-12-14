@@ -156,7 +156,16 @@
       <div id="room-root" data-host="true"></div>
     </section>
     <section id="discover" class="view active">
-      <p class="eyebrow">FIND YOUR NEXT FAVORITE</p>
+      <div class="discover-toolbar">
+        <p class="eyebrow">FIND YOUR NEXT FAVORITE</p>
+        <div class="discover-tools">
+          <a id="open-following" href="/discover/following">Following</a>
+          <button id="customize-discover" type="button" aria-haspopup="dialog" disabled>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/></svg>
+            Customize
+          </button>
+        </div>
+      </div>
       <h1>What do you want<br>to hear <em>next?</em></h1>
       <p class="intro">Explore MusicBrainz directly or discover recommendations shaped around your requests and listening.</p>
       <form id="search-form" class="search">
@@ -172,6 +181,9 @@
       <p id="search-message" class="message" aria-live="polite" aria-atomic="true"></p>
       <div id="results" class="results" aria-label="Search results"></div>
       <button id="search-musicbrainz" class="outline search-musicbrainz" type="button" hidden>Search MusicBrainz for more albums</button>
+      <button id="retry-discover" type="button" class="outline" hidden>Retry loading your Discover sections</button>
+      <div id="discover-sections" hidden>
+      <div data-section="followed">
       <section id="followed-releases" class="followed-releases" aria-labelledby="followed-releases-title" hidden>
         <div class="followed-heading">
           <h2 id="followed-releases-title" tabindex="-1">New from artists you follow</h2>
@@ -187,7 +199,11 @@
         <p id="followed-release-message" class="followed-message" role="status"></p>
         <div id="followed-release-list" class="recommendation-carousel followed-release-list" role="group" aria-roledescription="carousel" aria-labelledby="followed-releases-title" tabindex="0" hidden></div>
       </section>
-      <section class="recommendations" aria-labelledby="recommendations-title">
+      </div>
+      <div data-section="upcoming"></div>
+      <div data-section="pending"></div>
+      <div data-section="recent"></div>
+      <section class="recommendations" aria-labelledby="recommendations-title" data-section="recommendations">
         <div class="recommendations-heading">
           <div><p class="eyebrow">YOUR NEXT FAVORITE</p><h2 id="recommendations-title">Recommended for you</h2></div>
           <button id="load-recommendations" class="outline" type="button">Refresh picks</button>
@@ -196,7 +212,23 @@
         <div id="recommendation-preferences"></div>
         <div id="recommendation-results" aria-label="Music recommendations"></div>
       </section>
+      </div>
+      <dialog id="discover-layout" aria-labelledby="layout-title">
+        <h2 id="layout-title">Customize Discover</h2>
+        <p>Choose which sections appear and move your favorites up. Empty sections stay hidden.</p>
+        <div id="layout-sections"></div>
+        <h3>Recommendation rows</h3>
+        <div id="layout-rows"></div>
+        <p id="layout-error" role="alert"></p>
+        <div class="layout-actions">
+          <button type="button" id="layout-defaults" class="outline">Reset</button>
+          <button type="button" id="layout-cancel" class="outline">Cancel</button>
+          <button type="button" id="layout-save">Save layout</button>
+        </div>
+      </dialog>
     </section>
+
+    <section id="following" class="view"></section>
 
     <section id="detail" class="view">
       <div class="detail-heading">
@@ -504,14 +536,55 @@
       <div id="settings-jobs" class="settings-stack settings-panel" role="tabpanel" aria-labelledby="settings-tab-jobs" tabindex="0" hidden>
         <section class="settings-section maintenance-section">
           <div class="maintenance-heading">
-            <div><h2>Jobs</h2><p>Background maintenance runs automatically, and can also be triggered here without changing its schedule.</p></div>
+            <div><h2>System health</h2><p id="health-updated">Checking local job and cache information…</p></div>
             <button id="refresh-maintenance" class="outline" type="button">Refresh status</button>
+          </div>
+          <div id="health-overview" class="health-overview"></div>
+          <p id="maintenance-message" class="message" aria-live="polite"></p>
+        </section>
+        <section class="settings-section maintenance-section">
+          <div class="maintenance-heading">
+            <div><h2>Jobs</h2><p>Run a job now or wait for its next scheduled check. Live worker results reset when this server process restarts.</p></div>
           </div>
           <div class="maintenance-table-wrap">
             <table class="maintenance-table">
               <caption class="sr-only">Background maintenance jobs</caption>
-              <thead><tr><th scope="col">Job name</th><th scope="col">Type</th><th scope="col">Schedule</th><th scope="col">Status</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
+              <thead><tr><th scope="col">Job name</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Next check</th><th scope="col"><span class="sr-only">Actions</span></th></tr></thead>
               <tbody id="jobs-table"><tr><td colspan="5" class="table-empty">Loading jobs…</td></tr></tbody>
+            </table>
+          </div>
+          <details class="health-workers">
+            <summary>Automatic workers</summary>
+            <div class="maintenance-table-wrap">
+              <table class="maintenance-table">
+                <caption class="sr-only">Automatic workers</caption>
+                <thead><tr><th scope="col">Worker</th><th scope="col">Status</th><th scope="col">Last success</th><th scope="col">Next check</th></tr></thead>
+                <tbody id="health-workers"></tbody>
+              </table>
+            </div>
+          </details>
+        </section>
+        <section class="settings-section maintenance-section">
+          <div class="maintenance-heading">
+            <div><h2>Provider response times</h2><p>Up to 20 recent HTTP requests per service from this process. Cached reads are excluded. Refreshing this page contacts no providers.</p></div>
+          </div>
+          <div class="maintenance-table-wrap">
+            <table class="maintenance-table">
+              <caption class="sr-only">Provider response times</caption>
+              <thead><tr><th scope="col">Service</th><th scope="col">Latest response</th><th scope="col">Latest time</th><th scope="col">Average</th><th scope="col">Failures</th><th scope="col">Last request</th></tr></thead>
+              <tbody id="health-providers"></tbody>
+            </table>
+          </div>
+        </section>
+        <section class="settings-section maintenance-section">
+          <div class="maintenance-heading">
+            <div><h2>Notification delivery</h2><p>Latest 10 delivery updates. Recipient details and message content stay private.</p></div>
+          </div>
+          <div class="maintenance-table-wrap">
+            <table class="maintenance-table">
+              <caption class="sr-only">Notification delivery history</caption>
+              <thead><tr><th scope="col">Channel</th><th scope="col">Event</th><th scope="col">Status</th><th scope="col">Attempts</th><th scope="col">Last update</th><th scope="col">Retry</th></tr></thead>
+              <tbody id="health-deliveries"></tbody>
             </table>
           </div>
         </section>
@@ -528,7 +601,6 @@
               <tbody id="cache-table"><tr><td colspan="6" class="table-empty">Loading caches…</td></tr></tbody>
             </table>
           </div>
-          <p id="maintenance-message" class="message" aria-live="polite"></p>
         </section>
       </div>
     </section>

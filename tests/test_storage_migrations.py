@@ -26,6 +26,28 @@ class StorageMigrationTests(unittest.TestCase):
         with storage.db() as connection:
             return connection.execute("PRAGMA user_version").fetchone()[0]
 
+    def test_existing_v1_user_can_save_a_layout_after_upgrade_and_restart(self):
+        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS[:1]):
+            storage.init_db()
+        with storage.db() as connection:
+            connection.execute(
+                "INSERT INTO users (id, username, password_hash, role, created_at) "
+                "VALUES (17, 'listener', 'hash', 'user', 1)"
+            )
+            self.assertIsNone(connection.execute(
+                "SELECT name FROM sqlite_master WHERE name='discover_layouts'"
+            ).fetchone())
+        storage.init_db()
+        with storage.db() as connection:
+            connection.execute("INSERT INTO discover_layouts VALUES (17, ?)", ('{"hidden":["charts"]}',))
+        storage.init_db()
+        with storage.db() as connection:
+            saved = connection.execute(
+                "SELECT username, layout_json FROM users JOIN discover_layouts ON users.id=user_id"
+            ).fetchone()
+            self.assertEqual(tuple(saved), ("listener", '{"hidden":["charts"]}'))
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_current_schema_skips_migrations_but_cleans_up_expired_flows(self):
         storage.init_db()
         self.assertEqual(self.version(), len(migrations.MIGRATIONS))

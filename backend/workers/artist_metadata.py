@@ -22,6 +22,7 @@ from ..config import (
     MUSICBRAINZ_ARTIST_TRACK_SNAPSHOT_MAX_AGE,
     MUSICBRAINZ_METADATA_CACHE_TTL,
 )
+from ..health import job_result
 from ..search.identity import valid_mbid
 from ..services import musicbrainz
 
@@ -542,6 +543,7 @@ def _refresh_artist_tracks(mbid, counts, priority="background"):
 
 
 def _record_failure(mbid):
+    job_result("artist-metadata", failed=True, retry_after=MUSICBRAINZ_ARTIST_REVALIDATION_RETRY_INTERVAL)
     attempted_at = time.time()
     _write_state(
         mbid,
@@ -596,6 +598,7 @@ def _process_artist(mbid, *, force_tracks=False):
             cachedCount=cached_count,
             observedCount=observed_count,
         )
+        job_result("artist-metadata")
         return
 
     if observed_count != cached_count:
@@ -624,6 +627,7 @@ def _process_artist(mbid, *, force_tracks=False):
         cachedCount=observed_count,
         observedCount=observed_count,
     )
+    job_result("artist-metadata")
 
 
 def run():

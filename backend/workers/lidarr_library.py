@@ -7,6 +7,7 @@ from threading import Event
 import requests
 
 from ..config import LIDARR_LIBRARY_SCAN_INTERVAL
+from ..health import job_result
 from ..services import lidarr
 from ..storage import get_service
 
@@ -30,9 +31,12 @@ def _run_scan():
         config = get_service("lidarr")
         if config:
             lidarr.scan_library_availability(config)
+            job_result("lidarr-library")
     except (ValueError, requests.RequestException) as exc:
+        job_result("lidarr-library", failed=True)
         logger.warning("Lidarr library scan failed: %s", exc)
     except Exception:
+        job_result("lidarr-library", failed=True)
         logger.exception("Lidarr library scan failed")
     finally:
         completed_at = time.time()

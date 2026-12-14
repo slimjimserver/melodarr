@@ -5,6 +5,7 @@ import time
 from threading import Event
 
 from ..config import RECOMMENDATION_REFRESH_INTERVAL, RECOMMENDATION_RETRY_INTERVAL
+from ..health import job_result
 from ..recommendations import refresh_recommendation_cache
 
 logger = logging.getLogger(__name__)
@@ -38,12 +39,14 @@ def run(initial_delay=0):
         interval = RECOMMENDATION_RETRY_INTERVAL
         try:
             retry_required = refresh_recommendation_cache()
+            job_result("recommendations", failed=bool(retry_required))
             interval = (
                 RECOMMENDATION_RETRY_INTERVAL
                 if retry_required
                 else RECOMMENDATION_REFRESH_INTERVAL
             )
         except Exception:
+            job_result("recommendations", failed=True)
             # Database failures and unexpected provider shapes must not kill
             # the application's only recommendation-refresh loop.
             logger.exception(

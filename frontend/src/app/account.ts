@@ -138,7 +138,7 @@ export function createAccountPages(
     requestedAt.textContent = requestedAtDate.toLocaleDateString();
     detailLink.append(copy, requestedAt);
     main.append(detailLink);
-    appendRequestLifecycle(copy, item);
+    appendRequestLifecycle(copy, row, item, currentUser?.role === "admin");
     if (editableTaste && item.id !== undefined) {
       const owner = currentUser!;
       const requestId = String(item.id);
@@ -233,8 +233,9 @@ export function createAccountPages(
       plexBadge.append(icon);
       main.append(plexBadge);
     }
-    row.querySelectorAll<HTMLElement>('a, input[type="checkbox"]').forEach(control => {
-      const identity = control instanceof HTMLAnchorElement ? `link:${control.getAttribute("href")}` : "recommendations";
+    row.querySelectorAll<HTMLElement>('a, input[type="checkbox"], .request-progress-toggle').forEach(control => {
+      const identity = control instanceof HTMLAnchorElement ? `link:${control.getAttribute("href")}`
+        : control instanceof HTMLButtonElement ? "progress" : "recommendations";
       control.dataset.requestFocusKey = JSON.stringify([route, item.id ?? item.mbid, identity]);
     });
     return row;

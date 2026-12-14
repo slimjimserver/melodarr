@@ -12,10 +12,10 @@ import time
 import unittest
 from unittest.mock import patch
 
-from backend import api_cache, storage
+from backend import api_cache, request_progress, storage
 from backend import request_history_search as search
 from backend.routes import account
-from backend.services import anime_theme_links, musicbrainz
+from backend.services import anime_theme_links, lidarr, musicbrainz
 from tests.helpers import DatabaseTestCase
 
 
@@ -207,16 +207,16 @@ class RequestHistoryEnrichmentTests(DatabaseTestCase):
         self.seed(1)
         for library_failed, download_failed, lifecycle in ((False, True, "available"), (True, False, "downloading"), (True, True, "requested")):
             with self.subTest(library_failed=library_failed, download_failed=download_failed):
-                with patch.object(account.lidarr, "cached_library_availability", side_effect=sqlite3.DatabaseError("Library failure") if library_failed else None, return_value={"group-0": {"fullyAvailable": True}}), \
-                     patch.object(account.lidarr, "cached_download_availability", side_effect=sqlite3.DatabaseError("Download failure") if download_failed else None, return_value={"group-0": {"progress": 25, "status": "downloading"}}):
+                with patch.object(lidarr, "cached_library_availability", side_effect=sqlite3.DatabaseError("Library failure") if library_failed else None, return_value={"group-0": {"fullyAvailable": True}}), \
+                     patch.object(lidarr, "cached_download_availability", side_effect=sqlite3.DatabaseError("Download failure") if download_failed else None, return_value={"group-0": {"progress": 25, "status": "downloading"}}):
                     body = self.profile(status="all")
                     self.assertEqual(body["requests"]["release-group"][0]["requestStatus"], lifecycle)
                     available = lifecycle == "available"
                     self.assertEqual(self.profile(status="available")["pagination"]["total"], int(available))
                     self.assertEqual(self.profile(status="requested")["pagination"]["total"], int(not available))
         storage.enqueue_lidarr_search(self.user_id, "group-0", 1, 2, "Canonical")
-        with patch.object(account.lidarr, "cached_library_availability", side_effect=sqlite3.DatabaseError()), \
-             patch.object(account.lidarr, "cached_download_availability", side_effect=sqlite3.DatabaseError()):
+        with patch.object(lidarr, "cached_library_availability", side_effect=sqlite3.DatabaseError()), \
+             patch.object(lidarr, "cached_download_availability", side_effect=sqlite3.DatabaseError()):
             body = self.profile(status="requested")
             self.assertTrue(all(row["requestStatus"] == "queued" for row in body["requests"]["release-group"]))
 
@@ -230,7 +230,7 @@ class RequestHistoryEnrichmentTests(DatabaseTestCase):
                 with patch.object(anime_theme_links, "db", wraps=anime_theme_links.db) as links_db, \
                      patch.object(api_cache, "cache_db", wraps=api_cache.cache_db) as metadata_db, \
                      patch.object(account, "local_release_group_metadata_batch", wraps=account.local_release_group_metadata_batch) as metadata, \
-                     patch.object(account, "_release_group_snapshots", return_value=({}, {})), \
+                     patch.object(request_progress, "release_group_snapshots", return_value=({}, {})), \
                      patch.object(account, "_profile_history_item", wraps=account._profile_history_item) as decorated:
                     body = self.profile(status="all")
                 self.assertEqual(links_db.call_count, 1)

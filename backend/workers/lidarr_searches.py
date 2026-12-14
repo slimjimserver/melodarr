@@ -7,6 +7,7 @@ from threading import Event
 
 import requests
 
+from ..health import job_result
 from ..services import lidarr
 from ..storage import (
     complete_lidarr_search,
@@ -38,6 +39,7 @@ def status():
 
 
 def _defer_jobs(jobs, error, *, reset_refresh=False):
+    job_result("lidarr-followups", failed=True)
     # Provider exceptions can contain the request URL or returned data.
     if isinstance(error, requests.HTTPError) and error.response is not None:
         error = f"Lidarr HTTP {error.response.status_code}"
@@ -92,6 +94,7 @@ def _start_album_search(job):
             "albumIds": [job["album_id"]],
         })
         set_lidarr_search_command(job["id"], command_id)
+        job_result("lidarr-followups")
         lidarr_downloads.request_poll()
         logger.info(
             "Monitored and queued Lidarr album search for %s after metadata "
@@ -140,6 +143,7 @@ def process_jobs(jobs):
     for job in jobs:
         if job["search_command_id"]:
             complete_lidarr_search(job["id"])
+            job_result("lidarr-followups")
         elif job["refresh_command_id"]:
             active_by_command[job["refresh_command_id"]].append(job)
         else:
@@ -163,6 +167,7 @@ def run():
         try:
             process_jobs(due_lidarr_searches())
         except Exception:
+            job_result("lidarr-followups", failed=True)
             # Keep the durable queue alive if SQLite or an unexpected response
             # causes one polling pass to fail. The jobs remain persisted and
             # will be attempted again on the next pass or after a restart.

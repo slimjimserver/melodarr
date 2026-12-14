@@ -6,10 +6,15 @@ import logging
 import requests
 from flask import Blueprint, jsonify, request
 
-from .. import recommendation_activity, recommendation_feed, recommendation_preferences
+from .. import (
+    discover_home,
+    recommendation_activity,
+    recommendation_feed,
+    recommendation_preferences,
+)
 from .. import recommendations as recommendation_engine
 from ..media_urls import artist_cover_art, release_group_cover_art
-from ..responses import api_error
+from ..responses import api_error, request_json_object
 from ..search import planning, service
 from ..search.identity import normalize_text
 from ..security import current_user, login_or_api_key_required, login_required
@@ -35,6 +40,23 @@ _ANIME_SEARCH_VALIDATION_MESSAGES = (
     "Anime search limit must be a whole number.",
     "Anime search limit must be between 1 and 50.",
 )
+
+
+@blueprint.get("/api/me/discover")
+@login_required
+def discover_sections():
+    response = jsonify(discover_home.home(current_user()["id"]))
+    response.cache_control.no_store = True
+    return response
+
+
+@blueprint.put("/api/me/discover/layout")
+@login_required
+def save_discover_layout():
+    layout = request_json_object()
+    if not discover_home.save_layout(current_user()["id"], layout):
+        return api_error("Choose each Discover section once and use only known section names.")
+    return jsonify(layout)
 
 
 @blueprint.get("/api/recommendations")

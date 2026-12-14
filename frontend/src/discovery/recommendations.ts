@@ -50,7 +50,7 @@ interface RecommendationFeed extends CountryCharts {
   artists?: Recommendation[];
   albums?: Recommendation[];
   chartArtists?: Recommendation[];
-  sections?: { title: string; items: Recommendation[]; description: string }[];
+  sections?: { id?: string; title: string; items: Recommendation[]; description: string }[];
   tagRows?: TasteRow[];
 }
 
@@ -64,6 +64,7 @@ interface RecommendationMetrics {
 export function createRecommendations(
   { getJson, postJson }: DiscoveryClient,
   { showDetail, addDetailPrefetch, openRequestDialog, requestReleaseGroup }: DetailActions,
+  decorateRow: (row: HTMLElement, key?: string) => void,
 ) {
   let chartPoll: ReturnType<typeof setTimeout> | undefined;
   let tasteAbort: AbortController | undefined;
@@ -632,6 +633,7 @@ export function createRecommendations(
     controls.className = "popular-albums-controls";
     controls.append(countryLabel, filterLabel);
     section.append(heading, description, controls, results);
+    decorateRow(section, "charts");
     render();
     return section;
   }
@@ -722,6 +724,7 @@ export function createRecommendations(
           description.className = "recommendation-description";
           description.textContent = section.description;
           row.querySelector("h3")?.after(description);
+          decorateRow(row, section.id);
           results.append(row);
         });
         if (data.popularChart) results.append(popularAlbumSection(data));

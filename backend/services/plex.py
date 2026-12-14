@@ -18,6 +18,7 @@ from ..api_cache import (
 from ..cache_memo import invalidate_document, memoized_document
 from ..config import PLEX_LIBRARY_CACHE_TTL
 from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..health import timed_request
 from ..http_security import request_without_redirects
 from ..media_urls import plex_artist_artwork
 
@@ -47,7 +48,8 @@ def _headers(config, accept_json=False):
 
 def machine_identifier(config):
     """Validate a Plex connection and return its server identifier."""
-    response = request_without_redirects(
+    response = timed_request(
+        "Plex", request_without_redirects,
         requests.get,
         f"{config['url']}/identity",
         headers=_headers(config),
@@ -65,7 +67,8 @@ def music_sections(config):
     """Return the selectable music-library sections on a Plex server."""
     base = config["url"]
     headers = _headers(config, accept_json=True)
-    sections_response = request_without_redirects(
+    sections_response = timed_request(
+        "Plex", request_without_redirects,
         requests.get,
         f"{base}/library/sections",
         headers=headers,
@@ -256,6 +259,7 @@ def _normalize_release_group(config, section, item):
             "artist",
         ),
         "year": item.get("year"),
+        "addedAt": _integer(item.get("addedAt")),
         "releaseType": item.get("subtype") or "album",
         "thumb": item.get("thumb"),
         "section": section.get("title"),
@@ -314,7 +318,8 @@ def _metadata_pages(config, path, headers, **params):
     """Bound response sizes while retaining all items in large libraries."""
     start = 0
     while True:
-        response = request_without_redirects(
+        response = timed_request(
+            "Plex", request_without_redirects,
             requests.get, f"{config['url']}{path}",
             params={**params, "includeGuids": 1,
                     "X-Plex-Container-Start": start, "X-Plex-Container-Size": 500},
@@ -335,7 +340,8 @@ def _parent_artist(config, section, release_group, headers):
     key = release_group.get("artistKey") or ""
     if key:
         try:
-            response = request_without_redirects(
+            response = timed_request(
+                "Plex", request_without_redirects,
                 requests.get,
                 f"{config['url']}{key.removesuffix('/children')}",
                 params={"includeGuids": 1},
@@ -638,6 +644,23 @@ def full_library_scan(config):
         )
 
 
+def _retain_recent_album_fields(album, previous):
+    """Keep known values omitted from a partial recently-added response."""
+    if not album.get("addedAt") and previous.get("addedAt"):
+        album["addedAt"] = previous["addedAt"]
+    # A Plex library entry can be rematched. Only reuse the link when the
+    # same entry still identifies the same MusicBrainz release.
+    if album.get("plexampUrl") or not previous.get("plexampUrl") or not previous.get("url"):
+        return
+    release_id = album.get("musicbrainzReleaseId")
+    if not album.get("ratingKey") or not release_id or release_id != previous.get("musicbrainzReleaseId"):
+        return
+    for field in ("key", "plexGuid"):
+        if not previous.get(field) or (album.get(field) and album[field] != previous[field]):
+            return
+    album.update({field: previous[field] for field in ("key", "plexGuid", "url", "plexampUrl")})
+
+
 def recently_added_scan(config):
     """Merge recent inventory and upsert only changed tracks in SQLite."""
     with scan_lock:
@@ -676,6 +699,8 @@ def recently_added_scan(config):
                     identity = _item_identity(item)
                     previous_item = merged.get(identity, {})
                     updated_item = {**previous_item, **item}
+                    if collection_name == "releaseGroups":
+                        _retain_recent_album_fields(updated_item, previous_item)
                     # Recently-added responses can omit metadata children that
                     # were present in the full scan. Only a full scan should
                     # clear previously known tags.
