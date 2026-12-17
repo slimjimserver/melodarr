@@ -538,6 +538,16 @@ def test_lidarr():
 @login_required
 def get_lidarr_options():
     try:
-        return jsonify(lidarr.options())
+        config = get_service("lidarr") or {}
+        defaults = config.get("defaults", {})
+        # Only the two addOptions values used by /api/request belong in the
+        # listener's preview. Keep connection details and admin settings private.
+        return jsonify({
+            **lidarr.options(config),
+            "artistDefaults": {
+                "monitor": defaults.get("monitor", "all"),
+                "searchForMissingAlbums": defaults.get("searchForMissingAlbums", True),
+            },
+        })
     except (ValueError, requests.RequestException):
         return api_error("Lidarr could not be reached. Recheck its connection in Settings.", 502)

@@ -70,3 +70,35 @@
 @media (max-width: 319px) {
   header { gap: 6px; }
 }
+
+/* Keep the wordmark while at least 52px remains for its text. */
+@media (max-width: 259px) {
+  .brand > span { display: none; }
+}
+
+/* The logo, three controls, gaps and gutters need 36 + 3×44 + 3×6 + 16px. */
+@media (max-width: 201px) {
+  header { gap: 2px; padding-inline: 4px; }
+  .brand img { width: 28px; height: 28px; }
+}
+
+/* Narrow reflow viewports still need all the destinations at browser zoom. */
+@media (max-width: 299px) {
+  :root { --tab-bar-height: calc(100px + var(--safe-bottom)); }
+  .tab-bar { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tab-bar .nav-link { padding: 2px; gap: 1px; }
+  main { padding-inline: 10px; }
+  .auth-view { padding: 8px; }
+  .auth-card, .setup-card { padding: 12px; overflow-wrap: anywhere; }
+  .auth-card h1, .setup-panel h1 { font-size: 26px; }
+  .setup-brand { flex-wrap: wrap; font-size: 22px; }
+  .setup-steps { grid-auto-flow: row; gap: 2px; }
+  .setup-steps li { padding: 4px; justify-content: start; }
+  .setup-steps li span { display: inline; }
+  .plex-signin-box { padding: 8px; }
+  .auth-view .plex-button { padding-inline: 4px; flex-wrap: wrap; }
+  .auth-view .plex-button img { max-width: 100%; }
+  #request-dialog { width: calc(100% - 12px); max-width: none; }
+  #request-form select { padding-inline: 2px; font-size: 14px; }
+  #request-form .dialog-title h2 { font-size: 20px; }
+}

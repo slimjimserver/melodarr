@@ -30,6 +30,21 @@ class LidarrRequestTests(DatabaseTestCase):
     def lidarr_config(self):
         return {"defaults": self.defaults}
 
+    @patch("backend.routes.settings.lidarr.options", return_value={"tags": []})
+    def test_artist_preview_only_includes_monitor_and_search_defaults(self, options):
+        self.register()
+        for overrides, expected in (
+            ({}, {"monitor": "all", "searchForMissingAlbums": True}),
+            ({"monitor": "missing", "searchForMissingAlbums": False},
+             {"monitor": "missing", "searchForMissingAlbums": False}),
+        ):
+            config = {"apiKey": "secret", "defaults": {"tags": [3], **overrides}}
+            with patch("backend.routes.settings.get_service", return_value=config):
+                response = self.client.get("/api/lidarr/options")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.get_json(), {"tags": [], "artistDefaults": expected})
+            options.assert_called_with(config)
+
     def request_history(self):
         with db() as connection:
             return connection.execute(

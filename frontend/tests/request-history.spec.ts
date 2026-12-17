@@ -673,6 +673,7 @@ for (const theme of ["midnight", "warm"]) {
     // Exercise wider system-font metrics on every OS, including Windows where
     // the default wordmark is narrower than Chromium's Linux fallback font.
     await page.addStyleTag({ content: ".brand > span { letter-spacing: .12em; }" });
+    await expect(page.locator("header .brand > span")).toBeVisible();
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(280);
     const brand = await page.locator("header .brand").boundingBox();
     let previousRight = brand!.x + brand!.width;
@@ -689,6 +690,23 @@ for (const theme of ["midnight", "warm"]) {
     }
     await expect(page.getByRole("link", { name: "Melodarr home" })).toBeVisible();
     expect((await page.locator("header .brand img").boundingBox())!.width).toBe(36);
+  });
+
+  test(`mobile header controls fit at 187px reflow in ${theme}`, async ({ page }) => {
+    await page.addInitScript(theme => localStorage.setItem("melodarr-theme", theme), theme);
+    await fixture(page);
+    await page.setViewportSize({ width: 187, height: 406 });
+    const logo = await page.getByRole("link", { name: "Melodarr home" }).locator("img").boundingBox();
+    expect(logo!.x).toBeGreaterThanOrEqual(0);
+    let previousRight = logo!.x + logo!.width;
+    for (const selector of ["#theme-toggle", "#account-menu", "#logout"]) {
+      const bounds = await page.locator(selector).boundingBox();
+      expect(bounds!.width).toBeGreaterThanOrEqual(44);
+      expect(bounds!.height).toBeGreaterThanOrEqual(44);
+      expect(bounds!.x).toBeGreaterThanOrEqual(previousRight);
+      previousRight = bounds!.x + bounds!.width;
+    }
+    expect(previousRight).toBeLessThanOrEqual(187);
   });
 
   test(`header and Requests controls fit at 280px in ${theme} with a bottom safe area`, async ({ page }) => {

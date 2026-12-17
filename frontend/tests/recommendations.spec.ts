@@ -255,9 +255,9 @@ test("album requests use the existing request flow and refresh queues work", asy
   await signIn(page);
   const card = page.locator('[data-item-id="familiar-0"]');
   const sent = page.waitForRequest("**/api/request/release-group");
-  await card.getByRole("button", { name: "Request album" }).click();
+  await card.getByRole("button", { name: "Request album familiar album 1", exact: true }).click();
   expect((await sent).postDataJSON().mbid).toBe("familiar-0");
-  await expect(card.getByRole("button", { name: "Queued", exact: true })).toBeDisabled();
+  await expect(card.getByRole("button", { name: "Queued familiar album 1", exact: true })).toBeDisabled();
   const refresh = page.waitForRequest("**/api/discover/refresh");
   await page.getByRole("button", { name: "Refresh picks" }).click();
   expect((await refresh).method()).toBe("POST");

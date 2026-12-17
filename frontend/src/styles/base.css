@@ -10,6 +10,9 @@
   --foreground-subtle: #554e47;
   --accent: #a8442d;
   --accent-bright: #8d3523;
+  --action-hover: #8d3523;
+  --artwork-sleeve: #ead8c6;
+  --record-label: #b85237;
   --accent-glow: rgba(168, 68, 45, .16);
   --border: rgba(78, 61, 47, .14);
   --border-hover: rgba(78, 61, 47, .27);
@@ -55,10 +58,7 @@ body {
   margin: 0;
   overflow-x: hidden;
   isolation: isolate;
-  background:
-    radial-gradient(circle at 12% 0%, rgba(220, 151, 116, .16), transparent 34rem),
-    radial-gradient(circle at 94% 8%, rgba(128, 117, 176, .12), transparent 30rem),
-    linear-gradient(180deg, var(--background-base), #f1e9df);
+  background: var(--background-base);
   color: var(--foreground);
   font-family: Inter, "Geist Sans", system-ui, sans-serif;
 }

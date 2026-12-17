@@ -64,7 +64,6 @@ export function setupSearch(
       type === "anime" ? "Search anime titles" : `Search ${type}s`,
     );
     searchInput.removeAttribute("maxlength");
-    searchSubmit.textContent = "Search";
     updateSearchSubmitState();
   }
 
@@ -206,15 +205,10 @@ export function setupSearch(
 
   searchType.addEventListener("change", (event) => {
     const type = (event.target as HTMLSelectElement).value;
-    searchRequestVersion += 1;
-    searchAbort?.abort();
-    searchAbort = undefined;
     clearTimeout(searchDebounce);
     searchMusicBrainz.hidden = true;
     applySearchMode(type);
-    if (searchInput.value.trim().length >= 2) {
-      runSearch();
-    }
+    runSearch();
     if (searchTypePointerActive) searchType.blur();
   });
 
@@ -231,8 +225,10 @@ export function setupSearch(
       searchAbort = undefined;
       $("#search-form").classList.remove("searching");
       results.replaceChildren();
+      results.removeAttribute("aria-busy");
       $("#search-message").textContent = "";
       searchMusicBrainz.hidden = true;
+      searchMusicBrainz.disabled = false;
       return;
     }
 
@@ -290,7 +286,8 @@ export function setupSearch(
     clearTimeout(searchDebounce);
     searchMusicBrainz.hidden = true;
     updateSearchSubmitState();
-    searchDebounce = setTimeout(runSearch, searchDebounceMilliseconds);
+    if (searchSubmit.disabled) runSearch();
+    else searchDebounce = setTimeout(runSearch, searchDebounceMilliseconds);
   });
 
   searchMusicBrainz.addEventListener("click", () => runSearch(true));

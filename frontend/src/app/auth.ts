@@ -51,9 +51,11 @@ function updateSessionChrome() {
   document.querySelectorAll<HTMLElement>(".admin-only").forEach((element) => {
     element.hidden = !isAdmin;
   });
+  // Setup guidance is only shown after this administrator's configuration loads.
+  $("#lidarr-setup-tip").hidden = true;
   const status = $("#status");
   status.textContent = `Signed in as ${user.username}${isAdmin ? " · Administrator" : ""}`;
-  status.className = "status ready";
+  status.className = "status";
   const accountMenu = $<HTMLAnchorElement>("#account-menu");
   accountMenu.textContent = user.username.slice(0, 1).toUpperCase();
   accountMenu.href = `/${encodeURIComponent(user.username)}`;
@@ -77,6 +79,8 @@ function showSetupPanel(
   document.querySelectorAll<HTMLElement>("[data-setup-step]").forEach((item) => {
     const itemStep = Number(item.dataset.setupStep);
     item.hidden = localPath && itemStep === 3;
+    if (itemStep === step) item.setAttribute("aria-current", "step");
+    else item.removeAttribute("aria-current");
     item.classList.toggle("active", itemStep === step);
     item.classList.toggle("completed", itemStep < step);
   });
@@ -132,10 +136,10 @@ export async function showAuth({ resetPath = false } = {}) {
       if (window.location.pathname === "/setup" || window.location.pathname === "/register") {
         window.history.replaceState({}, "", "/");
       }
-      $("#auth-title").innerHTML = "Music, for<br><em>your people.</em>";
+      $("#auth-title").textContent = "Sign in";
       $("#auth-intro").textContent = invitationToken
         ? "That invitation is invalid, expired, or already used. Ask an administrator for a new link."
-        : "Sign in to discover and request music.";
+        : "Browse your shared library and request new music.";
       invitationToken = "";
       loginForm.hidden = false;
       plexLoginOption.hidden = !status.plexConfigured;

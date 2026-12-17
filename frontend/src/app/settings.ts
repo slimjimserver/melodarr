@@ -35,6 +35,7 @@ import { startMaintenanceRefresh, stopMaintenanceRefresh } from "./maintenance";
 export { refreshMaintenance, stopMaintenanceRefresh } from "./maintenance";
 
 let lidarrDefaults: LidarrDefaults = {};
+let serviceReadVersion = 0;
 
 let settingsPlexFlowToken = "";
 let settingsPlexServers: PlexServer[] = [];
@@ -60,9 +61,43 @@ function parseLidarrUrl(value: string) {
   }
 }
 
+// Both endpoints report saved settings. Neither probes the remote servers.
+function showServiceConfiguration(lidarr: boolean, plex: boolean) {
+  if (typeof lidarr !== "boolean" || typeof plex !== "boolean") return;
+  const status = $("#status");
+  const labels = [lidarr ? "Lidarr configured" : "Lidarr not configured"];
+  if (plex) labels.push("Plex configured");
+  status.textContent = labels.join(" · ");
+  status.className = lidarr ? "status" : "status warn";
+  $("#lidarr-setup-tip").hidden = lidarr;
+}
+
 export async function refreshSettings(loadLidarrOptions = true) {
-  const settings = await api("/api/settings");
+  const user = currentUser;
+  if (user?.role !== "admin") return;
+  const readVersion = ++serviceReadVersion;
+  const loadError = $("#settings-load-error");
+  let settings: JsonObject;
+  try {
+    settings = await api("/api/settings");
+  } catch {
+    // Loading /settings is separate from authenticating. A transient error
+    // must not trigger the sign-in screen or offer an empty form to save.
+    if (currentUser !== user || readVersion !== serviceReadVersion) return;
+    $("#status").textContent = "Service settings unavailable";
+    $("#status").className = "status warn";
+    loadError.hidden = false;
+    $("#retry-settings").focus();
+    return;
+  }
+  if (currentUser !== user || readVersion !== serviceReadVersion) return;
+  if (!loadError.hidden) {
+    loadError.hidden = true;
+    if (window.location.hash === "#lidarr-settings") focusLidarrHostname();
+    else $("#settings-services").focus();
+  }
   const { lidarr, plex } = settings;
+  showServiceConfiguration(lidarr.configured, plex.configured);
   lidarrDefaults = lidarr.defaults || {};
 
   const melodarr = settings.melodarr || {};
@@ -134,12 +169,12 @@ export async function refreshSettings(loadLidarrOptions = true) {
 
   setServiceState(
     $("#lidarr-state"),
-    lidarr.configured ? `Connected · ${lidarr.url}` : "Not connected",
+    lidarr.configured ? `Configured · ${lidarr.url}` : "Not configured",
     lidarr.configured ? "ready" : "idle",
   );
   setServiceState(
     $("#plex-state"),
-    plex.configured ? `Connected · ${plex.serverName || plex.url}` : "Not connected",
+    plex.configured ? `Configured · ${plex.serverName || plex.url}` : "Not configured",
     plex.configured ? "ready" : "idle",
   );
   $("#connect-plex").firstChild!.textContent = plex.configured
@@ -162,6 +197,7 @@ export async function refreshSettings(loadLidarrOptions = true) {
 
   const form = $<AppForm>("#lidarr-settings");
   form.apiKey.value = "";
+  $("#lidarr-key-hint").hidden = !lidarr.configured;
   if (lidarr.url) {
     const connection = parseLidarrUrl(lidarr.url);
     form.hostname.value = connection.hostname;
@@ -169,36 +205,38 @@ export async function refreshSettings(loadLidarrOptions = true) {
     form.useSsl.checked = connection.useSsl;
     form.externalUrl.value = lidarr.externalUrl || "";
     $("#lidarr-defaults").disabled = false;
-
-    if (loadLidarrOptions) {
-      try {
-        populateLidarrOptions(await api("/api/lidarr/options"));
-      } catch {
-        // A saved configuration may no longer be reachable. The settings form
-        // remains usable so the user can correct it.
-      }
-    }
   }
 
   form.monitor.value = lidarrDefaults.monitor || "all";
   form.monitorNewItems.value = lidarrDefaults.monitorNewItems || "all";
   form.searchForMissingAlbums.checked = lidarrDefaults.searchForMissingAlbums !== false;
 
-  const status = $("#status");
-  status.textContent = lidarr.configured
-    ? `Lidarr connected${plex.configured ? " · Plex connected" : ""}`
-    : "Connect Lidarr in Settings";
-  status.className = `status ${lidarr.configured ? "ready" : "warn"}`;
+  if (lidarr.url && loadLidarrOptions) {
+    try {
+      const options = await api("/api/lidarr/options");
+      if (currentUser !== user || readVersion !== serviceReadVersion) return;
+      populateLidarrOptions(options);
+    } catch {
+      // Leave the form usable so an administrator can correct the configuration.
+      if (currentUser !== user || readVersion !== serviceReadVersion) return;
+      setServiceState($("#lidarr-state"), "Configured · Couldn’t load options", "warning");
+    }
+  }
 }
 
 async function refreshServiceStatus() {
-  const services = await api("/api/health");
-  if (typeof services.lidarr !== "boolean" || typeof services.plex !== "boolean") return;
-  const status = $("#status");
-  status.textContent = services.lidarr
-    ? `Lidarr connected${services.plex ? " · Plex connected" : ""}`
-    : "Connect Lidarr in Settings";
-  status.className = `status ${services.lidarr ? "ready" : "warn"}`;
+  const user = currentUser;
+  const readVersion = ++serviceReadVersion;
+  try {
+    const services = await api("/api/health");
+    if (currentUser !== user || readVersion !== serviceReadVersion) return;
+    showServiceConfiguration(services.lidarr, services.plex);
+  } catch {
+    // A failed configuration read must not turn a valid login into a sign-out.
+    if (currentUser !== user || readVersion !== serviceReadVersion) return;
+    $("#status").textContent = "Service settings unavailable";
+    $("#status").className = "status warn";
+  }
 }
 
 export async function refreshAdminStartupState() {
@@ -259,6 +297,12 @@ async function refreshNotificationSettings() {
   } catch (error) { setMessage($<HTMLElement>("#notification-state"), error.message, true); }
 }
 
+function focusLidarrHostname() {
+  const hostname = $<HTMLInputElement>('#lidarr-settings [name="hostname"]');
+  hostname.focus({ preventScroll: true });
+  hostname.scrollIntoView({ block: "center" });
+}
+
 export function showSettingsPage(page: SettingsPage, updateHistory = true) {
   if (currentUser?.role !== "admin") {
     stopMaintenanceRefresh();
@@ -290,12 +334,24 @@ export function showSettingsPage(page: SettingsPage, updateHistory = true) {
     window.history.pushState({ view: "settings", settings: page }, "", path);
     resetPageScroll();
   }
-  if (currentTab && window.matchMedia("(max-width: 700px)").matches) {
+  if (page === "services" && window.location.hash === "#lidarr-settings") {
+    focusLidarrHostname();
+  } else if (currentTab && window.matchMedia("(max-width: 700px)").matches) {
     window.requestAnimationFrame(() => currentTab?.scrollIntoView({ block: "nearest", inline: "center" }));
   }
 }
 
 export function setupMelodarrSettings() {
+  const retry = $<HTMLButtonElement>("#retry-settings");
+  retry.addEventListener("click", async () => {
+    retry.disabled = true;
+    try {
+      await refreshSettings();
+    } finally {
+      retry.disabled = false;
+      if (!$("#settings-load-error").hidden) retry.focus();
+    }
+  });
   const form = $<MelodarrSettingsForm>("#melodarr-settings");
   const saveButton = requiredDescendant<HTMLButtonElement>(form, 'button[type="submit"]');
   const copyButton = $<HTMLButtonElement>("#copy-melodarr-api-key");
@@ -592,6 +648,8 @@ export function setupPlexSettings() {
   });
 
   saveButton.addEventListener("click", async () => {
+    const owner = currentUser;
+    if (owner?.role !== "admin") return;
     const selectedIds = selectedOptionPickerValues("#plex-library-sections");
     if (!selectedIds.length) {
       setMessage(message, "Select at least one Plex music library.", true);
@@ -609,6 +667,7 @@ export function setupPlexSettings() {
           librarySectionIds: selectedIds,
         }),
       });
+      if (currentUser !== owner) return;
       setCurrentUser(user);
       $("#plex-settings-config").hidden = true;
       setMessage(message, "Connected to Plex; full music-library scan queued.");

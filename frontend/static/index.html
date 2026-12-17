@@ -29,7 +29,7 @@
       <a class="nav-link" href="/rooms" data-view="rooms">Rooms</a>
       <a class="nav-link admin-only" href="/settings" data-view="settings">Settings</a>
     </nav>
-    <div id="status" class="status" role="status" aria-live="polite">Checking services…</div>
+    <div id="status" class="status" role="status" aria-live="polite"></div>
     <button id="theme-toggle" class="theme-toggle" type="button">
       <span class="theme-icon" aria-hidden="true">
         <svg viewBox="0 0 24 24" focusable="false">
@@ -50,11 +50,13 @@
 
   <section id="auth" class="auth-view">
     <div id="auth-card" class="auth-card">
-      <p class="eyebrow">MELODARR</p>
-      <h1 id="auth-title">Music, for<br><em>your people.</em></h1>
-      <p id="auth-intro" class="intro">Getting your music space ready…</p>
+      <div class="setup-brand">
+        <img src="/icons/melodarr.svg" alt="" width="48" height="48">
+        <span>Melodarr</span>
+      </div>
+      <h1 id="auth-title">Sign in</h1>
+      <p id="auth-intro" class="intro">Loading sign-in options…</p>
       <form id="login-form" class="auth-form" hidden>
-        <h2>Sign in</h2>
         <label>Username<input name="username" autocomplete="username" required></label>
         <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
         <label class="checkbox auth-checkbox"><input name="remember" type="checkbox"> Remember me for 30 days</label>
@@ -71,7 +73,7 @@
       <div id="plex-login-option" class="plex-login-option" hidden>
         <span>or</span>
         <button id="plex-login" class="plex-button" type="button">
-          Sign in with <img src="/icons/plex.svg" alt="Plex">
+          <img src="/icons/plex.svg" alt=""> Sign in with Plex
         </button>
         <p class="form-message" aria-live="polite"></p>
       </div>
@@ -83,21 +85,26 @@
         <span>melodarr</span>
       </div>
       <ol class="setup-steps" aria-label="Setup progress">
-        <li class="active" data-setup-step="1"><span>1</span><strong>Media server</strong></li>
+        <li class="active" data-setup-step="1"><span>1</span><strong>Get started</strong></li>
         <li data-setup-step="2"><span>2</span><strong>Sign in</strong></li>
         <li data-setup-step="3"><span>3</span><strong>Configure Plex</strong></li>
       </ol>
 
       <section id="setup-choice" class="setup-panel">
-        <p class="eyebrow">WELCOME TO MELODARR</p>
-        <h1>Choose your<br><em>media server.</em></h1>
-        <p class="intro">Connect your music library now, or create a local administrator and add Plex later.</p>
-        <div class="server-choice">
-          <img src="/icons/plex.svg" alt="Plex" width="112" height="40">
-          <p>Use your Plex account to securely discover a server you own.</p>
-          <button id="setup-choose-plex" class="plex-button" type="button">Configure Plex</button>
+        <h1>Set up your library</h1>
+        <p class="intro">Choose how you’ll sign in as the first administrator.</p>
+        <div class="setup-choices">
+          <div class="server-choice">
+            <p id="setup-plex-hint">Sign in with the Plex account that owns your music server.</p>
+            <button id="setup-choose-plex" class="plex-button" type="button" aria-describedby="setup-plex-hint">
+              <img src="/icons/plex.svg" alt=""> Connect Plex
+            </button>
+          </div>
+          <div class="server-choice">
+            <p id="setup-local-hint">Finish in one step with a username and password. You can connect Plex later in Settings.</p>
+            <button id="setup-skip-plex" class="outline" type="button" aria-describedby="setup-local-hint">Create local administrator</button>
+          </div>
         </div>
-        <button id="setup-skip-plex" class="outline setup-skip" type="button">Skip for now</button>
       </section>
 
       <section id="setup-plex-login" class="setup-panel" hidden>
@@ -106,7 +113,7 @@
         <p class="setup-copy">Plex will open in a secure window. Use the account that owns the server you want Melodarr to scan.</p>
         <div class="plex-signin-box">
           <button id="setup-plex-login-button" class="plex-button" type="button">
-            Sign in with <img src="/icons/plex.svg" alt="Plex">
+            <img src="/icons/plex.svg" alt=""> Sign in with Plex
           </button>
         </div>
         <p class="form-message" aria-live="polite"></p>
@@ -114,9 +121,8 @@
       </section>
 
       <section id="setup-local-account" class="setup-panel" hidden>
-        <p class="eyebrow">LOCAL ADMINISTRATOR</p>
         <h2>Create your owner account</h2>
-        <p class="setup-copy">You can connect Plex later from Settings. Plex integration will still require signing in with a server-owner account.</p>
+        <p class="setup-copy">Choose a username with at least 3 characters and a password with at least 12.</p>
         <form id="setup-local-form" class="auth-form">
           <label>Username<input name="username" autocomplete="username" minlength="3" maxlength="32" required></label>
           <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
@@ -157,7 +163,7 @@
     </section>
     <section id="discover" class="view active">
       <div class="discover-toolbar">
-        <p class="eyebrow">FIND YOUR NEXT FAVORITE</p>
+        <h1>Discover</h1>
         <div class="discover-tools">
           <a id="open-following" href="/discover/following">Following</a>
           <button id="customize-discover" type="button" aria-haspopup="dialog" disabled>
@@ -166,9 +172,8 @@
           </button>
         </div>
       </div>
-      <h1>What do you want<br>to hear <em>next?</em></h1>
-      <p class="intro">Explore MusicBrainz directly or discover recommendations shaped around your requests and listening.</p>
-      <form id="search-form" class="search">
+      <p id="lidarr-setup-tip" hidden><a href="/settings#lidarr-settings">Set up Lidarr</a> to enable music requests.</p>
+      <form id="search-form" class="search" role="search">
         <select id="search-type" aria-label="Search type">
           <option value="artist">Artists</option>
           <option value="album">Albums</option>
@@ -176,7 +181,10 @@
           <option value="anime">Anime</option>
         </select>
         <input id="search-input" autocomplete="off" placeholder="Search artists…" aria-label="Search artists">
-        <button id="search-submit" type="submit">Search</button>
+        <button id="search-submit" type="submit" aria-label="Search">
+          <svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/></svg>
+          <span>Search</span>
+        </button>
       </form>
       <p id="search-message" class="message" aria-live="polite" aria-atomic="true"></p>
       <div id="results" class="results" aria-label="Search results"></div>
@@ -205,7 +213,7 @@
       <div data-section="recent"></div>
       <section class="recommendations" aria-labelledby="recommendations-title" data-section="recommendations">
         <div class="recommendations-heading">
-          <div><p class="eyebrow">YOUR NEXT FAVORITE</p><h2 id="recommendations-title">Recommended for you</h2></div>
+          <h2 id="recommendations-title">Recommended for you</h2>
           <button id="load-recommendations" class="outline" type="button">Refresh picks</button>
         </div>
         <p id="recommendations-message" class="message" aria-live="polite">Your requests and listening help us find your next favorite. Tell us what catches your ear.</p>
@@ -262,7 +270,7 @@
 
     <section id="settings" class="view settings-view">
       <div class="settings-hero">
-        <div><p class="eyebrow">SETTINGS</p><h1>Your music,<br><em>connected.</em></h1></div>
+        <h1>Settings</h1>
         <p>Configure services, request defaults, user access, and delivery preferences. Credentials are stored in this app’s local settings file.</p>
       </div>
 
@@ -275,6 +283,10 @@
       </div>
 
       <div id="settings-services" class="settings-stack settings-panel" role="tabpanel" aria-labelledby="settings-tab-services" tabindex="0">
+        <div id="settings-load-error" hidden>
+          <p role="alert" class="message error">Couldn’t load service settings. Try again to see the saved values.</p>
+          <button type="button" class="outline" id="retry-settings">Retry loading settings</button>
+        </div>
         <section class="settings-section melodarr-settings-section">
           <div class="service-intro"><img class="service-icon" src="/icons/melodarr.svg" width="42" height="42" loading="lazy" decoding="async" alt="Melodarr"><div><h2>Melodarr</h2><p>Configure this instance and its API credentials.</p></div><a id="melodarr-version" class="service-state">Loading…</a></div>
           <form id="melodarr-settings" class="service-card">
@@ -300,7 +312,7 @@
         </section>
 
         <section class="settings-section">
-          <div class="service-intro"><img class="service-icon" src="/icons/plex.svg" width="42" height="42" loading="lazy" decoding="async" alt="Plex"><div><h2>Plex library</h2><p>Detect artists you already own and open them directly in Plex.</p></div><span id="plex-state" class="service-state">Not connected</span></div>
+          <div class="service-intro"><img class="service-icon" src="/icons/plex.svg" width="42" height="42" loading="lazy" decoding="async" alt="Plex"><div><h2>Plex library</h2><p>Detect artists you already own and open them directly in Plex.</p></div><span id="plex-state" class="service-state">Loading…</span></div>
           <div id="plex-settings" class="service-card plex-connect-card">
             <div class="plex-connect-intro">
               <div>
@@ -363,13 +375,13 @@
         </section>
 
         <section class="settings-section">
-          <div class="service-intro"><img class="service-icon" src="/icons/lidarr.svg" width="42" height="42" loading="lazy" decoding="async" alt="Lidarr"><div><h2>Lidarr</h2><p>Where approved artist requests are added and monitored.</p></div><span id="lidarr-state" class="service-state">Not connected</span></div>
+          <div class="service-intro"><img class="service-icon" src="/icons/lidarr.svg" width="42" height="42" loading="lazy" decoding="async" alt="Lidarr"><div><h2>Lidarr</h2><p>Where approved artist requests are added and monitored.</p></div><span id="lidarr-state" class="service-state">Loading…</span></div>
           <form id="lidarr-settings" class="service-card lidarr-card">
           <div class="settings-fields">
             <label>Hostname or IP Address<input name="hostname" placeholder="lidarr" required></label>
             <label>Port<input name="port" inputmode="numeric" placeholder="8686" required></label>
             <label class="checkbox">Use SSL<input name="useSsl" type="checkbox"></label>
-            <label>API key<input name="apiKey" type="password" placeholder="Lidarr API key (leave blank to keep saved key)"></label>
+            <label>API key<input name="apiKey" type="password" autocomplete="off" aria-describedby="lidarr-key-hint"><small id="lidarr-key-hint" hidden>Leave blank to keep the saved key.</small></label>
             <label class="wide-field">External URL<small>Used for clickable Lidarr links when the server address is not reachable by browsers outside your network.</small><input name="externalUrl" type="url" placeholder="https://lidarr.example.com"></label>
           </div>
           <div class="form-actions"><p class="form-message"></p><button type="button" id="test-lidarr" class="secondary-action">Test connection</button></div>
@@ -621,28 +633,43 @@
       </div>
     </section>
   </main>
-  <dialog id="request-dialog">
+  <dialog id="request-dialog" aria-labelledby="request-heading dialog-artist" aria-describedby="request-copy">
     <form id="request-form">
       <div class="dialog-title">
         <div>
-          <p class="eyebrow">ADD TO LIDARR</p>
+          <p id="request-heading" class="eyebrow">Add to Lidarr</p>
           <h2 id="dialog-artist">Artist</h2>
         </div>
         <button type="button" class="close-dialog" aria-label="Close">×</button>
       </div>
-      <p class="dialog-copy">This artist will be added using your Lidarr request defaults.</p>
+      <p id="request-copy" class="dialog-copy" aria-live="polite"></p>
       <details>
         <summary>Advanced options</summary>
         <div class="settings-fields">
-          <label>Root Folder<select id="request-root-folder"></select></label>
-          <label>Tags<select id="request-tags" multiple></select></label>
+          <label>Root folder<select id="request-root-folder"></select></label>
+          <label>Search for missing albums
+            <select id="request-search">
+              <option value="">Use server default</option>
+              <option value="true">Yes</option>
+              <option value="false">No</option>
+            </select>
+          </label>
+          <label class="wide-field">Tags
+            <select id="request-tag-mode">
+              <option value="">Use server default</option>
+              <option value="none">No tags</option>
+              <option value="custom">Choose tags</option>
+            </select>
+          </label>
+          <label id="request-tag-list" class="wide-field" hidden>Choose one or more tags
+            <select id="request-tags" multiple required disabled></select>
+          </label>
         </div>
-        <label class="checkbox"><input id="request-search" type="checkbox"> Search automatically (override default)</label>
       </details>
-      <p id="request-message" class="message"></p>
+      <p id="request-message" class="message error" role="alert" tabindex="-1"></p>
       <div class="dialog-actions">
         <button type="button" class="close-dialog">Cancel</button>
-        <button>Add artist</button>
+        <button type="submit">Add artist</button>
       </div>
     </form>
   </dialog>

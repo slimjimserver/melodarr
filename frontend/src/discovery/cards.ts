@@ -61,6 +61,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
     requestButton.className = "request";
     requestButton.type = "button";
     requestButton.textContent = "Request";
+    requestButton.setAttribute("aria-label", `Request ${artistDisplayName(artist)}`);
     requestButton.addEventListener("click", (event) => {
       event.stopPropagation();
       openRequestDialog(artist, $("#search-message"));
@@ -108,6 +109,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
     return card;
   }
 
+  let followedCardId = 0;
   function followedReleaseCard(group: FollowedRelease) {
     const card = document.createElement("article");
     card.className = "recommendation-card followed-release-card";
@@ -147,6 +149,8 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
       const button = document.createElement("button");
       button.type = "button";
       button.className = "outline followed-release-action";
+      title.id = `followed-release-title-${++followedCardId}`;
+      button.setAttribute("aria-describedby", title.id);
       button.textContent = group.availability === "partial" ? "Request missing tracks" : "Request";
       button.addEventListener("click", () => requestReleaseGroup({ id: group.id, button }));
       card.append(button);

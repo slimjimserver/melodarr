@@ -1,6 +1,16 @@
 dialog { width: min(650px, calc(100% - 28px)); max-height: min(88vh, 760px); border: 1px solid var(--border-hover); border-radius: var(--radius-panel); background: var(--surface-solid); color: var(--foreground); padding: 0; box-shadow: var(--shadow-dialog); }
 dialog::backdrop { background: rgba(48, 39, 32, .52); }
-#request-form { padding: 27px; }
+#request-dialog { scroll-padding-block: 10px; }
+#request-form { --inset: clamp(14px, 5vw, 24px); padding: var(--inset); overflow-wrap: anywhere; }
+#request-form .settings-fields { grid-template-columns: repeat(auto-fit, minmax(min(230px, 100%), 1fr)); align-items: end; }
+#request-form :is(label, select) { min-width: 0; width: 100%; }
+#request-form summary { min-height: var(--control-height); align-content: center; margin-bottom: 0; }
+#request-form details[open] summary { margin-bottom: 12px; }
+#request-form details { padding-top: 8px; }
+#request-tags { height: 8rem; }
+#request-message:empty { margin: 0; min-height: 0; }
+#request-heading { margin-bottom: 8px; font-size: 14px; font-weight: 600; letter-spacing: normal; }
+#dialog-artist { font-size: clamp(20px, 7vw, 30px); }
 .account-view { max-width: 920px; }
 .account-heading { margin-bottom: 38px; }
 .account-heading .eyebrow { margin-bottom: 12px; }
@@ -115,11 +125,11 @@ dialog::backdrop { background: rgba(48, 39, 32, .52); }
 .dialog-title { display: flex; justify-content: space-between; }
 .dialog-title h2 { margin: 0; font-size: 30px; letter-spacing: -.04em; }
 .close-dialog { border: 0; background: transparent; color: var(--foreground-muted); cursor: pointer; font-size: 13px; font-weight: 600; }
-.dialog-title .close-dialog { display: grid; width: 44px; height: 44px; place-items: center; margin: -10px -10px 0 0; font-size: 28px; line-height: 1; }
+.dialog-title .close-dialog { display: grid; flex: none; width: 44px; height: 44px; place-items: center; margin: -10px -10px 0 0; font-size: 28px; line-height: 1; }
 .dialog-copy { margin: 11px 0 20px; color: var(--foreground-muted); }
 details { border-top: 1px solid var(--border); padding-top: 17px; }
 details summary { margin-bottom: 17px; color: var(--accent-bright); cursor: pointer; font-weight: 600; }
-.dialog-actions { display: flex; justify-content: flex-end; gap: 10px; margin: 22px -27px -27px; border-top: 1px solid var(--border); padding: 17px 27px; }
+.dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin: 16px calc(-1 * var(--inset)) calc(-1 * var(--inset)); border-top: 1px solid var(--border); padding: 16px var(--inset); }
 .dialog-actions button { min-height: 44px; padding: 0 16px; }
 
 #back-to-top { position: fixed; right: 24px; bottom: calc(24px + var(--bottom-ui-offset)); z-index: 10; min-width: 44px; min-height: 44px; border: 1px solid var(--border-hover); border-radius: 999px; background: rgba(255, 250, 243, .96); color: var(--foreground); cursor: pointer; visibility: hidden; opacity: 0; padding: 12px 15px; pointer-events: none; transform: translateY(10px); box-shadow: 0 6px 18px rgba(68, 50, 38, .12); transition: opacity .2s var(--ease-out), transform .2s var(--ease-out); font-size: 13px; font-weight: 600; }

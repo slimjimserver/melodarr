@@ -146,6 +146,8 @@ export function createRecommendations(
     return details;
   }
 
+  let nextCardId = 0;
+
   function createRecommendationCarouselCard(
     item: Recommendation,
     kind: "artist" | "release-group",
@@ -190,10 +192,16 @@ export function createRecommendations(
     const info = document.createElement("div");
     info.className = "recommendation-info";
     const title = document.createElement("strong");
+    title.id = `recommendation-title-${++nextCardId}`;
     title.textContent = item.name;
     const subtitle = document.createElement("span");
     subtitle.textContent = kind === "artist" ? (item.type || "Artist") : [item.artist, item.type].filter(Boolean).join(" · ");
     info.append(title, subtitle);
+    // Include the visible action so a change such as Request → Queued is announced too.
+    function labelAction(button: HTMLButtonElement, action: string) {
+      button.id = `${title.id}-${action}`;
+      button.setAttribute("aria-labelledby", `${button.id} ${title.id}`);
+    }
     const detailKind = kind === "artist" ? "artist" : "release-group";
     const openLink = document.createElement("a");
     openLink.className = "recommendation-open";
@@ -213,6 +221,7 @@ export function createRecommendations(
     addDetailPrefetch(openLink, detailKind, item.id);
     card.append(openLink);
     const requestButton = document.createElement("button");
+    labelAction(requestButton, "request");
     requestButton.className = "recommendation-request";
     requestButton.type = "button";
     if (kind === "artist" && item.availableInLidarr) {
@@ -233,6 +242,7 @@ export function createRecommendations(
       const actions = document.createElement("div");
       actions.className = "recommendation-actions";
       const more = document.createElement("button");
+      labelAction(more, "more");
       more.type = "button";
       const feedbackKey = `${kind}:${item.id}`;
       let liked = (recommendationFeedback.get(feedbackKey) ?? item.feedback) === "more";
@@ -258,6 +268,7 @@ export function createRecommendations(
         }
       });
       const dismiss = document.createElement("button");
+      labelAction(dismiss, "dismiss");
       dismiss.type = "button";
       dismiss.textContent = "Not interested";
       dismiss.addEventListener("click", async () => {
@@ -730,7 +741,7 @@ export function createRecommendations(
         if (data.popularChart) results.append(popularAlbumSection(data));
         if (!sections.length && !data.popularAlbums?.length
             && !Object.values(data.popularAlbumsByCountry || {}).some((albums) => Array.isArray(albums) && albums.length)) {
-          message.textContent = "No new picks yet. Request an artist or album to start shaping your recommendations, or link your listening history." + retryNotice;
+          message.textContent = "No new picks yet. Link your listening history to get personalized recommendations." + retryNotice;
         }
         if (["partial", "unavailable"].includes(data.catalogStatus || "")) message.textContent += " Some familiar-artist albums couldn’t be checked; we’ll retry shortly.";
         if (data.requestStatus === "unavailable") message.textContent += " Request-based suggestions are temporarily unavailable; we’ll retry shortly.";

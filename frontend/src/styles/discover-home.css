@@ -4,8 +4,14 @@
   flex-wrap: wrap;
   gap: 8px 14px;
 }
-.discover-toolbar { justify-content: space-between; margin-bottom: 14px; }
-.discover-toolbar .eyebrow { margin: 0; }
+main:has(> #discover.active) {
+  max-width: calc(1400px + 56px);
+  padding-top: clamp(16px, 3vw, 40px);
+}
+.discover-toolbar { justify-content: space-between; margin-bottom: 16px; }
+.discover-toolbar h1 { font-size: clamp(26px, 3.2vw, 40px); line-height: 1.15; letter-spacing: -.04em; }
+#lidarr-setup-tip { margin: 0 0 16px; line-height: 1.5; color: var(--foreground-muted); }
+#lidarr-setup-tip a { color: var(--accent-bright); font-weight: 600; text-underline-offset: 3px; }
 .discover-tools { gap: 6px; }
 .discover-tools a, .discover-tools button, .hide-recommendation, .discover-shelf .followed-heading a {
   display: inline-flex;
@@ -59,13 +65,30 @@
 .recording-status[data-state="ready"] { color: var(--success); }
 .recording-status[data-state="downloading"] { color: var(--accent-bright); }
 @media (max-width: 540px) {
-  .discover-toolbar .eyebrow { display: none; }
-  .discover-tools { width: 100%; justify-content: space-between; }
-  .discover-tools a { margin-left: -9px; }
-  .discover-tools :is(a,button) { min-height: 44px; padding-inline: 9px; }
+  .discover-toolbar { gap: 4px; margin-bottom: 12px; }
+  .discover-tools { gap: 2px; }
+  .discover-tools :is(a,button) { min-height: 44px; padding-inline: 7px; }
+  .discover-tools button { gap: 4px; }
+  #results .artist-card { gap: 10px; align-items: center; padding: 12px; }
+  #results .artist-card > :is(.request,.card-service-icons) { margin-left: 0; }
+  #results .card-open { flex-basis: min(165px, 100%); gap: 10px; }
+  #results .artist-card > .request { margin-inline-start: auto; }
   .artist-card:has([data-recording]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
   [data-recording] { margin-left: 59px; }
   [data-recording] .request { min-height: 44px; }
   .section-option button { width: 42px; height: 44px; }
   .layout-actions button { padding-inline: 8px; font-size: 13px; }
+}
+@media (max-width: 355px) {
+  .discover-tools button svg { display: none; }
+  #results .artist-card { padding-inline: 10px; gap: 8px; }
+  #results .card-open { gap: 8px; }
+  #results .artist-card > .request { padding-inline: 10px; }
+}
+@media (max-width: 299px) {
+  .section-option { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .section-option label { grid-column: 1 / -1; }
+  #discover-layout { padding: 12px; overflow-wrap: anywhere; }
+  #results .artist-card > .request { width: 100%; }
+  [data-recording] { margin-left: 0; }
 }

@@ -2,6 +2,7 @@ import type { AnimeThemeLink, AppView } from "./types";
 import {
   $,
   isMobileDevice,
+  isPlainPrimaryClick,
   mobilePlexDestination,
   requiredDescendant,
   resetPageScroll,
@@ -34,6 +35,7 @@ import {
 import { setupSearch } from "./discovery/search";
 import { createRecommendations } from "./discovery/recommendations";
 import { createArtistPage } from "./discovery/artist";
+import { createArtistRequestDialog } from "./discovery/artist-request";
 import { createAnimePages, releaseAnimeRequestContext } from "./discovery/anime";
 import { createArtistFollows } from "./followed-artists";
 import { createFollowing } from "./following";
@@ -65,8 +67,6 @@ export function setupDiscovery(session: DiscoverySession) {
   let loadedDetail: LoadedDetail | undefined;
   const detailHistory: DetailReference[] = [];
   let detailOrigin: DetailOrigin = { view: "discover", scrollY: 0 };
-  let requestedArtist: ArtistIdentity | undefined;
-  let requestedArtistAction: DetailActionContext | undefined;
   let lidarrExternalUrl: string | undefined;
   let lidarrExternalUrlRequest: Promise<string> | undefined;
   let lidarrExternalUrlVersion = 0;
@@ -91,7 +91,12 @@ export function setupDiscovery(session: DiscoverySession) {
     captureDetailActionContext,
     isCurrentDetailAction,
   };
-  const actions = { showDetail, addDetailPrefetch, openRequestDialog, requestReleaseGroup };
+  const artistRequest = createArtistRequestDialog(client, view, artistId => {
+    if (currentDetail?.kind === "artist" && currentDetail.id === artistId && loadedDetail?.kind === "artist") {
+      startDetailAvailability(loadedDetail, 0);
+    }
+  });
+  const actions = { showDetail, addDetailPrefetch, openRequestDialog: artistRequest.openRequestDialog, requestReleaseGroup };
   const cards = createCards(actions, getLidarrExternalUrl);
   const { createCard, followedReleaseCard } = cards;
   const home = createDiscoverHome(session, followedReleaseCard, syncSections);
@@ -200,8 +205,7 @@ export function setupDiscovery(session: DiscoverySession) {
 
   function invalidateDetailNavigation() {
     detailNavigationGeneration += 1;
-    requestedArtist = undefined;
-    requestedArtistAction = undefined;
+    artistRequest.reset();
   }
 
   function showView(id: AppView) {
@@ -479,6 +483,18 @@ export function setupDiscovery(session: DiscoverySession) {
     }
   }
 
+  // Capture the actual result before its click handler switches views. Touch
+  // may not focus the link, and several track matches can share an album URL.
+  let resultSerial = 0;
+  let openingResultId: string | undefined;
+  $("#results").addEventListener("click", event => {
+    if (!isPlainPrimaryClick(event) || !(event.target instanceof Element)) return;
+    const link = event.target.closest("a.card-open");
+    if (!link) return;
+    link.id ||= `search-result-${++resultSerial}`;
+    openingResultId = link.id;
+  }, { capture: true });
+
   function showDetail(kind: DetailKind, id: string, addToHistory = true, updateHistory = true) {
     invalidateDetailNavigation();
     stopArtistRevalidation();
@@ -493,7 +509,9 @@ export function setupDiscovery(session: DiscoverySession) {
       detailOrigin = {
         view: activeView === "library" || activeView === "following" ? activeView : "discover",
         scrollY: window.scrollY,
+        searchResultId: openingResultId,
       };
+      openingResultId = undefined;
     }
     currentDetail = { kind, id };
     const generation = detailSessionGeneration;
@@ -640,33 +658,6 @@ export function setupDiscovery(session: DiscoverySession) {
       plexLinks.plexampUrl,
     );
     return meta;
-  }
-
-  function fillRequestSelect<T>(select: HTMLSelectElement, options: T[], labelKey: keyof T, valueKey: keyof T) {
-    select.replaceChildren();
-    options.forEach((option) => select.add(new Option(String(option[labelKey]), String(option[valueKey]))));
-  }
-
-  async function openRequestDialog(artist: ArtistIdentity, messageElement: Element = $("#detail-message")) {
-    const action = captureDetailActionContext();
-    requestedArtist = artist;
-    requestedArtistAction = action;
-    $("#dialog-artist").textContent = artist.name;
-    $("#request-message").textContent = "";
-
-    try {
-      const options = await getJson<{
-        rootFolders: { path: string }[];
-        tags: { id: number; label: string }[];
-      }>("/api/lidarr/options", 30_000, detailSessionAbort.signal);
-      if (!isCurrentDetailAction(action)) return;
-      fillRequestSelect($("#request-root-folder"), options.rootFolders, "path", "path");
-      fillRequestSelect($("#request-tags"), options.tags, "label", "id");
-      $("#request-dialog").showModal();
-    } catch (error) {
-      if (!isCurrentDetailAction(action) || error.name === "AbortError") return;
-      messageElement.textContent = error.message;
-    }
   }
 
   async function requestReleaseGroup(releaseGroup: {
@@ -825,7 +816,7 @@ export function setupDiscovery(session: DiscoverySession) {
         requestButton.title = "This artist is already in Lidarr";
       } else {
         requestButton.textContent = "Add artist to Lidarr";
-        requestButton.addEventListener("click", () => openRequestDialog(data));
+        requestButton.addEventListener("click", () => artistRequest.openRequestDialog(data));
       }
       const refreshButton = document.createElement("button");
       refreshButton.className = "secondary-action refresh-discography";
@@ -913,7 +904,7 @@ export function setupDiscovery(session: DiscoverySession) {
       } else {
         requestButton.textContent = data.availableInLidarr
           ? "Search missing"
-          : "Request release group";
+          : data.type === "Album" ? "Request album" : "Request release group";
         requestButton.addEventListener("click", () => requestReleaseGroup({
           id: data.id,
           button: requestButton,
@@ -1011,6 +1002,18 @@ export function setupDiscovery(session: DiscoverySession) {
     invalidateAuthenticatedDetailState();
   });
 
+  function restoreOrigin(origin: DetailOrigin) {
+    window.requestAnimationFrame(() => {
+      if (!session.active || !$(`#${origin.view}`).classList.contains("active")) return;
+      if (origin.searchResultId) {
+        const link = document.getElementById(origin.searchResultId);
+        if (!link?.matches("#results a.card-open")) return;
+        link.focus({ preventScroll: true });
+      }
+      window.scrollTo({ top: origin.scrollY, left: 0, behavior: "auto" });
+    });
+  }
+
   $("#back-to-search").addEventListener("click", () => {
     const previous = detailHistory.pop();
     if (previous) {
@@ -1032,9 +1035,7 @@ export function setupDiscovery(session: DiscoverySession) {
         "",
         origin.view === "following" ? "/discover/following" : origin.view === "library" ? "/library" : "/",
       );
-      window.requestAnimationFrame(() => {
-        window.scrollTo({ top: origin.scrollY, left: 0, behavior: "auto" });
-      });
+      restoreOrigin(origin);
     }
   });
 
@@ -1063,7 +1064,7 @@ export function setupDiscovery(session: DiscoverySession) {
     const stateOrigin = window.history.state?.detailOrigin as DetailOrigin | undefined;
     detailOrigin = stateOrigin?.view === "library" || stateOrigin?.view === "following"
       ? { view: stateOrigin.view, scrollY: Number(stateOrigin.scrollY) || 0 }
-      : { view: "discover", scrollY: Number(stateOrigin?.scrollY) || 0 };
+      : { view: "discover", scrollY: Number(stateOrigin?.scrollY) || 0, searchResultId: stateOrigin?.searchResultId };
     const stateHistory = window.history.state?.detailHistory;
     detailHistory.length = 0;
     if (Array.isArray(stateHistory)) {
@@ -1082,6 +1083,9 @@ export function setupDiscovery(session: DiscoverySession) {
 
   window.addEventListener("popstate", () => {
     if (session.active && showDetailFromLocation()) return;
+    if (currentDetail && detailOrigin.searchResultId && $("#discover").classList.contains("active")) {
+      restoreOrigin(detailOrigin);
+    }
     invalidateDetailNavigation();
     currentDetail = null;
     loadedDetail = undefined;
@@ -1105,43 +1109,4 @@ export function setupDiscovery(session: DiscoverySession) {
     backToTop.classList.toggle("visible", window.scrollY > 400);
   }, { passive: true });
 
-  document.querySelectorAll(".close-dialog").forEach((button) => {
-    button.addEventListener("click", () => $("#request-dialog").close());
-  });
-
-  $("#request-form").addEventListener("submit", async (event) => {
-    event.preventDefault();
-    const advanced = $("#request-dialog details");
-    const artist = requestedArtist;
-    if (!artist) return;
-    const action = requestedArtistAction || captureDetailActionContext();
-    const body: {
-      mbid: string;
-      rootFolderPath?: string;
-      tags?: number[];
-      searchForMissingAlbums?: boolean;
-    } = { mbid: artist.id };
-    if (advanced.open) {
-      body.rootFolderPath = $("#request-root-folder").value;
-      body.tags = [...$("#request-tags").selectedOptions].map((option) => Number(option.value));
-      body.searchForMissingAlbums = $("#request-search").checked;
-    }
-
-    try {
-      const result = await postJson<{ message: string }>("/api/request", body, detailSessionAbort.signal);
-      if (!isCurrentDetailAction(action)) return;
-      $("#request-dialog").close();
-      showToast(result.message);
-      if (
-        currentDetail?.kind === "artist"
-        && currentDetail.id === artist.id
-        && loadedDetail?.kind === "artist"
-      ) {
-        startDetailAvailability(loadedDetail, 0);
-      }
-    } catch (error) {
-      if (!isCurrentDetailAction(action) || error.name === "AbortError") return;
-      $("#request-message").textContent = error.message;
-    }
-  });
 }

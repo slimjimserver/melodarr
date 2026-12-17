@@ -18,7 +18,11 @@ export type DetailActionContext = {
   navigationGeneration: number;
   detail?: DetailReference;
 };
-export type DetailOrigin = { view: "discover" | "following" | "library"; scrollY: number };
+export type DetailOrigin = {
+  view: "discover" | "following" | "library";
+  scrollY: number;
+  searchResultId?: string;
+};
 
 // Asynchronous views read the active detail and its abort signal at use time.
 // The entry point owns session boundaries and navigation history.

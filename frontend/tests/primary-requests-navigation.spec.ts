@@ -28,7 +28,7 @@ test("iPad mini keeps navigation between the logo and right-aligned account cont
   await page.route("**/api/health", route => route.fulfill({ json: { lidarr: true, plex: true } }));
   await page.setViewportSize({ width: 744, height: 1133 });
   await page.goto("/");
-  await expect(page.locator("#status")).toContainText("Plex connected");
+  await expect(page.locator("#status")).toContainText("Plex configured");
   const header = page.locator("header");
   for (const [width, height] of [[744, 1133], [1133, 744], [768, 1024], [1024, 768]]) {
     await page.setViewportSize({ width, height });

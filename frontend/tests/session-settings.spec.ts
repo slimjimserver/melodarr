@@ -19,7 +19,7 @@ for (const firstAccount of [true, false]) {
     await page.goto(firstAccount ? "/" : "/?invite=one-time-token");
     if (firstAccount) {
       await expect(page).toHaveURL(/\/setup$/);
-      await page.getByRole("button", { name: "Skip for now" }).click();
+      await page.getByRole("button", { name: "Create local administrator" }).click();
     } else {
       await expect(page.getByRole("heading", { name: "Create invited account" })).toBeVisible();
     }
@@ -66,7 +66,9 @@ test("closing the Plex login popup lets the user try again", async ({ page }) =>
   } }));
   await page.route("**/api/auth/plex/poll", route => route.fulfill({ json: { pending: true } }));
   await page.goto("/");
-  const button = page.locator("#plex-login");
+  await expect(page.locator("#auth-intro")).toContainText("shared library");
+  const button = page.getByRole("button", { name: "Sign in with Plex" });
+  await expect(button).toHaveText("Sign in with Plex");
   const popup = page.waitForEvent("popup");
   const poll = page.waitForRequest("**/api/auth/plex/poll");
   await button.click();

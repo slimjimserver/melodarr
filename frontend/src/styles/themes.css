@@ -35,7 +35,10 @@
   --foreground-muted: #9a9da7;
   --foreground-subtle: rgba(255, 255, 255, .6);
   --accent: #5e6ad2;
-  --accent-bright: #7681e4;
+  --accent-bright: #a4adff;
+  --action-hover: #505cbc;
+  --artwork-sleeve: #25283c;
+  --record-label: #858fec;
   --accent-glow: rgba(94, 106, 210, .3);
   --border: rgba(255, 255, 255, .07);
   --border-hover: rgba(255, 255, 255, .14);
@@ -54,17 +57,10 @@
   --shadow-dialog: 0 28px 90px rgba(0, 0, 0, .68);
 }
 
-:root[data-theme="midnight"] body {
-  background:
-    radial-gradient(ellipse 78% 45% at 50% -8%, #13142a 0%, transparent 70%),
-    radial-gradient(ellipse at top, #0a0a0f 0%, var(--background-base) 52%, var(--background-deep) 100%);
-}
 :root[data-theme="midnight"] header {
   background: rgba(5, 5, 6, .82);
   box-shadow: none;
 }
-:root[data-theme="midnight"] .status { background: transparent; padding: 0; }
-:root[data-theme="midnight"] .status.ready { color: #aeb7ff; }
 :root[data-theme="midnight"] .logout,
 :root[data-theme="midnight"] .outline,
 :root[data-theme="midnight"] .secondary-action,
@@ -93,7 +89,6 @@
 }
 :root[data-theme="midnight"] input,
 :root[data-theme="midnight"] select { border-color: rgba(255, 255, 255, .1); background: #0f0f12; }
-:root[data-theme="midnight"] input::placeholder { color: #696d76; }
 :root[data-theme="midnight"] input:focus,
 :root[data-theme="midnight"] select:focus { box-shadow: 0 0 0 3px rgba(94, 106, 210, .2); }
 :root[data-theme="midnight"] .auth-form button,
@@ -106,17 +101,12 @@
 :root[data-theme="midnight"] .dialog-actions button:last-child {
   border-color: rgba(125, 137, 246, .55);
   color: #fff;
-  box-shadow: 0 0 0 1px rgba(94, 106, 210, .22), 0 5px 16px rgba(94, 106, 210, .28), inset 0 1px rgba(255, 255, 255, .22);
-}
-:root[data-theme="midnight"] h1 {
-  background: linear-gradient(to bottom, #fff, #e8e8ed 55%, #a9a9b1);
-  background-clip: text;
-  color: transparent;
+  box-shadow: var(--shadow-control);
 }
 :root[data-theme="midnight"] .search {
   border-color: rgba(255, 255, 255, .11);
   background: rgba(15, 15, 18, .88);
-  box-shadow: 0 10px 32px rgba(0, 0, 0, .24), inset 0 1px rgba(255, 255, 255, .05);
+  box-shadow: var(--shadow-control);
 }
 :root[data-theme="midnight"] .search:has(input:focus) {
   border-color: rgba(94, 106, 210, .65);
@@ -127,8 +117,6 @@
 :root[data-theme="midnight"] .recommendation-open:focus-visible .recommendation-art {
   box-shadow: 0 10px 25px rgba(0, 0, 0, .35), 0 0 0 2px rgba(94, 106, 210, .22);
 }
-:root[data-theme="midnight"] .recommendation-fallback,
-:root[data-theme="midnight"] .avatar,
 :root[data-theme="midnight"] .library-artwork {
   background: linear-gradient(135deg, #7f89ed, #252951 62%, #be6a9b);
 }
@@ -208,9 +196,6 @@
 
 :root[data-theme="warm"] .library-filter input,
 :root[data-theme="warm"] .discography-filter input { background: rgba(255, 253, 249, .94); }
-:root[data-theme="warm"] .recommendation-fallback {
-  background: linear-gradient(135deg, #e3ad8f, #c97459 54%, #8375a8);
-}
 
 @media (hover: hover) {
   .theme-toggle:hover { border-color: var(--border-hover); background: var(--surface-hover); color: var(--foreground); transform: translateY(-1px); }
@@ -222,7 +207,8 @@
   :root[data-theme="midnight"] .notification-settings-form .notification-save:hover,
   :root[data-theme="midnight"] .notification-preferences > .form-actions button:hover,
   :root[data-theme="midnight"] .dialog-actions button:last-child:hover {
-    box-shadow: 0 0 0 1px rgba(125, 137, 246, .75), 0 8px 22px rgba(94, 106, 210, .38), inset 0 1px rgba(255, 255, 255, .22);
+    background: var(--action-hover);
+    box-shadow: var(--shadow-control);
   }
   :root[data-theme="midnight"] .artist-card:hover,
   :root[data-theme="midnight"] :where(#artist-anime) .release-anime-theme-link:hover {

@@ -35,6 +35,25 @@ async function home(page: Page, plexampUrl = "") {
   await expect(page.getByRole("button", { name: "Customize", exact: true })).toBeEnabled();
 }
 
+test("the first followed release and its request action clear the bottom navigation", async ({ page }) => {
+  const items = ["Third Light", "On Record", "The Long Way Home (Anniversary Edition, Live at the Station)"]
+    .map((name, index) => ({ ...album, name, id: "album-" + index, availability: "missing" }));
+  await page.route("**/api/me/new-releases?*", route => route.fulfill({ json: {
+    items, total: items.length, followedCount: 1, page: 1, hasMore: false,
+  } }));
+  await home(page);
+  const action = page.locator("#followed-release-list button").first();
+  await expect(action).toHaveAccessibleDescription("Third Light");
+  for (const viewport of [{ width: 320, height: 700 }, { width: 375, height: 812 }, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(viewport);
+    await expect(action).toBeInViewport({ ratio: 1 });
+    expect(await action.evaluate(button => {
+      const { left, width, bottom } = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(left + width / 2, bottom - 2));
+    })).toBe(true);
+  }
+});
+
 test("Discover shows pending albums, Plex additions and upcoming releases without early requests", async ({ page }) => {
   await home(page);
   await expect(page.getByRole("region", { name: "Upcoming releases" })).toContainText("On the Horizon");

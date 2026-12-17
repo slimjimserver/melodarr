@@ -18,7 +18,10 @@
 }
 .skip-link:focus { transform: none; }
 
-#main-content:focus { outline: none; }
+/* Routing also focuses this landmark on initial load. Only the skip link
+   should draw a ring around the page. */
+#main-content:focus:not(:target) { outline: none; }
+#main-content:target:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
 
 :where(button, a, input, select, summary, [role="link"]):focus-visible {
   outline: 3px solid var(--focus-ring);
@@ -39,11 +42,6 @@ button,
 
 .brand { min-height: 44px; }
 
-.status {
-  border-radius: 999px;
-  background: rgba(90, 112, 79, .08);
-  padding: 7px 11px;
-}
 .eyebrow { font-family: inherit; font-weight: 800; letter-spacing: .12em; }
 
 .recommendation-more { margin-top: 2px; }
@@ -78,7 +76,7 @@ button,
     box-shadow: 0 -5px 18px rgba(68, 50, 38, .08);
     backdrop-filter: none;
   }
-  .tab-bar .nav-link.active { border-top-color: var(--accent); color: var(--accent); }
+  .tab-bar .nav-link.active { border-top-color: var(--accent); color: var(--accent-bright); }
   main { padding: 30px 18px calc(36px + var(--tab-bar-height)); }
   h1 { font-size: clamp(36px, 10.5vw, 50px); line-height: 1; }
   .intro { line-height: 1.55; }
@@ -87,7 +85,7 @@ button,
   .search select { min-width: 0; flex-basis: 152px; }
   .search button { min-height: 50px; }
 
-  .recommendations { margin-top: 48px; }
+  .recommendations, .followed-releases { margin-top: 24px; }
   .recommendation-carousel {
     margin-right: -18px;
     margin-left: -18px;
@@ -108,9 +106,8 @@ button,
 }
 
 @media (max-width: 430px) {
-  .search select { flex-basis: 144px; }
-  .search input { padding: 0 14px; }
-  .recommendations-heading .outline { width: 100%; }
+  .search select { flex-basis: 98px; padding-inline: 7px; }
+  .search input { padding: 0 9px; }
   .artist-card { align-items: flex-start; flex-wrap: wrap; }
   .artist-card .request,
   .artist-card .release-group-request,
@@ -118,12 +115,16 @@ button,
   .settings-fields { gap: 14px; }
 }
 
-@media (max-width: 360px) {
-  .search { display: grid; grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 299px) {
+  .search { display: grid; height: auto; grid-template-columns: minmax(0, 1fr); }
   .search select { width: 100%; min-width: 0; height: 50px; border-right: 0; border-bottom: 1px solid var(--border); }
   .search input { width: 100%; height: 52px; }
-  .search button { width: 100%; }
+  #search-submit { width: 100%; height: 44px; }
+  #search-submit span { display: block; }
+  #search-submit svg { display: none; }
+}
 
+@media (max-width: 360px) {
   .settings-tabs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; border-bottom: 0; overflow: visible; }
   .settings-tabs a { min-width: 0; min-height: 44px; align-content: center; border: 1px solid var(--border); border-radius: 10px; padding: 8px 6px; line-height: 1.2; }
   .settings-tabs a.active { border-color: var(--accent-bright); }

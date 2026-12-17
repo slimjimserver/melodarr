@@ -5,7 +5,7 @@
 .release-card .avatar { border-radius: 10px; }
 .release-card .artist-info h2 { overflow-wrap: anywhere; }
 .release-card-state { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 40px; min-width: 92px; color: var(--foreground-muted); font-size: 12px; line-height: 1.35; }
-.avatar { width: 44px; height: 44px; flex: none; border: 1px solid var(--border); border-radius: 50%; background: linear-gradient(135deg, #e3ad8f, #c97459 54%, #8375a8); }
+.avatar { width: 44px; height: 44px; flex: none; border: 1px solid var(--border); border-radius: 50%; overflow: hidden; }
 .cover-art { width: 44px; height: 44px; flex: none; border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px; background: var(--background-elevated); object-fit: cover; }
 .artist-info { min-width: 0; flex: 1; }
 .artist-info h2 { margin: 0 0 3px; font-size: 15px; letter-spacing: -.02em; }
