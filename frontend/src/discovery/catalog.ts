@@ -14,9 +14,12 @@ export interface ReleaseTitle {
   romanizedTitle?: string;
 }
 
-export interface PlexArtist {
+export interface PlexLink {
   url: string;
   plexampUrl?: string;
+}
+
+export interface PlexArtist extends PlexLink {
   plexGuid?: string;
   guids?: string[];
   key?: string;

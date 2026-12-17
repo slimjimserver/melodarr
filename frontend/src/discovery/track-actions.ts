@@ -1,9 +1,12 @@
 import { showToast } from "../ui";
+import type { PlexLink } from "./catalog";
 import type { DiscoveryClient } from "./client";
+import { createPlexIconLink } from "./links";
 
 export interface RecordingState {
   status: "ready" | "not_requested" | "queued" | "requested" | "downloading" | "waiting_for_plex";
   available?: boolean;
+  plex?: PlexLink;
   retrying?: boolean;
   downloadStatus?: { progress?: number } | null;
 }
@@ -11,6 +14,7 @@ export interface RecordingState {
 export interface TrackMatch {
   recordingMbid?: string;
   recordingState?: RecordingState;
+  plex?: PlexLink | null;
 }
 
 function label(state: RecordingState) {
@@ -36,8 +40,14 @@ export function createTrackActions({ postJson }: DiscoveryClient, requested: () 
   // carry the pre-request snapshot. Keep accepted states for this query.
   const accepted = new Map<string, RecordingState>();
 
-  function showState(host: HTMLElement, state: RecordingState) {
+  function showState(host: HTMLElement, state: RecordingState, album = state.plex) {
     const focused = host.contains(document.activeElement);
+    if ((state.available || state.status === "ready") && album?.url) {
+      const link = createPlexIconLink(album);
+      host.replaceChildren(link);
+      if (focused) link.focus({ preventScroll: true });
+      return;
+    }
     const badge = document.createElement("span");
     badge.className = "recording-status";
     badge.dataset.state = state.available ? "ready" : state.status;
@@ -96,7 +106,7 @@ export function createTrackActions({ postJson }: DiscoveryClient, requested: () 
     host.setAttribute("aria-live", "polite");
     const current = state.status === "not_requested" && !state.available ? accepted.get(id) ?? state : state;
     if (label(current)) {
-      showState(host, current);
+      showState(host, current, match.plex ?? current.plex);
     } else if (current.status === "not_requested") {
       const action = document.createElement("button");
       action.type = "button";

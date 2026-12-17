@@ -803,6 +803,25 @@ def _build_library_index(config):
     }
 
 
+def album_link(index, group_id=None, *, tracks=()):
+    """Return only the two navigation URLs for a cached album."""
+    if group_id:
+        albums = index.get("releaseGroupsByMbid", {}).get(group_id, [])
+    else:
+        by_key = index.get("releaseGroupsByRatingKey", {})
+        albums = (by_key.get(track.get("albumRatingKey")) for track in tracks)
+    link = None
+    for album in albums:
+        if not album or not (album.get("url") or "").startswith("https://app.plex.tv/"):
+            continue
+        player = album.get("plexampUrl") or ""
+        if player.startswith("https://listen.plex.tv/album/"):
+            return {"url": album["url"], "plexampUrl": player}
+        if not link:
+            link = {"url": album["url"], "plexampUrl": ""}
+    return link
+
+
 def warm_library_index(server_id):
     """Return a previously parsed index without loading the Plex snapshot."""
     return memoized_document(_index_key(server_id), None)

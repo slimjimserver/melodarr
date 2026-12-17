@@ -688,6 +688,14 @@ sections. It overrides stale download state. `available` is true only for
 tracks are omitted; fetch recording availability when concrete playback items
 are needed.
 
+In the browser, `/api/search` can also return a top-level `plex` object on
+album and ready track cards. Its `url` opens the album in Plex Web, and
+`plexampUrl` opens the same album in Plexamp when available. If a ready
+track's release group has no usable link, one batched lookup checks the
+parent albums of its indexed Plex copies. A recording request that finds
+an existing copy can return the same `plex` object. Missing links leave
+the recording status unchanged.
+
 `waiting_for_plex` means the persisted target release group is fully available
 in cached Lidarr state while the exact recording is still absent from Plex.
 `downloadStatus` is the same normalized, client-safe cached download projection

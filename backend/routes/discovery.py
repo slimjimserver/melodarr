@@ -341,7 +341,7 @@ def discover_metrics():
 @blueprint.get("/api/search")
 @login_required
 def search():
-    return _search_response()
+    return _search_response(include_album_links=True)
 
 
 @blueprint.get("/api/v1/search")
@@ -350,7 +350,7 @@ def machine_search():
     return _search_response()
 
 
-def _search_response():
+def _search_response(*, include_album_links=False):
     query = request.args.get("q", "").strip()
     search_type = request.args.get("type", "artist")
     if len(query) < 2:
@@ -390,4 +390,6 @@ def _search_response():
             payload = service.search_artists(query)
     except service.SearchUnavailable as exc:
         return api_error(str(exc), 502)
+    if include_album_links and search_type in {"album", "track"}:
+        service.add_plex_album_links(payload)
     return jsonify(payload)

@@ -1,5 +1,5 @@
 import { $, skeletonBlock } from "../ui";
-import { releaseGroupDisplayTitle } from "./links";
+import { createPlexIconLink, releaseGroupDisplayTitle } from "./links";
 import type { DetailActions } from "./details";
 import type { DiscoveryClient } from "./client";
 import type { Cards } from "./cards";
@@ -158,7 +158,11 @@ export function setupSearch(
     if (matchedTrack && description) {
       card.querySelector(".card-open")?.setAttribute("aria-label", `${title} · ${description}`);
     }
-    if (type === "track") trackActions.attach(card, result, matchedTrack || title, result.matchedTrackArtist || result.artist);
+    if (type === "track") {
+      trackActions.attach(card, result, matchedTrack || title, result.matchedTrackArtist || result.artist);
+    } else if (result.plex?.url) {
+      card.append(createPlexIconLink(result.plex));
+    }
     container.append(card);
   }
 

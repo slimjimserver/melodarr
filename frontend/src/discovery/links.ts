@@ -1,6 +1,6 @@
 import { $, isPlainPrimaryClick, mobilePlexDestination } from "../ui";
 import type { DetailKind } from "./details";
-import type { ArtistIdentity, MusicAvailability, PlexArtist, ReleaseTitle } from "./catalog";
+import type { ArtistIdentity, MusicAvailability, PlexArtist, PlexLink, ReleaseTitle } from "./catalog";
 
 export function interceptInternalLink(link: HTMLAnchorElement, navigate: () => void) {
   link.addEventListener("click", (event) => {
@@ -60,6 +60,12 @@ export function createServiceIconLink(url: string, icon: string, label: string, 
   image.decoding = "async";
   link.append(image);
   return link;
+}
+
+export function createPlexIconLink({ url, plexampUrl }: PlexLink) {
+  const destination = mobilePlexDestination(url, plexampUrl || "");
+  return createServiceIconLink(destination.url, "/icons/plex.svg", destination.label,
+    "service-icon-link", destination.openInNewTab);
 }
 
 export function plexampArtistUrl(plexArtist: PlexArtist) {

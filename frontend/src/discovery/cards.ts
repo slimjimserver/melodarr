@@ -2,6 +2,7 @@ import { $, mobilePlexDestination } from "../ui";
 import { createCarouselArtwork, loadArtworkWhenNear } from "./artwork";
 import {
   artistDisplayName,
+  createPlexIconLink,
   createServiceIconLink,
   detailPath,
   interceptInternalLink,
@@ -74,14 +75,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
     const card = createCard(artistDisplayName(artist), description, () => showDetail("artist", artist.id), artist.coverArt, "artist", artist.id);
     const services = document.createElement("div");
     services.className = "card-service-icons";
-    const destination = mobilePlexDestination(plexArtist.url, plexampArtistUrl(plexArtist));
-    services.append(createServiceIconLink(
-      destination.url,
-      "/icons/plex.svg",
-      destination.label,
-      "service-icon-link",
-      destination.openInNewTab,
-    ));
+    services.append(createPlexIconLink({ url: plexArtist.url, plexampUrl: plexampArtistUrl(plexArtist) }));
     card.append(services);
     getLidarrExternalUrl().then((externalUrl) => {
       if (!externalUrl) return;

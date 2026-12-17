@@ -31,13 +31,12 @@ def _search(query, search_type, **options):
         ) from exc
 
 
-def _plex_search_artists():
-    """Use the same MBID-indexed Plex records as artist detail pages."""
-    config = get_service("plex")
+def _plex_search_index(config):
+    """Use the same cached Plex records as artist and album detail pages."""
     if not config:
         return {}
     try:
-        return plex.cached_library_index(config)["artistsByMbid"]
+        return plex.cached_library_index(config)
     except (ValueError, requests.RequestException):
         return {}
 
@@ -54,9 +53,43 @@ def _plex_search_link(artist):
     }
 
 
+def add_plex_album_links(payload):
+    """Decorate browser results without changing the shared catalog or ranking."""
+    albums = payload["type"] == "album"
+    candidates = [
+        result for result in payload["results"]
+        if albums or (result.get("recordingState") or {}).get("available")
+    ]
+    if not candidates:
+        return
+    config = get_service("plex")
+    index = _plex_search_index(config)
+    if not index:
+        return
+
+    missing = []
+    for result in candidates:
+        link = plex.album_link(index, result["id"])
+        if link:
+            result["plex"] = link
+        elif not albums and result.get("recordingMbid"):
+            missing.append(result)
+
+    # A recording can be in Plex on a different edition, or its parent
+    # album may have no MusicBrainz match. Resolve those parents in one batch.
+    if missing and index.get("releaseGroupsByRatingKey"):
+        ids = list(dict.fromkeys(result["recordingMbid"] for result in missing))
+        copies = plex.recording_availabilities(config, ids, include_tracks=True)
+        for result in missing:
+            tracks = copies[result["recordingMbid"]]["tracks"]
+            link = plex.album_link(index, tracks=tracks)
+            if link:
+                result["plex"] = link
+
+
 def search_artists(query):
     response = _search(query, "artist", plain_search=True)
-    plex_artists = _plex_search_artists()
+    plex_artists = _plex_search_index(get_service("plex")).get("artistsByMbid", {})
     results = [
         {
             "id": artist["id"],

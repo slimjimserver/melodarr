@@ -124,6 +124,19 @@ class RecordingRequestTests(DatabaseTestCase):
         for table in ("recording_acquisitions", "recording_acquisition_requesters", "pending_lidarr_searches", "request_history"):
             self.assertEqual(self.rows(table), [])
 
+    @patch("backend.services.plex.cached_library_index")
+    def test_request_that_finds_an_existing_copy_returns_its_album_link(self, index):
+        album = {"url": "https://app.plex.tv/desktop/#!/album", "plexampUrl": "https://listen.plex.tv/album/one"}
+        index.return_value = {"releaseGroupsByRatingKey": {"22": album}}
+        track_search_index.index_plex_library({"serverId": "server", "tracks": [{
+            "ratingKey": "1", "key": "/library/metadata/1", "albumRatingKey": "22",
+            "musicbrainzRecordingId": RECORDING, "librarySectionId": "1",
+        }]})
+        payload = self.post().get_json()
+        self.assertEqual(payload["status"], "ready")
+        self.assertEqual(payload["plex"], album)
+        self.add.assert_not_called()
+
     def test_b_new_request_persists_intent_and_requester(self):
         payload = self.intent()
         self.assertEqual(payload["status"], "queued")

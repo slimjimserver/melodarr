@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 import requests
 
+from backend import api_cache
 from backend.services import (
     musicbrainz,
 )
@@ -186,6 +187,38 @@ class DiscoveryRoutesTests(DatabaseTestCase):
         artist = response.get_json()["results"][0]
         self.assertEqual(artist["name"], "ポルカドットスティングレイ")
         self.assertEqual(artist["romanizedName"], "POLKADOT STINGRAY")
+
+    @patch("backend.services.musicbrainz.search")
+    def test_album_links_match_release_group_for_local_and_expanded_search(self, search):
+        self.register()
+        save_service("plex", {"machineIdentifier": "server-1", "token": "secret"})
+        owned = "42ef0ba4-111c-4b2b-86f2-a5831d72244e"
+        other = "42ef0ba4-111c-4b2b-86f2-a5831d72244f"
+        api_cache.set_cache_document("plex-library", "server-1", {"releaseGroups": [
+            {"musicbrainzReleaseGroupId": owned, "key": "/library/metadata/33"},
+            {"musicbrainzReleaseGroupId": owned, "key": "/library/metadata/44/children",
+             "plexGuid": "plex://album/one"},
+            {"musicbrainzReleaseGroupId": other, "url": "http://private-server:32400"},
+        ]}, 600)
+        link = {
+            "url": "https://app.plex.tv/desktop/#!/server/server-1/details?key=%2Flibrary%2Fmetadata%2F44",
+            "plexampUrl": "https://listen.plex.tv/album/one?source=server-1&key=%2Flibrary%2Fmetadata%2F44",
+        }
+        search.return_value = {"release-groups": [
+            {"id": identity, "title": "Parachutes", "artist-credit": []} for identity in (owned, other)
+        ]}
+        with patch("backend.search.local.local_album_resolution", return_value={
+            "results": [{"id": owned, "name": "Parachutes"}],
+        }), patch("backend.search.local.local_album_can_short_circuit", return_value=True):
+            response = self.client.get("/api/search?q=Parachutes&type=album")
+        self.assertEqual(response.get_json()["results"][0]["plex"], link)
+        search.assert_not_called()
+        expanded = self.client.get("/api/search?q=Parachutes&type=album&musicbrainz=1")
+        results = {result["id"]: result for result in expanded.get_json()["results"]}
+        self.assertEqual(results[owned]["plex"], link)
+        self.assertNotIn("plex", results[other])
+        machine = self.client.get("/api/v1/search?q=Parachutes&type=album&musicbrainz=1")
+        self.assertTrue(all("plex" not in result for result in machine.get_json()["results"]))
 
     @patch("backend.services.musicbrainz.search")
     def test_album_search_returns_english_alias_with_canonical_title(self, search):

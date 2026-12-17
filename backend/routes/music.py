@@ -643,7 +643,7 @@ def recording_request_status(mbid):
 @blueprint.post("/api/music/recording/<mbid>/request")
 @login_required
 def request_recording(mbid):
-    return _recording_request_response(mbid, initiate=True)
+    return _recording_request_response(mbid, initiate=True, include_album_link=True)
 
 
 @blueprint.get("/api/v1/music/recordings/<mbid>/request")
@@ -658,7 +658,7 @@ def machine_request_recording(mbid):
     return _recording_request_response(mbid, initiate=True, automation=api_key_authenticated())
 
 
-def _recording_request_response(mbid, *, initiate, automation=False):
+def _recording_request_response(mbid, *, initiate, automation=False, include_album_link=False):
     try:
         recording_id = str(UUID(mbid))
     except ValueError:
@@ -671,6 +671,10 @@ def _recording_request_response(mbid, *, initiate, automation=False):
                 payload, status_code = recording_requests.request_for_automation(recording_id)
             else:
                 payload, status_code = recording_requests.request_for_user(recording_id, current_user())
+                if include_album_link and payload.get("available") and payload.get("tracks"):
+                    link = plex.album_link(_plex_index(), tracks=payload["tracks"])
+                    if link:
+                        payload["plex"] = link
         else:
             payload, status_code = recording_requests.status(recording_id), 200
     except TimeoutError:

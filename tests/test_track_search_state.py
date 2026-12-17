@@ -118,6 +118,43 @@ class TrackSearchStateTests(DatabaseTestCase):
         self.assertTrue(state["available"])
         self.assertEqual(state["plexCopyCount"], 1)
 
+    @patch("backend.services.plex.cached_library_index")
+    def test_ready_track_opens_its_album_but_another_track_is_still_requestable(self, index):
+        album = {"url": "https://app.plex.tv/desktop/#!/album", "plexampUrl": "https://listen.plex.tv/album/one"}
+        index.return_value = {"releaseGroupsByMbid": {GROUP: [album]}}
+        self.copies()
+        result = self.search()[0]
+        self.assertEqual(result["plex"], album)
+        self.assertEqual(set(result["recordingState"]), COMPACT_FIELDS)
+        self.recordings = [self.recording(mbid(2), GROUP)]
+        missing = self.search()[0]
+        self.assertEqual(missing["recordingState"]["status"], "not_requested")
+        self.assertNotIn("plex", missing)
+        index.assert_called_once()
+
+    @patch("backend.services.plex.cached_library_index")
+    def test_fallback_uses_only_selected_plex_parents_in_one_batch(self, index):
+        index.return_value = {"releaseGroupsByRatingKey": {
+            "11": {"url": "https://app.plex.tv/desktop/#!/hidden"},
+            "22": {"url": "https://app.plex.tv/desktop/#!/owned"},
+        }}
+        track_search_index.index_plex_library({"serverId": "server", "tracks": [
+            {"ratingKey": key, "key": "/library/metadata/" + key, "albumRatingKey": parent,
+             "musicbrainzRecordingId": RECORDING, "librarySectionId": section}
+            for key, parent, section in [("1", "11", "2"), ("2", "22", "1")]
+        ]})
+        self.recordings[0]["releases"].append({
+            "id": mbid(3002), "title": "Album", "release-group": {"id": mbid(1002), "primary-type": "Album"},
+        })
+        with patch.object(track_search_index, "plex_recording_tracks_batch",
+                          wraps=track_search_index.plex_recording_tracks_batch) as batch:
+            results = self.search()
+        batch.assert_called_once_with("server", [RECORDING], section_ids=["1"])
+        self.assertEqual(len(results), 2)
+        for result in results:
+            self.assertEqual(result["plex"], {"url": "https://app.plex.tv/desktop/#!/owned", "plexampUrl": ""})
+            self.assertNotIn("tracks", result["recordingState"])
+
     def test_b_multiple_plex_copies_do_not_duplicate_cards_or_count_isrcs(self):
         self.copies(2)
         results = self.search()
