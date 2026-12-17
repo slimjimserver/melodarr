@@ -29,6 +29,30 @@ test.beforeEach(async ({ request }) => {
   await request.post("/api/auth/login", { data: { username: "ada" } });
 });
 
+test("mobile track actions and statuses stay beside the cover and release details", async ({ page }) => {
+  const results = ["not_requested", "ready", "downloading", "waiting_for_plex"].map((status, index) => ({
+    ...track, id: "edition-" + index, recordingMbid: "take-" + index,
+    matchedTrack: "Ocean in the Morning", name: "The First Edition (Live at the Station)",
+    type: "Album", date: "2020-07-26", recordingState: { status, downloadStatus: { progress: 72 } },
+  }));
+  await page.route(search, route => route.fulfill({ json: { type: "track", results } }));
+  await searchTracks(page);
+  const actions = page.locator("#results [data-recording] > *");
+  await expect(actions).toHaveText(["Request", "In Plex", "Downloading 72%", "Waiting for Plex"]);
+  for (const width of [300, 320, 375, 430, 540]) {
+    await page.setViewportSize({ width, height: 800 });
+    const misplaced = await actions.evaluateAll(elements => elements.filter(action => {
+      const card = action.closest("article")!;
+      const link = card.querySelector(".card-open")!.getBoundingClientRect();
+      const box = action.getBoundingClientRect();
+      const centerOffset = (link.top + link.height / 2) - (box.top + box.height / 2);
+      return link.right > box.left || box.right > card.getBoundingClientRect().right
+        || action.scrollWidth > action.clientWidth || Math.abs(centerOffset) > 2;
+    }).map(action => action.textContent));
+    expect(misplaced, `Misaligned track actions at ${width}px`).toEqual([]);
+  }
+});
+
 test("the exact recording stays focused through a failed request and keyboard retry", async ({ page }) => {
   const failure = gate();
   let calls = 0;

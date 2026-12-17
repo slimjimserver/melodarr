@@ -70,25 +70,26 @@ main:has(> #discover.active) {
   .discover-tools :is(a,button) { min-height: 44px; padding-inline: 7px; }
   .discover-tools button { gap: 4px; }
   #results .artist-card { gap: 10px; align-items: center; padding: 12px; }
-  #results .artist-card > :is(.request,.card-service-icons) { margin-left: 0; }
+  #results .artist-card :is(.request,.card-service-icons) { margin-left: 0; }
   #results .card-open { flex-basis: min(165px, 100%); gap: 10px; }
   #results .artist-card > .request { margin-inline-start: auto; }
-  .artist-card:has([data-recording]) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
-  [data-recording] { margin-left: 59px; }
-  [data-recording] .request { min-height: 44px; }
+  #results [data-recording] { display: flex; }
   .section-option button { width: 42px; height: 44px; }
   .layout-actions button { padding-inline: 8px; font-size: 13px; }
+}
+@media (min-width: 300px) and (max-width: 430px) {
+  #results .artist-card:has(> [data-recording]) { flex-wrap: nowrap; }
+  #results [data-recording] { min-width: min-content; max-width: 40%; }
 }
 @media (max-width: 355px) {
   .discover-tools button svg { display: none; }
   #results .artist-card { padding-inline: 10px; gap: 8px; }
   #results .card-open { gap: 8px; }
-  #results .artist-card > .request { padding-inline: 10px; }
+  #results .artist-card .request { padding-inline: 10px; }
 }
 @media (max-width: 299px) {
   .section-option { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .section-option label { grid-column: 1 / -1; }
   #discover-layout { padding: 12px; overflow-wrap: anywhere; }
-  #results .artist-card > .request { width: 100%; }
-  [data-recording] { margin-left: 0; }
+  #results .artist-card .request, #results [data-recording] { width: 100%; }
 }
