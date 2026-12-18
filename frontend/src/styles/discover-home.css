@@ -82,10 +82,18 @@ main:has(> #discover.active) {
   #results [data-recording] { min-width: min-content; max-width: 40%; }
 }
 @media (max-width: 355px) {
+  .discover-toolbar h1 { font-size: 24px; }
+  .discover-tools :is(a,button) { padding-inline: 4px; font-size: 12px; }
   .discover-tools button svg { display: none; }
+  #followed-releases { margin-top: 18px; }
+  #followed-releases .followed-heading { row-gap: 6px; }
+  #followed-releases-title { font-size: 18px; line-height: 1.2; }
+  #followed-release-message { font-size: 13px; line-height: 1.4; }
   #results .artist-card { padding-inline: 10px; gap: 8px; }
   #results .card-open { gap: 8px; }
-  #results .artist-card .request { padding-inline: 10px; }
+  #results .card-open :is(.avatar,.cover-art) { width: 36px; height: 36px; }
+  #results .artist-info h2 { font-size: 14px; }
+  #results .artist-card .request { padding-inline: 8px; }
 }
 @media (max-width: 299px) {
   .section-option { grid-template-columns: repeat(2, minmax(0, 1fr)); }

@@ -44,10 +44,14 @@ test("the first followed release and its request action clear the bottom navigat
   await home(page);
   const action = page.locator("#followed-release-list button").first();
   await expect(action).toHaveAccessibleDescription("Third Light");
-  for (const viewport of [{ width: 320, height: 700 }, { width: 375, height: 812 }, { width: 1280, height: 800 }]) {
-    await page.setViewportSize(viewport);
+  for (const { width, height, wide } of [
+    { width: 320, height: 700 }, { width: 375, height: 812 }, { width: 1280, height: 800 },
+    { width: 320, height: 700, wide: true },
+  ]) {
+    await page.setViewportSize({ width, height });
+    if (wide) await page.addStyleTag({ content: 'body { font-family: Verdana, "DejaVu Sans", sans-serif; }' });
     await expect(action).toBeInViewport({ ratio: 1 });
-    expect(await action.evaluate(button => {
+    await expect.poll(() => action.evaluate(button => {
       const { left, width, bottom } = button.getBoundingClientRect();
       return button.contains(document.elementFromPoint(left + width / 2, bottom - 2));
     })).toBe(true);

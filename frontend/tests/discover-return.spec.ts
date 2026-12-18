@@ -22,11 +22,18 @@ for (const browserBack of [true, false]) {
     await page.locator("#results .search-show-more").click();
     const results = page.locator("#results a.card-open");
     const origin = results.nth(28);
-    await origin.evaluate(link => link.scrollIntoView({ block: "center" }));
-    const scroll = await page.evaluate(() => window.scrollY);
-    expect(scroll).toBeGreaterThan(400);
+    await origin.evaluate(link => {
+      link.scrollIntoView({ block: "center" });
+      // Chromium can adjust the scroll again while Playwright brings the link
+      // into view. Capture the actual departure position before the app navigates.
+      link.addEventListener("click", () => {
+        link.setAttribute("data-scroll-at-open", String(window.scrollY));
+      }, { capture: true, once: true });
+    });
     if (browserBack) await origin.press("Enter");
     else await origin.click();
+    const scroll = Number(await origin.getAttribute("data-scroll-at-open"));
+    expect(scroll).toBeGreaterThan(400);
     await expect(page).toHaveURL("/albums/fixture-album");
     await page.locator("#detail-results .card-open").click();
     await expect(page).toHaveURL("/releases/fixture-release");
@@ -60,13 +67,16 @@ test("the artist name and Request action have separate space at 320px", async ({
   await expect(request).toBeInViewport();
   const name = page.locator("#results h2");
   await expect(name).toHaveText("BROCKHAMPTON");
-  const text = await name.evaluate(element => {
-    const range = document.createRange();
-    range.selectNodeContents(element);
-    return { right: range.getBoundingClientRect().right, lines: range.getClientRects().length };
-  });
-  expect(text.lines).toBe(1);
-  expect(text.right).toBeLessThan(await request.evaluate(button => button.getBoundingClientRect().left));
+  for (const wide of [false, true]) {
+    if (wide) await page.addStyleTag({ content: 'body { font-family: Verdana, "DejaVu Sans", sans-serif; }' });
+    const text = await name.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      return { right: range.getBoundingClientRect().right, lines: range.getClientRects().length };
+    });
+    expect(text.lines).toBe(1);
+    expect(text.right).toBeLessThan(await request.evaluate(button => button.getBoundingClientRect().left));
+  }
 });
 
 test("clearing a pending search ends the busy state immediately", async ({ page }) => {
