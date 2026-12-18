@@ -16,6 +16,7 @@ from ..media_urls import (
     release_group_cover_art,
 )
 from ..responses import api_error
+from ..search.identity import valid_mbid
 from ..security import (
     api_key_authenticated,
     current_user,
@@ -1159,6 +1160,20 @@ def artist_revalidation_status(mbid):
     return response
 
 
+def _release_group_artist_credits(data):
+    """Keep the credited spelling and ID together, in MusicBrainz order."""
+    credits = []
+    for credit in data.get("artist-credit") or []:
+        if not isinstance(credit, dict):
+            continue
+        artist = credit.get("artist") or {}
+        name = (credit.get("name") or artist.get("name") or "").strip()
+        if name:
+            mbid = artist.get("id")
+            credits.append({"name": name, "id": mbid if valid_mbid(mbid) else ""})
+    return credits
+
+
 def _release_group_detail_payload(mbid, priority, *, cache_only=False):
     data = musicbrainz.get(
         f"/release-group/{quote(mbid)}",
@@ -1215,13 +1230,14 @@ def _release_group_detail_payload(mbid, priority, *, cache_only=False):
     ]
     releases.sort(key=lambda release: release["date"] or "9999")
     spotify = _spotify_relation_url(data.get("relations", []))
-    artist_credit = data.get("artist-credit", [])
-    primary_artist = artist_credit[0].get("artist", {}) if artist_credit else {}
+    artist_credits = _release_group_artist_credits(data)
     return {
         "id": data["id"], "title": data.get("title"),
         "romanizedTitle": musicbrainz.romanized_release_group_title(data),
-        "artist": " · ".join(credit.get("name", "") for credit in artist_credit),
-        "artistId": primary_artist.get("id", ""), "date": data.get("first-release-date", ""),
+        "artist": " · ".join(credit["name"] for credit in artist_credits),
+        "artistId": artist_credits[0]["id"] if artist_credits else "",
+        "artistCredits": artist_credits,
+        "date": data.get("first-release-date", ""),
         "type": data.get("primary-type", "Album"), "spotify": spotify,
         "coverArt": release_group_cover_art(data["id"]),
         "coverArtLarge": musicbrainz.cover_art_url(data["id"], size=500),
@@ -1265,6 +1281,8 @@ def _lidarr_release_group_detail_payload(mbid):
         mbid.casefold() in pending_lidarr_search_mbids([mbid]),
     )
     artist = album.get("artist") or {}
+    artist_name = artist.get("artistName") or ""
+    artist_id = artist.get("foreignArtistId") or ""
     plex_releases = _plex_release_group_inventory().get(mbid, [])
     owned_release_ids = {
         item.get("musicbrainzReleaseId") for item in plex_releases
@@ -1297,12 +1315,16 @@ def _lidarr_release_group_detail_payload(mbid):
             "title": album.get("title"),
         }),
         "artist": (
-            artist.get("artistName")
+            artist_name
             or album.get("artistTitle")
             or album.get("artistName")
             or ""
         ),
-        "artistId": artist.get("foreignArtistId") or "",
+        "artistId": artist_id,
+        # Album-level display text isn't a verified name/ID pair.
+        "artistCredits": [{
+            "name": artist_name, "id": artist_id if valid_mbid(artist_id) else "",
+        }] if artist_name else [],
         "date": str(album.get("releaseDate") or "")[:10],
         "type": album.get("albumType") or "Album",
         "spotify": "",

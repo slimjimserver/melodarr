@@ -874,15 +874,13 @@ export function setupDiscovery(session: DiscoverySession) {
       }
       const subtitle = $("#detail-subtitle");
       subtitle.replaceChildren();
-      const artistId = data.artistId;
-      if (artistId) {
-        const artistLink = document.createElement("a");
-        artistLink.className = "artist-detail-link";
-        artistLink.href = detailPath("artist", artistId);
-        artistLink.textContent = data.artist;
-        interceptInternalLink(artistLink, () => showDetail("artist", artistId));
-        subtitle.append(artistLink);
+      if (data.artistCredits?.length) {
+        data.artistCredits.forEach((credit, index) => {
+          if (index) subtitle.append(" · ");
+          subtitle.append(credit.id ? artistLink(credit) : credit.name);
+        });
       } else {
+        // A flattened credit can represent several people, even with a primary artistId.
         subtitle.append(data.artist || "");
       }
       [data.type, data.date].filter(Boolean).forEach((value) => subtitle.append(` · ${value}`));

@@ -738,6 +738,37 @@ class MusicRoutesTests(DatabaseTestCase):
         self.assertEqual(get.call_args_list[1].args[1], "aliases")
 
     @patch("backend.routes.music.musicbrainz.get")
+    def test_release_group_preserves_ordered_credit_names_and_artist_ids(self, get):
+        group_id = "1e63494b-40cc-4844-bd82-f422a488fabc"
+        first = "11111111-1111-4111-8111-111111111111"
+        second = "22222222-2222-4222-8222-222222222222"
+        third = "33333333-3333-4333-8333-333333333333"
+        get.side_effect = [
+            {"id": group_id, "title": "Fire Away (Frost Children remix)", "artist-credit": [
+                {"name": "Madeon", "artist": {"id": first, "name": "Canonical name"}},
+                {"name": "Slayyyter", "artist": {"id": second}},
+                {"artist": {"id": third, "name": "Frost Children"}},
+                {"name": "Guest · Duo"},
+                {"name": "Unmatched", "artist": {"id": "not-an-mbid"}},
+            ]},
+            {"releases": [], "release-count": 0},
+        ]
+        self.register()
+        response = self.client.get(f"/api/music/release-group/{group_id}")
+        self.assertEqual(response.status_code, 200)
+        payload = response.get_json()
+        self.assertEqual(payload["artistCredits"], [
+            {"name": "Madeon", "id": first},
+            {"name": "Slayyyter", "id": second},
+            {"name": "Frost Children", "id": third},
+            {"name": "Guest · Duo", "id": ""},
+            {"name": "Unmatched", "id": ""},
+        ])
+        self.assertEqual(payload["artist"], "Madeon · Slayyyter · Frost Children · Guest · Duo · Unmatched")
+        self.assertEqual(payload["artistId"], first)
+        self.assertEqual(get.call_count, 2)
+
+    @patch("backend.routes.music.musicbrainz.get")
     def test_release_group_detail_returns_romanized_title(self, get):
         get.side_effect = [
             {
@@ -937,6 +968,7 @@ class MusicRoutesTests(DatabaseTestCase):
     def test_cold_release_group_uses_lidarr_before_musicbrainz(
         self, get, get_service, albums_by_release_group, plex_snapshot
     ):
+        artist_id = "11111111-1111-4111-8111-111111111111"
         get.return_value = None
         get_service.side_effect = lambda name: (
             {"url": "http://lidarr", "apiKey": "key"}
@@ -948,7 +980,7 @@ class MusicRoutesTests(DatabaseTestCase):
             "title": "Fast Album",
             "albumType": "Album",
             "artist": {
-                "foreignArtistId": "artist-id",
+                "foreignArtistId": artist_id,
                 "artistName": "Fast Artist",
             },
             "releases": [{"foreignReleaseId": "release-id"}],
@@ -974,7 +1006,8 @@ class MusicRoutesTests(DatabaseTestCase):
         payload = response.get_json()
         self.assertEqual(response.status_code, 200)
         self.assertTrue(payload["provisional"])
-        self.assertEqual(payload["artistId"], "artist-id")
+        self.assertEqual(payload["artistId"], artist_id)
+        self.assertEqual(payload["artistCredits"], [{"name": "Fast Artist", "id": artist_id}])
         self.assertEqual(payload["releases"][0]["id"], "release-id")
         self.assertEqual(payload["animeThemes"][0]["animePath"], "/anime/anime#theme-99")
         self.assertTrue(all(call.kwargs["cache_only"] for call in get.call_args_list))

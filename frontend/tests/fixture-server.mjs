@@ -91,6 +91,7 @@ function releaseGroupDetail() {
     title: "Fixture Album",
     artist: "Fixture Artist",
     artistId: "fixture-artist",
+    artistCredits: [{ id: "fixture-artist", name: "Fixture Artist" }],
     releases: [{
       id: "fixture-release",
       title: "Fixture Album",

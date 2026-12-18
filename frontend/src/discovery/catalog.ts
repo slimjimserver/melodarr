@@ -94,6 +94,7 @@ export interface ReleaseDetail extends ReleaseTitle {
 export interface ReleaseGroupDetail extends ReleaseGroup {
   artistId?: string;
   artist: string;
+  artistCredits?: ArtistIdentity[];
   spotify?: string;
   deezer?: string;
   provisional?: boolean;
