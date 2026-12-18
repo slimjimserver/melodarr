@@ -99,7 +99,7 @@ export function setupDiscovery(session: DiscoverySession) {
   const actions = { showDetail, addDetailPrefetch, openRequestDialog: artistRequest.openRequestDialog, requestReleaseGroup };
   const cards = createCards(actions, getLidarrExternalUrl);
   const { createCard, followedReleaseCard } = cards;
-  const home = createDiscoverHome(session, followedReleaseCard, syncSections);
+  const home = createDiscoverHome(session, cards, syncSections);
   const { resetSearch, findArtists, resetTrackActions } = setupSearch(client, actions, cards, () => home.refresh());
   const recommendations = createRecommendations(client, actions, home.layout.decorateRow);
   const { loadRecommendations, resetRecommendations } = recommendations;

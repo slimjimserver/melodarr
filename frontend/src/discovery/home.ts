@@ -1,8 +1,10 @@
-import { $, mobilePlexDestination } from "../ui";
+import { $ } from "../ui";
 import type { DiscoverySession } from "./client";
 import type { FollowedRelease } from "./catalog";
+import type { Cards } from "./cards";
 import { createCarouselArtwork } from "./artwork";
 import { createLayout, type Layout } from "./layout";
+import { createServiceIconLink } from "./links";
 
 interface RecentAlbum {
   id: string;
@@ -20,19 +22,11 @@ interface HomeData {
   pending: FollowedRelease[];
 }
 
-function recentCard(album: RecentAlbum) {
+function recentCard(album: RecentAlbum, shelfReleaseLink: Cards["shelfReleaseLink"]) {
   const card = document.createElement("article");
   card.className = "recommendation-card followed-release-card";
-  const open = document.createElement("a");
-  open.className = "recommendation-open";
-  const destination = mobilePlexDestination(album.plexUrl, album.plexampUrl);
-  open.href = destination.url;
-  if (destination.openInNewTab) {
-    open.target = "_blank";
-    open.rel = "noopener noreferrer";
-  }
-  const description = [album.name, album.artist].filter(Boolean).join(" · ");
-  open.setAttribute("aria-label", destination.label + " · " + description);
+  const content = album.id ? shelfReleaseLink(album) : document.createElement("div");
+  content.className = "recommendation-open";
   const info = document.createElement("div");
   info.className = "followed-release-info";
   const title = document.createElement("h3");
@@ -44,24 +38,21 @@ function recentCard(album: RecentAlbum) {
   date.textContent = "Added " + new Date(album.addedAt * 1000).toLocaleDateString(undefined,
     { month: "short", day: "numeric", year: "numeric" });
   info.append(title, artist, date);
-  open.append(createCarouselArtwork(album), info);
-  card.append(open);
+  if (!album.id) {
+    const unmatched = document.createElement("span");
+    unmatched.textContent = "No release-group match";
+    info.append(unmatched);
+  }
+  content.append(createCarouselArtwork(album), info);
+  card.append(content);
 
-  // Keep one tab stop when the artwork already opens the same destination.
-  const action = album.plexampUrl && destination.url !== album.plexampUrl
-    ? document.createElement("a")
-    : document.createElement("span");
-  action.className = "outline followed-release-action";
-  const icon = document.createElement("img");
-  icon.src = "/icons/plex.svg";
-  icon.alt = "";
-  action.append(icon, album.plexampUrl ? "Open in Plexamp" : destination.label);
-  if (action instanceof HTMLAnchorElement) {
-    action.href = album.plexampUrl;
-    action.setAttribute("aria-label", "Open in Plexamp · " + description);
+  const url = album.plexampUrl || album.plexUrl;
+  if (url) {
+    const label = album.plexampUrl ? "Open in Plexamp" : "Open in Plex";
+    const action = createServiceIconLink(url, "/icons/plex.svg", label, "outline followed-release-action", !album.plexampUrl);
+    action.setAttribute("aria-label", [label, album.name, album.artist].filter(Boolean).join(" · "));
+    action.append(label);
     card.append(action);
-  } else {
-    open.append(action);
   }
   return card;
 }
@@ -97,7 +88,7 @@ function shelf(key: string, title: string, cards: HTMLElement[], link?: HTMLAnch
 
 export function createDiscoverHome(
   session: DiscoverySession,
-  releaseCard: (release: FollowedRelease) => HTMLElement,
+  cards: Pick<Cards, "followedReleaseCard" | "shelfReleaseLink">,
   layoutChanged: () => void,
 ) {
   const visible = () => session.active && !document.hidden && document.querySelector("#discover.active");
@@ -125,7 +116,7 @@ export function createDiscoverHome(
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      shelf("upcoming", "Upcoming releases", data.items.map(releaseCard));
+      shelf("upcoming", "Upcoming releases", data.items.map(cards.followedReleaseCard));
       upcomingDue = Date.now() + (data.pendingCount ? 15_000 : 300_000);
       retryUpcoming = data.pendingCount || data.retryingCount
         ? setTimeout(loadUpcoming, upcomingDue - Date.now()) : undefined;
@@ -153,8 +144,8 @@ export function createDiscoverHome(
       const history = document.createElement("a");
       history.href = "/" + encodeURIComponent(session.currentUser.username) + "/requests?status=requested";
       history.textContent = "View requests";
-      shelf("pending", "Your pending requests", data.pending.map(releaseCard), history);
-      shelf("recent", "Recently added to Plex", data.recent.map(recentCard));
+      shelf("pending", "Your pending requests", data.pending.map(cards.followedReleaseCard), history);
+      shelf("recent", "Recently added to Plex", data.recent.map(album => recentCard(album, cards.shelfReleaseLink)));
       homeTime = Date.now();
       layoutChanged();
       if (visible()) void loadUpcoming();

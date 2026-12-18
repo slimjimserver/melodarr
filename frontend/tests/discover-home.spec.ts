@@ -2,6 +2,8 @@ import { devices, expect, test, type Page } from "@playwright/test";
 
 const initial = { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] as string[] };
 const album = { id: "fixture-album", name: "Third Light", artist: "Night Train", type: "Album", date: "2026-01-01" };
+const recentAlbum = { ...album, id: "bda9a952-275a-483c-8bca-cb649f045717", name: "On Record" };
+const recentPath = "/albums/" + recentAlbum.id;
 
 test.beforeEach(async ({ request }) => {
   await request.post("/__reset");
@@ -14,10 +16,13 @@ async function home(page: Page, plexampUrl = "") {
     layout,
     pending: [{ ...album, requestStatus: "downloading", availability: "downloading", downloadStatus: { progress: 68 } }],
     recent: [
-      { ...album, name: "On Record", addedAt: 1770000000, plexUrl: "https://app.plex.tv/desktop/#!/album", plexampUrl },
-      { ...album, name: "Local Copy", addedAt: 1769990000, plexUrl: "https://app.plex.tv/desktop/#!/local", plexampUrl: "" },
+      { ...recentAlbum, addedAt: 1770000000, plexUrl: "https://app.plex.tv/desktop/#!/album", plexampUrl },
+      { ...album, id: "", name: "Local Copy", addedAt: 1769990000, plexUrl: "https://app.plex.tv/desktop/#!/local", plexampUrl: "" },
     ],
   } }));
+  await page.route(url => url.pathname === "/api/music/release-group/" + recentAlbum.id, route => route.fulfill({
+    json: { ...recentAlbum, title: recentAlbum.name, releases: [] },
+  }));
   await page.route("**/api/me/discover/layout", route => {
     expect(route.request().method()).toBe("PUT");
     expect(route.request().headers()["x-csrf-token"]).toBe("csrf-ada");
@@ -68,7 +73,9 @@ test("Discover shows pending albums, Plex additions and upcoming releases withou
   const recent = page.getByRole("region", { name: "Recently added to Plex" });
   const web = recent.getByRole("link", { name: "Open in Plex · On Record · Night Train" });
   await expect(web).toHaveAttribute("href", /app.plex.tv/);
-  await expect(web.getByText("Open in Plex", { exact: true })).toBeVisible();
+  await expect(web).toHaveText("Open in Plex");
+  await expect(web).toHaveAttribute("target", "_blank");
+  await expect(recent.getByRole("link", { name: "Open details for On Record" })).toHaveAttribute("href", recentPath);
   await expect(recent.getByText("Open in Plexamp")).toHaveCount(0);
   await expect(recent).toContainText("On Record");
   await page.locator("#logout").click();
@@ -78,20 +85,25 @@ test("Discover shows pending albums, Plex additions and upcoming releases withou
 
 const plexampUrl = "https://listen.plex.tv/album/record?source=server-1&key=%2Flibrary%2Fmetadata%2F123";
 
-test("recent albums offer a keyboard-accessible Plexamp link alongside Plex Web", async ({ page }) => {
+test("recent albums open their Melodarr details with a separate keyboard-accessible Plexamp action", async ({ page }) => {
   await home(page, plexampUrl);
   const recent = page.getByRole("region", { name: "Recently added to Plex" });
-  const web = recent.getByRole("link", { name: "Open in Plex · On Record · Night Train" });
+  const details = recent.getByRole("link", { name: "Open details for On Record" });
   const player = recent.getByRole("link", { name: "Open in Plexamp · On Record · Night Train" });
-  await expect(web).toHaveAttribute("href", "https://app.plex.tv/desktop/#!/album");
-  await expect(web).toHaveAttribute("target", "_blank");
+  await expect(details).toHaveAttribute("href", recentPath);
+  await expect(details).not.toHaveAttribute("target");
   await expect(player).toHaveText("Open in Plexamp");
   await expect(player).toHaveAttribute("href", plexampUrl);
   const tops = await recent.locator(".followed-release-action").evaluateAll(actions =>
     actions.map(action => action.getBoundingClientRect().top));
   expect(tops).toHaveLength(2);
   expect(tops[0]).toBeCloseTo(tops[1], 0);
-  await web.focus();
+  await details.getByRole("heading").click();
+  await expect(page).toHaveURL(recentPath);
+  await expect(page.locator("#detail-title")).toHaveText("On Record");
+  await page.goBack();
+  await expect(recent).toBeVisible();
+  await details.focus();
   await page.keyboard.press("Tab");
   await expect(player).toBeFocused();
   await page.route("https://listen.plex.tv/**", route => route.fulfill({ contentType: "text/html", body: "Plexamp" }));
@@ -102,15 +114,25 @@ test("recent albums offer a keyboard-accessible Plexamp link alongside Plex Web"
 test.describe("mobile recent albums", () => {
   test.use({ viewport: { width: 320, height: 750 }, userAgent: devices["iPhone 13"].userAgent, hasTouch: true });
 
-  test("the artwork and visible Plexamp action share one tappable link", async ({ page }) => {
+  test("the artwork opens Melodarr and only the player button opens Plexamp", async ({ page }) => {
     await home(page, plexampUrl);
     const recent = page.getByRole("region", { name: "Recently added to Plex" });
-    const link = recent.getByRole("article").filter({ hasText: "On Record" }).getByRole("link");
-    await expect(link).toHaveCount(1);
-    await expect(link).toHaveAttribute("href", plexampUrl);
-    await expect(link).not.toHaveAttribute("target");
-    await expect(link).toHaveAccessibleName("Open in Plexamp · On Record · Night Train");
-    const action = link.getByText("Open in Plexamp", { exact: true });
+    const card = recent.getByRole("article").filter({ hasText: "On Record" });
+    const details = card.getByRole("link", { name: "Open details for On Record" });
+    const action = card.getByRole("link", { name: "Open in Plexamp · On Record · Night Train" });
+    await expect(card.getByRole("link")).toHaveCount(2);
+    await expect(action).toHaveAttribute("href", plexampUrl);
+    await expect(action).not.toHaveAttribute("target");
+    await details.locator(".recommendation-art").tap();
+    await expect(page).toHaveURL(recentPath);
+    await expect(page.locator("#detail-title")).toHaveText("On Record");
+    await page.goBack();
+    // The whitespace between metadata and the button belongs to details too.
+    const bounds = await details.boundingBox();
+    expect((await action.boundingBox())!.y).toBeCloseTo(bounds!.y + bounds!.height, 0);
+    await details.tap({ position: { x: bounds!.width / 2, y: bounds!.height - 1 } });
+    await expect(page).toHaveURL(recentPath);
+    await page.goBack();
     await expect(action).toBeVisible();
     expect((await action.boundingBox())!.height).toBeGreaterThanOrEqual(44);
     expect(await action.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
@@ -118,6 +140,20 @@ test.describe("mobile recent albums", () => {
     await action.tap();
     await expect(page).toHaveURL(plexampUrl);
   });
+});
+
+test("an unmatched Plex album never opens a different album or the external player from its artwork", async ({ page }) => {
+  await home(page);
+  const card = page.getByRole("region", { name: "Recently added to Plex" })
+    .getByRole("article").filter({ hasText: "Local Copy" });
+  await expect(card).toContainText("No release-group match");
+  const player = card.getByRole("link", { name: "Open in Plex · Local Copy · Night Train" });
+  await expect(card.getByRole("link")).toHaveCount(1);
+  await expect(player).toHaveAttribute("href", "https://app.plex.tv/desktop/#!/local");
+  await card.locator(".recommendation-art").click();
+  await expect(page).toHaveURL("/");
+  expect(page.context().pages()).toHaveLength(1);
+  await expect(card).toBeVisible();
 });
 
 test("listeners can dismiss, reorder and restore sections on a small screen", async ({ page }) => {

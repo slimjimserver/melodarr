@@ -103,6 +103,18 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
     return card;
   }
 
+  function shelfReleaseLink(group: ReleaseGroup) {
+    const title = releaseGroupDisplayTitle(group);
+    const open = document.createElement("a");
+    open.className = "recommendation-open";
+    open.href = detailPath("release-group", group.id);
+    open.setAttribute("aria-label", `Open details for ${title}`);
+    open.title = [title, group.artist].filter(Boolean).join(" - ");
+    interceptInternalLink(open, () => showDetail("release-group", group.id));
+    addDetailPrefetch(open, "release-group", group.id);
+    return open;
+  }
+
   let followedCardId = 0;
   function followedReleaseCard(group: FollowedRelease) {
     const card = document.createElement("article");
@@ -111,13 +123,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
     title.textContent = releaseGroupDisplayTitle(group);
     const artist = document.createElement("span");
     artist.textContent = group.artist;
-    const open = document.createElement("a");
-    open.className = "recommendation-open";
-    open.href = detailPath("release-group", group.id);
-    open.setAttribute("aria-label", `Open details for ${title.textContent}`);
-    open.title = `${title.textContent} — ${group.artist}`;
-    interceptInternalLink(open, () => showDetail("release-group", group.id));
-    addDetailPrefetch(open, "release-group", group.id);
+    const open = shelfReleaseLink(group);
     const date = document.createElement("time");
     date.dateTime = group.date;
     // Midnight UTC keeps release days stable when a browser is west of Greenwich.
@@ -204,7 +210,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
     return card;
   }
 
-  return { createCard, createSearchArtistCard, createPlexArtistCard, createReleaseCard, followedReleaseCard, createReleaseGroupCard };
+  return { createCard, createSearchArtistCard, createPlexArtistCard, createReleaseCard, shelfReleaseLink, followedReleaseCard, createReleaseGroupCard };
 }
 
 export type Cards = ReturnType<typeof createCards>;

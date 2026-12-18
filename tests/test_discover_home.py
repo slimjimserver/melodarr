@@ -93,6 +93,7 @@ class DiscoverHomeTests(DatabaseTestCase):
             result = self.client.get(HOME).get_json()["recent"]
         self.assertEqual(len(result), 12)
         self.assertEqual([item["name"] for item in result[:3]], ["Album 15", "Album 14", "Album 12"])
+        self.assertEqual([item["id"] for item in result[:3]], ["", str(UUID(int=9)), ""])
         self.assertEqual(result[0]["plexampUrl"], "https://listen.plex.tv/album/owned?source=test&key=%2Flibrary%2Fmetadata%2F15")
         self.assertEqual(result[1]["plexampUrl"], "")
         self.assertNotIn("never-share", str(result))

@@ -38,11 +38,10 @@ main:has(> #discover.active) {
   color: var(--foreground);
 }
 .discover-shelf .followed-heading { margin-bottom: 14px; }
-/* A single link wraps both the cover and the action. Span both card rows. */
-[data-section="recent"] .recommendation-open:only-child {
-  grid-row: 1 / -1;
-  grid-template-rows: auto 1fr auto;
-}
+/* Keep the space above the player button inside the album's hit area. */
+[data-section="recent"] .followed-release-card { row-gap: 0; }
+[data-section="recent"] .recommendation-open:not(:only-child) { padding-bottom: clamp(8px, 1.5vw, 12px); }
+[data-section="recent"] div.recommendation-open { cursor: default; }
 .hide-recommendation { float: right; margin: -9px 0 0 8px; color: var(--foreground-muted); }
 #discover-layout { width: min(510px, calc(100% - 28px)); padding: clamp(16px, 4vw, 26px); }
 #discover-layout h2 { font-size: 24px; letter-spacing: -.035em; margin: 0; }
