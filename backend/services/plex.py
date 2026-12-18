@@ -63,6 +63,24 @@ def machine_identifier(config):
     return identity.attrib.get("machineIdentifier", "")
 
 
+def collection_container(response, collections, *, allow_unwrapped=False):
+    """Recognize a collection or an explicit empty result, even with HTTP 200 errors."""
+    try:
+        payload = response.json()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Plex returned an invalid JSON response") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Plex returned an invalid JSON document")
+    container = payload.get("MediaContainer", payload if allow_unwrapped else None)
+    if not isinstance(container, dict):
+        raise ValueError("Plex returned an invalid MediaContainer")
+    if not any(name in container for name in collections) and _integer(
+        container.get("size", container.get("totalSize"))
+    ) != 0:
+        raise ValueError("Plex response is missing its collection")
+    return container
+
+
 def music_sections(config):
     """Return the selectable music-library sections on a Plex server."""
     base = config["url"]
@@ -75,7 +93,13 @@ def music_sections(config):
         timeout=12,
     )
     sections_response.raise_for_status()
-    directories = sections_response.json().get("MediaContainer", {}).get("Directory", [])
+    container = collection_container(sections_response, ("Directory",))
+    directories = container.get("Directory", [])
+    if not isinstance(directories, list) or not all(isinstance(row, dict) for row in directories):
+        raise ValueError("Plex returned an invalid section list")
+    total = page_total(container, 0, len(directories), None)
+    if total is not None and total != len(directories):
+        raise ValueError("Plex returned an incomplete section list")
     return [
         {"id": str(section["key"]), "title": section.get("title") or f"Library {section['key']}"}
         for section in directories
@@ -314,24 +338,46 @@ def _normalize_track(config, section, item):
     }
 
 
+def page_total(container, start, returned, previous_total):
+    """Reject partial scans before replacing a snapshot or advancing history."""
+    if _integer(container.get("offset", start)) != start:
+        raise ValueError("Plex returned an unexpected page offset")
+    if _integer(container.get("size", returned)) != returned:
+        raise ValueError("Plex returned an inconsistent page size")
+    total = _integer(container.get("totalSize", previous_total))
+    if total is None and "totalSize" in container:
+        raise ValueError("Plex returned an invalid collection size")
+    if previous_total is not None and total < previous_total:
+        raise ValueError("Plex collection shrank during pagination")
+    if total is not None and (start + returned > total or (not returned and start < total)):
+        raise ValueError("Plex returned an incomplete collection")
+    return total
+
+
 def _metadata_pages(config, path, headers, **params):
     """Bound response sizes while retaining all items in large libraries."""
     start = 0
+    page_size = 500
+    total = None
+    previous_page = None
     while True:
         response = timed_request(
             "Plex", request_without_redirects,
             requests.get, f"{config['url']}{path}",
             params={**params, "includeGuids": 1,
-                    "X-Plex-Container-Start": start, "X-Plex-Container-Size": 500},
+                    "X-Plex-Container-Start": start, "X-Plex-Container-Size": page_size},
             headers=headers, timeout=20,
         )
         response.raise_for_status()
-        container = response.json().get("MediaContainer", {})
+        container = collection_container(response, ("Metadata",))
         items = container.get("Metadata", [])
+        if not isinstance(items, list) or (items and items == previous_page):
+            raise ValueError("Plex returned an invalid or repeated metadata page")
+        total = page_total(container, start, len(items), total)
+        previous_page = items
         yield from items
         start += len(items)
-        total = _integer(container.get("totalSize"))
-        if not items or total is None or start >= total:
+        if (total is None and len(items) < page_size) or (total is not None and start >= total):
             break
 
 

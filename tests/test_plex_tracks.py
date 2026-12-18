@@ -417,6 +417,65 @@ class PlexTrackTests(DatabaseTestCase):
         self.assertEqual([track["ratingKey"] for track in inventory["tracks"]], ["1", "2"])
         self.assertEqual(http.call_count, 4)
 
+    def test_full_pages_without_total_continue_until_a_short_page(self):
+        def get(url, **kwargs):
+            if url.endswith("/library/sections"):
+                return Response(payload={"MediaContainer": {
+                    "size": "1", "Directory": [{"type": "artist", "key": "1"}],
+                }})
+            params = kwargs["params"]
+            if params["type"] != 10:
+                return Response(payload={"MediaContainer": {"size": "0"}})
+            start = params["X-Plex-Container-Start"]
+            end = min(start + params["X-Plex-Container-Size"], 501)
+            return Response(payload={"MediaContainer": {
+                "offset": str(start), "size": str(end - start),
+                "Metadata": [track_item(str(n)) for n in range(start, end)],
+            }})
+
+        with patch.object(plex.requests, "get", side_effect=get) as http:
+            inventory = plex.full_library_scan(CONFIG)
+        self.assertEqual(len(inventory["tracks"]), 501)
+        self.assertEqual(http.call_count, 5)
+
+    def test_incomplete_plex_scan_preserves_the_previous_library_and_track_index(self):
+        self.snapshot()
+        self.enrich()
+        sections = {"MediaContainer": {"Directory": [{"type": "artist", "key": "1"}]}}
+        first = {"MediaContainer": {"totalSize": 2, "Metadata": [track_item("1")]}}
+        empty = {"MediaContainer": {"size": 0}}
+        full_page = {"MediaContainer": {"Metadata": [track_item(str(n)) for n in range(500)]}}
+        for pages in (
+            [{}],  # Missing section list envelope.
+            [{"MediaContainer": {
+                "size": "2", "Directory": [{"type": "movie", "key": "2"}],
+            }}],  # The second section is missing.
+            [sections, empty, empty, first, {"MediaContainer": {"offset": 1, "size": 0, "totalSize": 1}}],
+            [sections, empty, empty, full_page, full_page],
+            [sections, empty, empty, first, empty],  # Truncated response without a new total.
+            [sections, empty, empty, first, first],  # Server ignored pagination.
+            [sections, empty, empty, first, {"MediaContainer": {
+                "offset": 2, "totalSize": 2, "Metadata": [track_item("2")],
+            }}],
+        ):
+            with (
+                self.subTest(page_count=len(pages), last_fields=tuple(pages[-1].get("MediaContainer", {}))),
+                patch.object(plex.requests, "get", side_effect=[Response(payload=page) for page in pages]),
+            ):
+                with self.assertRaises(ValueError):
+                    plex.full_library_scan(CONFIG)
+                self.assertEqual(plex.cached_library_snapshot(CONFIG)["scannedAt"], 1)
+                self.assertTrue(plex.recording_availability(CONFIG, RECORDING)["available"])
+
+    def test_successful_empty_scan_can_still_remove_all_tracks(self):
+        self.snapshot()
+        self.enrich()
+        with patch.object(plex.requests, "get", return_value=Response(payload={
+            "MediaContainer": {"size": 0, "Directory": []},
+        })):
+            self.assertEqual(plex.full_library_scan(CONFIG)["tracks"], [])
+        self.assertFalse(plex.recording_availability(CONFIG, RECORDING)["available"])
+
     def test_recent_album_children_cover_tracks_when_recent_endpoint_returns_albums(self):
         def get(url, **kwargs):
             if url.endswith("/children"):

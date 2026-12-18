@@ -1,6 +1,6 @@
 # Development and migrations
 
-Follow the [local development instructions](../README.md#local-development) to install dependencies and build the browser assets. Rebuild after changing TypeScript, styles, or static HTML so the compressed files match the originals.
+Follow the [local development instructions](../README.md#local-development) to install dependencies and build the browser assets.
 
 ## Where changes belong
 
@@ -19,7 +19,7 @@ Follow the [local development instructions](../README.md#local-development) to i
 
 ## Database upgrades
 
-The application database uses SQLite's `PRAGMA user_version`. New databases and installations from before versioning start at 0. The first migration builds or upgrades the existing schema to version 1. Version 2 adds `discover_layouts`, with one optional row per user and cascading deletion. Startup rejects newer schemas before initializing the cache. The rebuildable search index has its own schema version.
+The application database uses SQLite's `PRAGMA user_version`. New databases and installations from before versioning start at 0. The first migration builds or upgrades the existing schema to version 1. Version 2 adds `discover_layouts`, with one optional row per user and cascading deletion. Version 3 records explicit unfollows per user in `artist_auto_follow_exclusions`. Startup rejects newer schemas before initializing the cache. The rebuildable search index has its own schema version.
 
 To add a migration, write an `upgrade(connection)` function in the next numbered module and append it to `MIGRATIONS` in `backend/storage/migrations/__init__.py`. Keep existing positions stable because the version records how many migrations have completed. Use the supplied connection and individual SQL statements. The runner owns the transaction, rechecks the version under a writer lock, and commits schema changes and the version together.
 
@@ -29,15 +29,20 @@ Add tests for a new installation, an upgrade with existing data, a second startu
 
 ## Verification
 
-Run from the repository root with the Python environment active.
+Run from the repository root with the Python environment active. Choose checks by what changed. A full suite includes its focused tests.
 
-```sh
-python -m unittest discover -s tests -t .
-python -m unittest tests.test_storage_migrations tests.test_worker_startup
-pnpm --dir frontend run build
-pnpm --dir frontend exec playwright install chromium
-pnpm --dir frontend run test:browser
-pnpm --dir frontend run test:benchmark
-```
+| What to verify | Command | Evidence |
+| --- | --- | --- |
+| Storage or startup | `python -m unittest tests.test_storage_migrations tests.test_worker_startup` | Upgrades preserve data and recover after failure. Storage initializes before workers start. |
+| Backend across modules | `python -m unittest discover -s tests -t .` | The full Python suite passes with isolated storage. |
+| TypeScript only | `pnpm --dir frontend run check` | Type checking passes without rebuilding assets. |
+| Browser assets | `pnpm --dir frontend run build` | Type checking passes and the bundles and compressed files are regenerated. |
+| One UI flow | `pnpm --dir frontend run test:browser release-artist-links.spec.ts` | Each resolved credit opens the correct artist. Substitute the relevant spec for other flows. |
+| Shared UI behavior | `pnpm --dir frontend run test:browser` | The full Chromium suite passes against the built app. |
+| Benchmark tooling | `pnpm --dir frontend run test:benchmark` | Request safeguards and network measurements pass their own tests. See the [fixture benchmark](../frontend/perf/README.md#setup-and-safe-first-run) for measurements. |
 
-Backend tests use temporary storage. Import `tests._test_environment` before any backend modules so paths are isolated before configuration loads. Shared Flask and service fixtures live in `tests/helpers.py`. For UI changes, exercise the built application in Playwright using the fixture server on port 4173. Assert what users can see or do and which requests reach the server.
+**Python fixtures.** Import `tests._test_environment` before backend modules so paths point to temporary storage when configuration loads. Shared Flask and service fixtures live in `tests/helpers.py`.
+
+**Chromium setup.** The browser and benchmark suites run separately. Both need Chromium. Run `pnpm --dir frontend exec playwright install chromium` on first use or when Playwright needs a new revision.
+
+**Browser fixtures.** Rebuild after changes to TypeScript, styles or static HTML. Playwright starts its own server on `127.0.0.1:4173`. The request history fixture uses the repository's `.venv` if present, otherwise `python` on PATH. Set `MELODARR_TEST_PYTHON` to select another interpreter.

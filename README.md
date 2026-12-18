@@ -120,20 +120,21 @@ Local builds pull base images from Docker Hub. To use Amazon ECR Public for base
 
 ### Local development
 
-From the repository root, with a Python virtual environment active and pnpm installed, run
+Run these commands from the repository root with a Python virtual environment active and pnpm installed. CI uses Python 3.13, Node.js 22 and the pnpm version pinned in [frontend/package.json](frontend/package.json).
 
 ```sh
 python -m pip install -r backend/requirements.txt
 pnpm --dir frontend install --frozen-lockfile
 pnpm --dir frontend run build
-python -m backend.app
 ```
+
+The [test fixtures](docs/development.md#verification) provide their own storage and server. To run Melodarr with your configured data, use `python -m backend.app`. Startup automatically upgrades existing databases. Back up the data directory before upgrading.
 
 The local server listens on port `5056` by default. Set `PORT` to change it or `FLASK_DEBUG=1` to enable the development reloader. The existing `python backend/app.py` command also works.
 
 Both the local server and Docker start background jobs in the web process so they share in-memory queues. Stop any separate `backend.worker` process before starting the app. Keep Gunicorn at one worker with multiple threads.
 
-Melodarr upgrades existing databases automatically at startup. Back up the data directory before upgrading. See [Development and migrations](docs/development.md) for the module layout, test commands, and upgrade process.
+See [Development and migrations](docs/development.md) for the module layout and upgrade process.
 
 ## License
 

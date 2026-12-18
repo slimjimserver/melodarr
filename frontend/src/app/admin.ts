@@ -21,6 +21,11 @@ let adminRequestsPagination = emptyAdminPage;
 
 export function resetAdminState() {
   adminUsersRequest += 1;
+  adminUsers = [];
+  $("#users-search").value = "";
+  $("#users-table").replaceChildren();
+  setMessage($("#users-message"), "");
+  setAdminUserStats();
   resetAdminRequests();
 }
 
@@ -519,6 +524,8 @@ export async function refreshAdminUsers() {
 }
 
 async function deleteAdminUser(user: AdminUser, button: HTMLButtonElement) {
+  const owner = currentUser;
+  if (owner?.role !== "admin") return;
   const displayName = adminUserDisplayName(user);
   if (!window.confirm(
     `Delete ${displayName}? This permanently removes their account, request history, invitations, and queued work. This cannot be undone.`,
@@ -531,6 +538,7 @@ async function deleteAdminUser(user: AdminUser, button: HTMLButtonElement) {
     await api(`/api/admin/users/${encodeURIComponent(String(user.id))}`, {
       method: "DELETE",
     });
+    if (currentUser !== owner) return;
     adminUsers = adminUsers.filter((candidate) => candidate.id !== user.id);
     setAdminUserStats();
     renderAdminUsers();
@@ -538,6 +546,7 @@ async function deleteAdminUser(user: AdminUser, button: HTMLButtonElement) {
     setMessage($("#users-message"), message);
     showToast(message);
   } catch (error) {
+    if (currentUser !== owner) return;
     setMessage($("#users-message"), error.message, true);
     showToast(error.message, true);
     if (button.isConnected) {

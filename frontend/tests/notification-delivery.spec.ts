@@ -77,11 +77,12 @@ test("the installed worker keeps push links and notification clicks on this orig
     });
     Object.defineProperty(self.clients, "matchAll", { value: async () => [] });
     Object.defineProperty(self.clients, "openWindow", { value: async (url: string) => { opened.push(url); } });
-    for (const url of ["/albums/a?mode=1#tracks", "https://other.example.test/x", "//other.example.test/y"]) {
+    for (const url of ["/albums/a?mode=1#tracks", "https://other.example.test/x", "//other.example.test/y",
+      self.location.origin + "//other.example.test/y", null]) {
       for (const kind of ["push", "notificationclick"]) {
         const work: Promise<unknown>[] = [];
         const event = Object.assign(new Event(kind), {
-          data: { json: () => ({ title: "Fixture", url }) },
+          data: { json: () => url === null ? null : { title: "Fixture", url } },
           notification: { data: { url }, close() {} },
           waitUntil(promise: Promise<unknown>) { work.push(promise); },
         });
@@ -91,6 +92,6 @@ test("the installed worker keeps push links and notification clicks on this orig
     }
     return { notifications, opened };
   });
-  const allowed = ["/albums/a?mode=1#tracks", "/", "/"];
+  const allowed = ["/albums/a?mode=1#tracks", "/", "/", "/", "/"];
   expect(results).toEqual({ notifications: allowed, opened: allowed });
 });

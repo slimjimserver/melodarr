@@ -21,7 +21,7 @@ class CompressionTests(DatabaseTestCase):
 
         with patch("backend.application.safe_join", return_value=source_path):
             response = self.client.get(
-                "/static/app.js",
+                "/static/app.js?v=123456abcdef",
                 headers={"Accept-Encoding": "br, gzip"},
             )
 
@@ -31,6 +31,17 @@ class CompressionTests(DatabaseTestCase):
         self.assertIn("immutable", response.headers["Cache-Control"])
         self.assertIn("Accept-Encoding", response.headers["Vary"])
         response.close()
+
+    def test_stable_asset_urls_revalidate_after_a_deployment(self):
+        for path in ("/static/site.webmanifest", "/static/index.html", "/favicon.ico"):
+            for encoding in ("identity", "br, gzip"):
+                with self.subTest(path=path, encoding=encoding), self.client.get(
+                    path, headers={"Accept-Encoding": encoding}
+                ) as response:
+                    self.assertEqual(response.status_code, 200)
+                    self.assertTrue(response.cache_control.no_cache)
+                    self.assertFalse(response.cache_control.immutable)
+                    self.assertNotIn("Expires", response.headers)
 
     @patch("backend.routes.library.plex.cached_library_snapshot")
     @patch("backend.routes.library.get_service")

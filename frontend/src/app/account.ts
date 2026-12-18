@@ -43,7 +43,12 @@ export function createAccountPages(
   const tasteMutations = new Map<string, {
     owner: CurrentUser; included: boolean; previous: boolean; pending: boolean; message: string;
   }>();
-  window.addEventListener("melodarr-signed-out", () => tasteMutations.clear());
+  window.addEventListener("melodarr-signed-out", () => {
+    tasteMutations.clear();
+    activeAccountUsername = "";
+    activeAccountRequestQuery = "";
+    $("#account-content").replaceChildren();
+  });
 
   function setActiveAccountRoute(page: AccountPage | null) {
     document.querySelectorAll<HTMLAnchorElement>("[data-account-route]").forEach((link) => {

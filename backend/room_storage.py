@@ -63,8 +63,11 @@ def _rebuild_legacy_codes(connection):
     connection.execute(
         "CREATE UNIQUE INDEX rooms_active_code ON rooms(code) WHERE status='active'"
     )
-    if connection.execute("PRAGMA foreign_key_check").fetchone():
-        raise RuntimeError("Room code migration failed its foreign key check.")
+    # This transaction only rebuilds the Rooms parent. The baseline upgrade
+    # removes known unrelated orphans before checking the entire database.
+    for child, _, parent, _ in connection.execute("PRAGMA foreign_key_check"):
+        if child.lower() == "rooms" or parent.lower() == "rooms":
+            raise RuntimeError("Room code migration failed its foreign key check.")
 
 
 def migrate(connection):

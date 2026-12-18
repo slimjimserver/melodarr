@@ -8,6 +8,7 @@ from tests.helpers import DatabaseTestCase, Response
 
 import json
 import sqlite3
+from contextlib import closing
 from copy import deepcopy
 from threading import Barrier, Thread
 from unittest.mock import Mock, patch
@@ -1642,7 +1643,7 @@ class RoomTests(RoomTestCase):
         )
 
     def test_migration_adds_live_boundary_to_existing_rooms_idempotently(self):
-        with sqlite3.connect(":memory:") as connection:
+        with closing(sqlite3.connect(":memory:")) as connection:
             room_storage.migrate(connection)
             connection.execute("ALTER TABLE rooms DROP COLUMN next_item_id")
             connection.execute("ALTER TABLE rooms DROP COLUMN up_next")
@@ -2437,7 +2438,7 @@ class RoomTests(RoomTestCase):
     def test_migration_relaxes_legacy_identity_and_preserves_journals_and_foreign_keys(
         self,
     ):
-        with sqlite3.connect(":memory:") as connection:
+        with closing(sqlite3.connect(":memory:")) as connection:
             connection.execute("PRAGMA foreign_keys=ON")
             connection.execute("CREATE TABLE users(id INTEGER PRIMARY KEY)")
             connection.execute("INSERT INTO users VALUES (1)")

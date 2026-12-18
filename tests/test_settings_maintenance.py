@@ -28,6 +28,24 @@ from tests.helpers import DatabaseTestCase
 
 
 class SettingsMaintenanceTests(DatabaseTestCase):
+    def test_invalid_application_urls_cannot_replace_a_working_link(self):
+        headers = {"X-CSRF-Token": self.register()}
+        original = "https://[::1]:5056/music"
+        response = self.client.post(
+            "/api/settings/melodarr", headers=headers,
+            json={"applicationTitle": "Music", "applicationUrl": original},
+        )
+        self.assertEqual(response.status_code, 200)
+        for url in ("https://:5056", "https://music.test:wrong", "https://music.test:65536"):
+            with self.subTest(url=url):
+                for path, method, fields in (
+                    ("/api/settings/melodarr", self.client.post, {"applicationTitle": "Music"}),
+                    ("/api/settings/notifications/global", self.client.put, {"enabled": False}),
+                ):
+                    rejected = method(path, headers=headers, json={**fields, "applicationUrl": url})
+                    self.assertEqual(rejected.status_code, 400, path)
+                self.assertEqual(get_service("melodarr")["applicationUrl"], original)
+
     def test_admin_can_view_and_save_melodarr_instance_settings(self):
         token = self.register()
 

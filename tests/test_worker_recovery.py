@@ -1,4 +1,4 @@
-"""Recovery from transient Room storage failures and malformed Lidarr commands."""
+"""Recovery from transient storage, settings and provider failures."""
 
 import sqlite3
 import unittest
@@ -11,7 +11,88 @@ from tests.helpers import DatabaseTestCase, Response, _StopWorker
 # The test environment must be installed before importing backend configuration.
 from backend import storage
 from backend.workers import lidarr_searches as searches
+from backend.workers import plex, plex_history, plex_metadata
 from backend.workers import rooms as room_worker
+
+
+class PlexWorkerRecoveryTests(unittest.TestCase):
+    def test_library_scanner_retries_unreadable_settings_and_resumes_full_scan(self):
+        config = {"url": "http://plex"}
+        with (
+            patch.object(plex, "job_state", {kind: {} for kind in ("recent", "full")}),
+            patch.object(plex, "requested_scans", set()),
+            patch.object(plex, "get_service", side_effect=[RuntimeError("private path"), config]),
+            patch.object(plex, "time") as clock,
+            patch.object(plex, "wake_requested") as wake,
+            patch.object(plex, "job_result") as result,
+            patch.object(plex.plex, "full_library_scan", return_value={
+                "artists": [], "artistMbids": [], "releaseMbids": [],
+            }) as scan,
+            patch.object(plex, "remove_stale_plex_artist_artwork"),
+            patch.object(plex.room_artwork, "warm_album_artwork"),
+            self.assertLogs(plex.logger, level="WARNING") as logs,
+        ):
+            clock.time.return_value = 100
+            wake.wait.side_effect = [False, _StopWorker]
+            wake.clear.side_effect = lambda: setattr(clock.time, "return_value", 100 + plex.PLEX_RECENT_SCAN_INTERVAL)
+            with self.assertRaises(_StopWorker):
+                plex.run()
+            scan.assert_called_once_with(config)
+            self.assertEqual(result.call_args_list, [
+                call("plex-full", failed=True), call("plex-full", failed=False),
+            ])
+            self.assertNotIn("private path", " ".join(logs.output))
+
+    def test_history_retries_requested_backfill_without_losing_full_window(self):
+        config = {"url": "http://plex"}
+        with (
+            patch.dict(plex_history.job_state),
+            patch.object(plex_history, "sync_requested", True),
+            patch.object(plex_history, "full_sync_requested", True),
+            patch.object(plex_history, "get_service", side_effect=[OSError("private path"), config]),
+            patch.object(plex_history, "time") as clock,
+            patch.object(plex_history, "wake_requested") as wake,
+            patch.object(plex_history.recommendation_worker, "request_refresh"),
+            patch.object(plex_history, "synchronize", return_value={"inserted": 0, "pruned": 0}) as sync,
+            self.assertLogs(plex_history.logger, level="WARNING") as logs,
+        ):
+            clock.time.return_value = 100
+            wake.wait.side_effect = [False, _StopWorker]
+            wake.clear.side_effect = lambda: setattr(clock.time, "return_value", plex_history.job_state["nextExecutionAt"])
+            with self.assertRaises(_StopWorker):
+                plex_history.run()
+            sync.assert_called_once_with(config, full=True)
+            retry, normal = [entry.args[0] for entry in wake.wait.call_args_list]
+            self.assertGreater(retry, 0)
+            self.assertLess(retry, normal)
+            self.assertEqual(normal, plex_history.SYNC_INTERVAL)
+            self.assertIsNone(plex_history.status()["lastError"])
+            self.assertNotIn("private path", " ".join(logs.output))
+
+    def test_enrichment_retains_queued_work_when_settings_are_unreadable(self):
+        config = {"url": "http://plex"}
+        with (
+            patch.dict(plex_metadata.job_state),
+            patch.object(plex_metadata, "queued_artist_ids", {"artist"}),
+            patch.object(plex_metadata, "queued_release_ids", {"release"}),
+            patch.object(plex_metadata, "queued_track_ids", set()),
+            patch.object(plex_metadata, "full_enrichment_requested", False),
+            patch.object(plex_metadata, "get_service", side_effect=[RuntimeError("private path"), config]),
+            patch.object(plex_metadata, "wake_requested") as wake,
+            patch.object(plex_metadata, "job_result") as result,
+            patch.object(plex_metadata, "_resolve_release_groups", return_value=set()) as releases,
+            patch.object(plex_metadata, "_resolve_tracks"),
+            patch.object(plex_metadata, "_warm_artist_discographies") as artists,
+            self.assertLogs(plex_metadata.logger, level="WARNING") as logs,
+        ):
+            wake.wait.side_effect = [True, False, _StopWorker]
+            with self.assertRaises(_StopWorker):
+                plex_metadata.run()
+            self.assertEqual(wake.wait.call_args_list, [call(None), call(60), call(None)])
+            releases.assert_called_once_with(config, {"release"})
+            artists.assert_called_once_with(config, {"artist"})
+            result.assert_any_call("plex-metadata", failed=True, retry_after=60)
+            self.assertNotIn("private path", " ".join(logs.output))
 
 
 class RoomWorkerRecoveryTests(unittest.TestCase):

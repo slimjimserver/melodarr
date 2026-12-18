@@ -170,7 +170,6 @@ class PlexMetadataWorkerTests(unittest.TestCase):
         calls = Mock()
         config = {"url": "http://plex"}
         with (
-            patch.object(plex_metadata_worker, "get_service", return_value=config),
             patch.object(plex_metadata_worker, "_resolve_release_groups", return_value={"inferred"}) as releases,
             patch.object(plex_metadata_worker, "_resolve_tracks") as tracks,
             patch.object(plex_metadata_worker, "_warm_artist_discographies") as artists,
@@ -178,7 +177,7 @@ class PlexMetadataWorkerTests(unittest.TestCase):
             calls.attach_mock(releases, "releases")
             calls.attach_mock(tracks, "tracks")
             calls.attach_mock(artists, "artists")
-            plex_metadata_worker._run_enrichment({"existing"}, {"release"}, {"track"})
+            plex_metadata_worker._run_enrichment(config, {"existing"}, {"release"}, {"track"})
         self.assertEqual([call[0] for call in calls.mock_calls], ["releases", "tracks", "artists"])
         artists.assert_called_once_with(config, {"existing", "inferred"})
         self.assertFalse(plex_metadata_worker.status()["running"])

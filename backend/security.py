@@ -176,6 +176,13 @@ def admin_required(view):
     return wrapped
 
 
+def valid_session_csrf():
+    """Compare header bytes so malformed token text is rejected normally."""
+    expected = session.get("csrf_token", "")
+    received = request.headers.get("X-CSRF-Token", "")
+    return bool(expected) and compare_digest(expected.encode(), received.encode())
+
+
 def verify_csrf_token():
     """Reject state-changing API requests without the session's CSRF token."""
     if request.method not in {"POST", "PUT", "PATCH", "DELETE"} or not request.path.startswith("/api/"):
@@ -191,10 +198,8 @@ def verify_csrf_token():
         return None
     if _request_allows_api_key() and _valid_automation_api_key():
         return None
-    expected_token = session.get("csrf_token", "")
-    received_token = request.headers.get("X-CSRF-Token", "")
-    if not expected_token:
+    if not session.get("csrf_token"):
         return api_error("Sign in is required.", 401)
-    if not compare_digest(expected_token, received_token):
+    if not valid_session_csrf():
         return api_error("Invalid or missing CSRF token.", 403)
     return None

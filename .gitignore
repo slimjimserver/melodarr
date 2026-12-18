@@ -36,6 +36,7 @@ vapid-private.pem
 !.env.example
 
 # Local tools
+AGENTS.md
 .agents/
 .codex/
 docs/*

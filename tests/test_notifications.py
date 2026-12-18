@@ -629,6 +629,16 @@ class NotificationStorageTests(unittest.TestCase):
         with storage.db() as connection:
             self.assertEqual(connection.execute("SELECT status FROM notification_deliveries").fetchone()["status"], "dead")
 
+    def test_failed_vapid_write_removes_private_key_and_allows_retry(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            notifications, "VAPID_PRIVATE_KEY_FILE", os.path.join(directory, "vapid-private.pem")
+        ):
+            with patch.object(os, "fsync", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                notifications.ensure_vapid_key()
+            self.assertEqual(os.listdir(directory), [])
+            self.assertTrue(notifications.ensure_vapid_key())
+            self.assertEqual(os.listdir(directory), ["vapid-private.pem"])
+
     def test_concurrent_vapid_initialization_keeps_one_identity(self):
         try:
             import cryptography  # noqa: F401
@@ -800,6 +810,16 @@ class NotificationRouteTests(unittest.TestCase):
             with self.subTest(endpoint=endpoint):
                 body = {**valid, "endpoint": endpoint}
                 self.assertEqual(self.client.post("/api/account/notifications/subscriptions", json=body, headers=headers).status_code, 400)
+
+    def test_malformed_push_url_returns_a_validation_error(self):
+        self._login_as(self.user_id)
+        response = self.client.post(
+            "/api/account/notifications/subscriptions",
+            json={"endpoint": "https://[invalid", "keys": {"p256dh": "key", "auth": "auth"}},
+            headers={"X-CSRF-Token": "csrf"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json(), {"error": "Push subscription is invalid."})
 
     def test_partial_notification_routes_reject_sibling_fields_without_clobbering(self):
         self._login_as(self.admin_id)

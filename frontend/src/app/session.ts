@@ -2,7 +2,7 @@ import type { CurrentUser, JsonObject } from "../types";
 
 export let currentUser: CurrentUser | undefined;
 
-export let sessionExpiryHandled = false;
+let sessionExpiryHandled = false;
 
 export function setCurrentUser(user?: CurrentUser) {
   currentUser = user;

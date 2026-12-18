@@ -57,6 +57,30 @@ class AuthenticationTests(DatabaseTestCase):
         self.assertEqual(payload["role"], "admin")
         self.assertTrue(payload["csrfToken"])
 
+    def test_private_responses_are_not_stored_after_logout(self):
+        csrf = self.register()
+        for path in ("/api/auth/me", "/api/settings", "/api/account/notifications"):
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertTrue(response.cache_control.no_store)
+
+        self.client.post("/api/auth/logout", headers={"X-CSRF-Token": csrf})
+        response = self.client.get("/api/auth/me")
+        self.assertEqual(response.status_code, 401)
+        self.assertTrue(response.cache_control.no_store)
+
+    def test_invalid_token_text_does_not_interrupt_the_session(self):
+        csrf = self.register()
+        for path in ("/api/auth/logout", "/api/auth/plex/start"):
+            with self.subTest(path=path):
+                response = self.client.post(
+                    path, json={"purpose": "link"}, headers={"X-CSRF-Token": "invalid-\xe9"}
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.get_json(), {"error": "Invalid or missing CSRF token."})
+        self.assertEqual(self.client.get("/api/auth/me").get_json()["csrfToken"], csrf)
+
     def test_json_endpoints_reject_non_object_bodies(self):
         invalid_body = ["not", "a", "JSON object"]
         for path in ("/api/auth/register", "/api/auth/login"):

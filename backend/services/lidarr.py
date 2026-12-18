@@ -151,24 +151,28 @@ def albums_by_release_group(mbid, config=None):
     return _request("GET", "/album", config=config, params={"foreignAlbumId": mbid})
 
 
-def library_artists(config=None):
-    """Return every artist already tracked by Lidarr."""
-    response = _request("GET", "/artist", config=config, timeout=20)
+def _library_records(response):
+    """Accept complete list responses without treating provider errors as empty libraries."""
     response.raise_for_status()
     data = response.json()
-    if isinstance(data, list):
-        return data
-    return data.get("records", []) if isinstance(data, dict) else []
+    records = data.get("records") if isinstance(data, dict) else data
+    if not isinstance(records, list) or not all(isinstance(row, dict) for row in records):
+        raise ValueError("Invalid Lidarr library response.")
+    if isinstance(data, dict) and "totalRecords" in data:
+        total = data["totalRecords"]
+        if type(total) is not int or total != len(records):
+            raise ValueError("Incomplete Lidarr library response.")
+    return records
+
+
+def library_artists(config=None):
+    """Return every artist already tracked by Lidarr."""
+    return _library_records(_request("GET", "/artist", config=config, timeout=20))
 
 
 def library_albums(config=None):
     """Return every album already tracked by Lidarr."""
-    response = _request("GET", "/album", config=config, timeout=20)
-    response.raise_for_status()
-    data = response.json()
-    if isinstance(data, list):
-        return data
-    return data.get("records", []) if isinstance(data, dict) else []
+    return _library_records(_request("GET", "/album", config=config, timeout=20))
 
 
 def queue_records(config=None):
@@ -489,11 +493,7 @@ def albums_by_artist(artist_id, config=None):
         params={"artistId": artist_id},
         timeout=20,
     )
-    response.raise_for_status()
-    data = response.json()
-    if isinstance(data, list):
-        return data
-    return data.get("records", []) if isinstance(data, dict) else []
+    return _library_records(response)
 
 
 def start_command(values, config=None):

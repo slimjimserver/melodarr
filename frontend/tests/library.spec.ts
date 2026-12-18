@@ -40,6 +40,27 @@ test("library survives direct navigation, refresh, and browser history", async (
   ).__discoveryInitializations)).toBe(1);
 });
 
+test("switching accounts clears Library search and reloads artists for the next session", async ({ page }) => {
+  let reads = 0;
+  await page.route("**/api/library", route => route.fulfill({ json: {
+    artists: [{ name: ++reads === 1 ? "First artist" : "Second artist", section: "Music" }],
+    artistCount: 1,
+  } }));
+  await page.goto("/library");
+  const filter = page.locator("#library-search");
+  await filter.fill("first search");
+  await expect(page.locator("#library-message")).toContainText("first search");
+  await page.locator("#logout").click();
+  const form = page.locator("#login-form");
+  await form.getByLabel("Username").fill("bea");
+  await form.getByLabel("Password").fill("fixture-password");
+  await form.getByRole("button", { name: "Sign in" }).click();
+  await page.locator('header [data-view="library"]').click();
+  await expect(filter).toHaveValue("");
+  await expect(page.locator("#library-results")).toContainText("Second artist");
+  expect(reads).toBe(2);
+});
+
 test("versioned Plex images load after filtering and refresh", async ({ page }) => {
   await page.route("**/api/library", route => route.fulfill({ json: {
     artists: [{ name: "Fixture Artist", section: "Music", artwork: "/api/artwork/plex-artist/100?v=revision" }],

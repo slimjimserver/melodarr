@@ -1,20 +1,24 @@
 # Version control
 .git/
 .github/
+.forgejo/
 
 # Python
-__pycache__/
-*.py[cod]
-.venv/
-*.egg-info/
-.pytest_cache/
+**/__pycache__/
+**/*.py[cod]
+**/.venv*/
+**/*.egg-info/
+**/.pytest_cache/
+.ruff_cache/
 .coverage
 htmlcov/
 
 # Node
-node_modules/
-.pnpm-store/
-*.tsbuildinfo
+**/node_modules/
+**/.pnpm-store/
+**/*.tsbuildinfo
+frontend/test-results/
+**/benchmark-results/
 
 # Generated frontend
 frontend/static/*.js
@@ -25,14 +29,16 @@ frontend/static/*.br
 
 # Runtime data and secrets
 data/
-*.db*
-settings.json
-session-secret.key
-vapid-private.pem
-.env
-.env.*
+cache/
+**/*.db*
+**/settings.json
+**/session-secret.key
+**/vapid-private.pem
+**/.env
+**/.env.*
 
 # Local tools / editors / OS
+**/AGENTS.md
 .agents/
 .codex/
 .idea/

@@ -17,7 +17,6 @@ from flask import (
     current_app,
     jsonify,
     request,
-    session,
     stream_with_context,
 )
 
@@ -25,7 +24,7 @@ from .. import storage
 from ..artwork_cache import cached_artwork, serve_cached_artwork
 from ..responses import api_error
 from ..search import planning, service
-from ..security import current_user, login_required
+from ..security import current_user, login_required, valid_session_csrf
 from ..services import musicbrainz, plex_rooms, room_diagnostics, rooms
 
 blueprint = Blueprint("rooms", __name__)
@@ -144,12 +143,8 @@ def participant(room, *, mutation=False):
         and room["host_user_id"] == user["id"]
         and not (mutation and request.headers.get("X-Room-CSRF"))
     ):
-        if mutation:
-            expected = session.get("csrf_token", "")
-            if not expected or not compare_digest(
-                expected.encode(), request.headers.get("X-CSRF-Token", "").encode()
-            ):
-                raise rooms.RoomError("Invalid or missing CSRF token.", 403)
+        if mutation and not valid_session_csrf():
+            raise rooms.RoomError("Invalid or missing CSRF token.", 403)
         return {"id": f"host:{user['id']}", "name": str(user["username"]), "host": True}
     guest = rooms.guest(room, request.cookies.get("room_guest"))
     if not guest:

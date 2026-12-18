@@ -4,6 +4,7 @@ from tests._test_environment import TEST_ROOT  # noqa: F401
 
 import os
 import tempfile
+from contextlib import contextmanager
 from unittest.mock import patch
 
 from backend import config as backend_config
@@ -186,6 +187,21 @@ class ApplicationFactoryTests(DatabaseTestCase):
                 )
             storage_module._settings_cache_signature = None
             storage_module._settings_cache_value = None
+
+    def test_failed_secret_write_removes_partial_files_and_allows_retry(self):
+        @contextmanager
+        def disk_full(*args, **kwargs):
+            with tempfile.NamedTemporaryFile(*args, **kwargs) as file:
+                yield file
+                raise OSError("disk full")
+
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            backend_config, "SECRET_KEY_FILE", os.path.join(directory, "session-secret.key")
+        ), patch.dict(os.environ, {"MELODARR_SECRET_KEY": ""}):
+            with patch.object(backend_config, "NamedTemporaryFile", disk_full), self.assertRaises(OSError):
+                backend_config.load_session_secret()
+            self.assertEqual(os.listdir(directory), [])
+            self.assertEqual(backend_config.load_session_secret(), backend_config.load_session_secret())
 
     def test_empty_session_secret_file_is_replaced(self):
         with tempfile.TemporaryDirectory(prefix="melodarr-secret-") as directory:

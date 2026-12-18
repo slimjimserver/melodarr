@@ -21,6 +21,27 @@ from tests.helpers import DatabaseTestCase, Response
 
 
 class PlexHistoryClientTests(unittest.TestCase):
+    @patch("backend.services.plex_history.plex.cached_library_index", return_value={})
+    @patch("backend.services.plex_history.requests.get")
+    def test_error_responses_are_not_successful_empty_backfills(self, get, index):
+        config = {"url": "http://plex", "token": "token"}
+
+        def history():
+            return list(plex_history.iter_history(config, since=0, until=1000, section_ids=["music"]))
+
+        for data in ({"error": "unavailable"}, {"MediaContainer": {"error": "unavailable"}}):
+            get.return_value = Response(payload=data)
+            with self.subTest(data=data, endpoint="accounts"), self.assertRaises(ValueError):
+                plex_history.accounts(config)
+            with self.subTest(data=data, endpoint="history"), self.assertRaises(ValueError):
+                history()
+
+        get.return_value = Response(payload={"Account": {"id": 7, "name": "Listener"}})
+        self.assertEqual(plex_history.accounts(config), [{"account_id": "7", "aliases": ("Listener",)}])
+        get.return_value = Response(payload={"size": "0"})
+        self.assertEqual(plex_history.accounts(config), [])
+        self.assertEqual(history(), [])
+
     @patch("backend.services.plex_history.requests.get")
     def test_accounts_normalize_server_local_ids_and_aliases(self, get):
         get.return_value = Response(payload={"MediaContainer": {
@@ -332,6 +353,35 @@ class PlexHistoryClientTests(unittest.TestCase):
 
 
 class PlexHistoryWorkerTests(DatabaseTestCase):
+    @patch("backend.services.plex_history.selected_music_section_ids", return_value=["music"])
+    @patch("backend.services.plex_history.plex.cached_library_index", return_value={})
+    @patch("backend.services.plex_history.requests.get")
+    def test_premature_empty_page_does_not_commit_a_partial_backfill(self, get, index, sections):
+        self.register()
+        with db() as connection:
+            connection.execute("UPDATE users SET plex_id='7' WHERE username='test-user'")
+        config = {"url": "http://plex", "token": "token", "machineIdentifier": "test-server"}
+        account = Response(payload={"MediaContainer": {"Account": [{"id": 7}]}})
+
+        def page(offset, played_at):
+            return Response(payload={"MediaContainer": {
+                "offset": offset, "totalSize": 2, "Metadata": [{
+                    "type": "track", "historyKey": str(offset), "grandparentRatingKey": "artist",
+                    "viewedAt": played_at, "librarySectionID": "music", "accountID": 7,
+                }],
+            }})
+
+        get.side_effect = [
+            account, page(0, 10_000), Response(payload={"MediaContainer": {"size": 0}}),
+            account, page(0, 10_000), page(1, 1_000),
+        ]
+        with self.assertRaises(ValueError):
+            plex_history_worker.synchronize(config, full=True, now=12_000)
+        self.assertEqual(plex_listen_stats(server_id="test-server")["count"], 0)
+        result = plex_history_worker.synchronize(config, now=12_000)
+        self.assertEqual(result["inserted"], 2)
+        self.assertEqual(result["oldestPlayedAt"], 1_000)
+
     @patch("backend.workers.plex_history.plex_history.iter_history")
     @patch("backend.workers.plex_history.plex_history.accounts")
     def test_sync_maps_exact_plex_id_when_server_alias_differs(

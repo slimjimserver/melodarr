@@ -39,10 +39,17 @@ class DeploymentConfigTests(unittest.TestCase):
             dockerfile = file.read()
 
         self.assertNotIn(".js.map", dockerfile)
+        self.assertNotIn("COPY . .", dockerfile)
+        self.assertIn("COPY frontend/icons", dockerfile)
         self.assertIn(
             "COPY --from=frontend-build /app/frontend/static /app/frontend/static",
             dockerfile,
         )
+
+    def test_compose_passes_secure_cookie_setting_to_the_container(self):
+        compose = os.path.join(os.path.dirname(__file__), "..", "docker-compose.yml")
+        with open(compose, encoding="utf-8") as file:
+            self.assertIn("MELODARR_COOKIE_SECURE: ${MELODARR_COOKIE_SECURE:-false}", file.read())
 
     def test_gunicorn_runs_one_process_with_threaded_concurrency(self):
         project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

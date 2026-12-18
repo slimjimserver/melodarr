@@ -104,7 +104,6 @@ def serve_precompressed_static():
         response = send_file(
             compressed_path,
             conditional=True,
-            max_age=STATIC_CACHE_TTL,
             mimetype=mimetypes.guess_type(source_path)[0],
         )
         response.headers["Content-Encoding"] = encoding
@@ -113,9 +112,16 @@ def serve_precompressed_static():
     return None
 
 
-def cache_static_assets(response):
-    """Let browsers keep fingerprinted assets without revalidating them."""
-    if request.path.startswith("/static/") and response.status_code == 200:
+def set_cache_policy(response):
+    """Keep private API data out of caches unless a route opts into caching."""
+    if request.path.startswith("/api/") and response.is_json:
+        response.headers.setdefault("Cache-Control", "no-store")
+    elif (
+        request.path.startswith("/static/")
+        and request.args.get("v")
+        and response.status_code in {200, 206, 304}
+    ):
+        # Unversioned files retain Flask's conditional revalidation policy.
         response.headers["Cache-Control"] = (
             f"public, max-age={STATIC_CACHE_TTL}, immutable"
         )
@@ -172,7 +178,6 @@ def create_app(config=None):
         SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.getenv("MELODARR_COOKIE_SECURE", "false").lower() == "true",
         PERMANENT_SESSION_LIFETIME=timedelta(days=30),
-        SEND_FILE_MAX_AGE_DEFAULT=STATIC_CACHE_TTL,
     )
     if config:
         app.config.update(config)
@@ -195,7 +200,7 @@ def create_app(config=None):
     )
     app.before_request(verify_csrf_token)
     app.before_request(serve_precompressed_static)
-    app.after_request(cache_static_assets)
+    app.after_request(set_cache_policy)
     app.after_request(compress_response)
     for blueprint in BLUEPRINTS:
         app.register_blueprint(blueprint)

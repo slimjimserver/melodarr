@@ -9,6 +9,7 @@ from threading import Lock, RLock
 from urllib.parse import urlparse
 
 from .config import VAPID_PRIVATE_KEY_FILE
+from .instance_settings import normalize_application_url
 from .storage import db, get_service, save_service
 
 MBID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
@@ -55,16 +56,6 @@ def valid_mbid(value):
 
 def valid_email(value):
     return isinstance(value, str) and len(value) <= 254 and bool(EMAIL_RE.fullmatch(value.strip()))
-
-
-def _url(value, *, required=False):
-    value = str(value or "").strip()
-    if not value and not required:
-        return ""
-    parsed = urlparse(value)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc or len(value) > 512:
-        raise ValueError("Application URL must be an absolute HTTP(S) URL.")
-    return value.rstrip("/")
 
 
 def safe_text(value, *, field, maximum=MAX_DEVICE_TEXT):
@@ -127,12 +118,13 @@ def ensure_vapid_key():
             serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
             serialization.NoEncryption(),
         )
-        with NamedTemporaryFile("wb", dir=directory, delete=False) as file:
-            file.write(contents)
-            file.flush()
-            os.fsync(file.fileno())
-            temporary = file.name
+        temporary = None
         try:
+            with NamedTemporaryFile("wb", dir=directory, delete=False) as file:
+                temporary = file.name
+                file.write(contents)
+                file.flush()
+                os.fsync(file.fileno())
             try:
                 os.chmod(temporary, 0o600)
             except OSError:
@@ -142,7 +134,7 @@ def ensure_vapid_key():
             except FileExistsError:
                 pass
         finally:
-            if os.path.exists(temporary):
+            if temporary and os.path.exists(temporary):
                 os.unlink(temporary)
         existing = _public_key()
         if not existing:
@@ -234,7 +226,8 @@ def _validated_config(values, old):
     if web_push_enabled and not contact:
         raise ValueError("Web Push contact is required when Web Push is enabled.")
     result = {
-        "enabled": _bool(values, "enabled"), "applicationUrl": _url(values.get("applicationUrl"), required=False),
+        "enabled": _bool(values, "enabled"),
+        "applicationUrl": normalize_application_url(values.get("applicationUrl") or ""),
         "delaySeconds": _delay_seconds(values),
         "email": {"enabled": _bool(email_values, "enabled"), "host": host, "port": port,
                   "encryption": encryption, "username": username, "password": password, "sender": sender,

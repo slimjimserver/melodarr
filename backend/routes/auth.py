@@ -6,7 +6,6 @@ import re
 import secrets
 import sqlite3
 import time
-from hmac import compare_digest
 
 import requests
 from flask import Blueprint, current_app, jsonify, request, session
@@ -22,6 +21,7 @@ from ..security import (
     resolve_account_user,
     start_session,
     user_payload,
+    valid_session_csrf,
 )
 from ..services import plex, plex_auth
 from ..storage import db, get_service, save_service
@@ -299,14 +299,6 @@ def _finish_plex_link(flow, account, resources):
     return jsonify(payload)
 
 
-def _link_csrf_error():
-    expected = session.get("csrf_token", "")
-    received = request.headers.get("X-CSRF-Token", "")
-    if not expected or not compare_digest(expected, received):
-        return api_error("Invalid or missing CSRF token.", 403)
-    return None
-
-
 @blueprint.get("/api/auth/status")
 def auth_status():
     token = str(request.args.get("invite", ""))[:512]
@@ -413,9 +405,8 @@ def start_plex_auth():
         user = current_user()
         if not user:
             return api_error("Sign in is required.", 401)
-        csrf_error = _link_csrf_error()
-        if csrf_error:
-            return csrf_error
+        if not valid_session_csrf():
+            return api_error("Invalid or missing CSRF token.", 403)
         if not get_service("plex"):
             return api_error(
                 "Plex is not configured on this Melodarr instance.", 403
@@ -485,10 +476,8 @@ def poll_plex_auth():
     flow, error = _load_flow(flow_token)
     if error:
         return error
-    if flow["purpose"] == "link":
-        csrf_error = _link_csrf_error()
-        if csrf_error:
-            return csrf_error
+    if flow["purpose"] == "link" and not valid_session_csrf():
+        return api_error("Invalid or missing CSRF token.", 403)
 
     if flow["auth_token"]:
         token = flow["auth_token"]

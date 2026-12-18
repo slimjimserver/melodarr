@@ -8,6 +8,7 @@ from unittest.mock import patch
 from backend.api_cache import (
     cache_db,
     clear_cache,
+    init_cache_db,
 )
 from backend.http_security import RedirectRejected
 from backend.services import (
@@ -97,6 +98,10 @@ class PlexAuthenticationClientTests(unittest.TestCase):
 
 
 class PlexClientTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        init_cache_db()
+
     @patch("backend.services.plex.requests.get")
     def test_identity_parses_machine_identifier(self, get):
         get.return_value = Response(

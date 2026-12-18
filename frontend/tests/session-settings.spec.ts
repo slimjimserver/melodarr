@@ -59,6 +59,41 @@ test("expired invitation falls back to login and sign-out clears previous errors
   await expect(page).toHaveURL("/");
 });
 
+test("failed sign-out preserves the active session and lets the user retry", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await page.route("**/api/auth/logout", route => route.fulfill({
+    status: 503, json: { error: "Temporarily unavailable" },
+  }), { times: 1 });
+  await page.goto("/library");
+  const logout = page.locator("#logout");
+  await logout.click();
+  await expect(page.getByRole("alert")).toContainText("sign out");
+  await expect(page.locator("#library")).toBeVisible();
+  expect((await request.get("/api/auth/me")).status()).toBe(200);
+  await logout.click();
+  await expect(page.locator("#login-form")).toBeVisible();
+  expect((await request.get("/api/auth/me")).status()).toBe(401);
+});
+
+test("sign-out clears saved and unsaved administrator credentials", async ({ page }) => {
+  await signedIn(page);
+  await page.route("**/api/settings", async route => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...await response.json(), melodarr: { apiKey: "fixture-key" } } });
+  });
+  await page.goto("/settings");
+  const key = page.locator('#melodarr-settings input[name="apiKey"]');
+  await expect(key).toHaveValue("fixture-key");
+  await page.getByRole("button", { name: "Show API key" }).click();
+  const unsaved = page.locator('#lastfm-settings input[name="apiKey"]');
+  await unsaved.fill("draft-key");
+  await page.locator("#logout").click();
+  await expect(page.locator("#login-form")).toBeVisible();
+  await expect(key).toHaveValue("");
+  await expect(key).toHaveAttribute("type", "password");
+  await expect(unsaved).toHaveValue("");
+});
+
 test("closing the Plex login popup lets the user try again", async ({ page }) => {
   await page.route("**/api/auth/status", route => route.fulfill({ json: { plexConfigured: true } }));
   await page.route("**/api/auth/plex/start", route => route.fulfill({ json: {
@@ -96,6 +131,49 @@ test("an invitation stays selected for manual copy without Clipboard access", as
   await expect(page.getByText("Copy the selected invitation link.")).toBeVisible();
   expect(await link.evaluate((input: HTMLInputElement) =>
     input.selectionStart === 0 && input.selectionEnd === input.value.length)).toBe(true);
+  await page.locator("#logout").click();
+  await expect(page.locator("#login-form")).toBeVisible();
+  await expect(page.locator("#account-content")).toBeEmpty();
+});
+
+test("sign-out clears the admin Users list and ignores a pending deletion", async ({ page }) => {
+  await signedIn(page);
+  const user = {
+    id: 2, role: "user", userType: "plex", username: "listener", plexEmail: "listener@example.test",
+  };
+  await page.route("**/api/admin/users", route => route.fulfill({ json: { users: [user] } }));
+  let complete!: () => void;
+  const pending = new Promise<void>(resolve => { complete = resolve; });
+  await page.route("**/api/admin/users/2", async route => {
+    await pending;
+    await route.fulfill({ json: {} });
+  });
+  await page.goto("/settings/users");
+  const table = page.locator("#users-table");
+  await expect(table).toContainText(user.plexEmail);
+  await page.locator("#users-search").fill(user.plexEmail);
+  const deletion = page.waitForRequest("**/api/admin/users/2");
+  page.once("dialog", dialog => dialog.accept());
+  await page.getByRole("button", { name: "Delete listener" }).click();
+  expect((await deletion).method()).toBe("DELETE");
+  await page.locator("#logout").click();
+  const login = page.locator("#login-form");
+  await expect(login).toBeVisible();
+  const response = page.waitForResponse("**/api/admin/users/2");
+  complete();
+  await (await response).finished();
+  await page.route("**/api/auth/login", route => route.fulfill({ json: {
+    id: 3, role: "user", username: "other", csrfToken: "fixture-other",
+  } }));
+  await login.getByLabel("Username").fill("other");
+  await login.getByLabel("Password").fill("fixture-password");
+  await login.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator("#account-menu")).toHaveAttribute("href", "/other");
+  await expect(table).toBeEmpty();
+  await expect(page.locator("#users-search")).toHaveValue("");
+  await expect(page.locator("#users-total")).toHaveText("0");
+  await expect(page.locator("#users-message")).toBeEmpty();
+  await expect(page.locator("#toasts")).not.toContainText("Deleted listener");
 });
 
 test("admin Edit follows the canonical username and Home stays in the same document", async ({ page }) => {
@@ -206,6 +284,27 @@ test("global notification settings save independently from email and Web Push", 
   expect((await save).postDataJSON()).toEqual({ enabled: true, delaySeconds: "15" });
   await expect(panel).toContainText("Global notification settings saved");
   expect(await panel.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+});
+
+test("notification forms stay disabled after a failed read until the settings load", async ({ page }) => {
+  await signedIn(page);
+  await page.route("**/api/settings/notifications", route => route.fulfill({
+    status: 503, json: { error: "Could not load saved settings" },
+  }), { times: 1 });
+  await page.goto("/settings/notifications");
+  await expect(page.locator("#notification-state")).toContainText("Could not load saved settings");
+  const panel = page.locator("#settings-notifications");
+  await expect(panel.getByLabel("Password")).toBeDisabled();
+  await expect(panel.locator(".notification-save:enabled")).toHaveCount(0);
+  await page.locator("#settings-tab-notifications").click();
+  await expect(panel.getByLabel("Password")).toBeEnabled();
+  await panel.getByLabel("Password").fill("fixture-password");
+  const request = page.waitForRequest("**/api/settings/notifications/email");
+  await panel.getByRole("button", { name: "Save Email Settings" }).click();
+  const save = await request;
+  expect(save.method()).toBe("PUT");
+  expect(save.postDataJSON().password).toBe("fixture-password");
+  await expect(page).toHaveURL(/\/settings\/notifications$/);
 });
 
 for (const role of ["admin", "user"]) {

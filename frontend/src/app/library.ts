@@ -15,6 +15,7 @@ export function setupLibrary() {
   let visibleArtists: JsonObject[] = [];
   let renderedArtistCount = 0;
   let loadState: "idle" | "loading" | "loaded" | "error" = "idle";
+  let sessionVersion = 0;
   let renderVersion = 0;
   let filterFrame: number | undefined;
   const activeArtworkLoads = new Map<HTMLImageElement, number>();
@@ -235,21 +236,16 @@ export function setupLibrary() {
     });
   });
 
-  const loadLibrary = async (force = false) => {
-    if (loadState === "loading" || (!force && loadState !== "idle")) return;
-    loadState = "loading";
+  const clearLibrary = () => {
     if (filterFrame !== undefined) {
       window.cancelAnimationFrame(filterFrame);
       filterFrame = undefined;
     }
-    loadButton.disabled = true;
-    loadButton.textContent = "Loading…";
-    results.setAttribute("aria-busy", "true");
     artworkObserver?.disconnect();
     deferredArtwork.clear();
     artworkQueue.length = 0;
     paginationObserver?.disconnect();
-    results.replaceChildren(skeletonBlock("library-card", 12));
+    results.replaceChildren();
     discardDetachedArtwork();
     renderVersion += 1;
     libraryArtists = [];
@@ -257,10 +253,22 @@ export function setupLibrary() {
     renderedArtistCount = 0;
     search.value = "";
     filter.hidden = true;
+  };
+
+  const loadLibrary = async (force = false) => {
+    if (loadState === "loading" || (!force && loadState !== "idle")) return;
+    const version = sessionVersion;
+    loadState = "loading";
+    clearLibrary();
+    loadButton.disabled = true;
+    loadButton.textContent = "Loading…";
+    results.setAttribute("aria-busy", "true");
+    results.append(skeletonBlock("library-card", 12));
     setMessage($("#library-message"), "Loading Plex library…");
 
     try {
       const library = await api("/api/library");
+      if (version !== sessionVersion) return;
       results.replaceChildren();
       libraryArtists = library.artists.map((artist: JsonObject) => ({
         ...artist,
@@ -282,17 +290,27 @@ export function setupLibrary() {
       }
       loadState = "loaded";
     } catch (error) {
+      if (version !== sessionVersion) return;
       results.replaceChildren();
       loadState = "error";
       loadButton.textContent = "Retry";
       setMessage($("#library-message"), `We couldn’t load your Plex library. ${error.message}`, true);
     } finally {
-      results.removeAttribute("aria-busy");
-      loadButton.disabled = false;
-      if (loadState === "loaded") loadButton.textContent = "Reload";
+      if (version === sessionVersion) {
+        results.removeAttribute("aria-busy");
+        loadButton.disabled = false;
+        if (loadState === "loaded") loadButton.textContent = "Reload";
+      }
     }
   };
 
   loadButton.addEventListener("click", () => loadLibrary(true));
   window.addEventListener("melodarr-library-visible", () => loadLibrary());
+  window.addEventListener("melodarr-signed-out", () => {
+    sessionVersion += 1;
+    loadState = "idle";
+    clearLibrary();
+    $("#library-copy").textContent = "";
+    setMessage($("#library-message"), "");
+  });
 }

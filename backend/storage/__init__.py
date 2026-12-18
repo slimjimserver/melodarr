@@ -101,9 +101,9 @@ _settings_cache_signature = None
 _settings_cache_value = None
 
 
-def _settings_file_signature():
+def _settings_file_signature(path_or_fd=None):
     try:
-        metadata = os.stat(SETTINGS_FILE)
+        metadata = os.stat(SETTINGS_FILE if path_or_fd is None else path_or_fd)
     except FileNotFoundError:
         return None
     return (metadata.st_mtime_ns, metadata.st_size, metadata.st_ino)
@@ -117,14 +117,13 @@ def db():
         DATABASE,
         timeout=DATABASE_BUSY_TIMEOUT_MS / 1000,
     )
-    connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
-    connection.execute("PRAGMA foreign_keys = ON")
-    if not connection.execute("PRAGMA foreign_keys").fetchone()[0]:
-        connection.close()
-        raise RuntimeError("SQLite foreign-key enforcement could not be enabled.")
-    connection.execute("PRAGMA synchronous = NORMAL")
     try:
+        connection.row_factory = sqlite3.Row
+        connection.execute(f"PRAGMA busy_timeout = {DATABASE_BUSY_TIMEOUT_MS}")
+        connection.execute("PRAGMA foreign_keys = ON")
+        if not connection.execute("PRAGMA foreign_keys").fetchone()[0]:
+            raise RuntimeError("SQLite foreign-key enforcement could not be enabled.")
+        connection.execute("PRAGMA synchronous = NORMAL")
         yield connection
         connection.commit()
     except Exception:
@@ -147,6 +146,9 @@ def load_settings_file():
             return None
         try:
             with open(SETTINGS_FILE, encoding="utf-8") as file:
+                # Pair the cached values with the file we actually read. A
+                # concurrent replacement can change what the path points to.
+                signature = _settings_file_signature(file.fileno())
                 settings = json.load(file)
         except (OSError, json.JSONDecodeError) as exc:
             raise RuntimeError(f"Could not read Melodarr settings file: {exc}") from exc
@@ -154,7 +156,7 @@ def load_settings_file():
             raise RuntimeError(  # noqa: TRY004 - preserve configuration error contract
                 "Melodarr settings file must contain a JSON object."
             )
-        _settings_cache_signature = _settings_file_signature()
+        _settings_cache_signature = signature
         _settings_cache_value = settings
         return deepcopy(settings)
 
@@ -163,22 +165,24 @@ def write_settings_file(settings):
     """Atomically replace settings.json so interrupted writes keep the old file."""
     directory = os.path.dirname(os.path.abspath(SETTINGS_FILE))
     os.makedirs(directory, exist_ok=True)
-    with NamedTemporaryFile("w", encoding="utf-8", dir=directory, delete=False) as file:
-        json.dump(settings, file, indent=2)
-        file.write("\n")
-        temporary_path = file.name
+    temporary_path = None
     try:
+        with NamedTemporaryFile("w", encoding="utf-8", dir=directory, delete=False) as file:
+            temporary_path = file.name
+            json.dump(settings, file, indent=2)
+            file.write("\n")
+        signature = _settings_file_signature(temporary_path)
         os.replace(temporary_path, SETTINGS_FILE)
         try:
             os.chmod(SETTINGS_FILE, 0o600)
         except OSError:
             pass  # Some host-mounted volumes do not support Unix file modes.
     finally:
-        if os.path.exists(temporary_path):
+        if temporary_path and os.path.exists(temporary_path):
             os.unlink(temporary_path)
     global _settings_cache_signature, _settings_cache_value
     with _settings_cache_lock:
-        _settings_cache_signature = _settings_file_signature()
+        _settings_cache_signature = signature
         _settings_cache_value = deepcopy(settings)
 
 

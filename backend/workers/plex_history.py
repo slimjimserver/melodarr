@@ -20,6 +20,7 @@ from . import recommendations as recommendation_worker
 logger = logging.getLogger(__name__)
 HISTORY_RETENTION = 365 * 24 * 60 * 60
 SYNC_INTERVAL = 24 * 60 * 60
+RETRY_INTERVAL = 15 * 60
 CURSOR_OVERLAP = 60 * 60
 
 wake_requested = Event()
@@ -216,7 +217,6 @@ def synchronize(config, *, full=False, now=None):
 
 
 def _run_sync(*, full=False):
-    config = get_service("plex")
     job_state.update(
         running=True,
         lastError=None,
@@ -236,6 +236,7 @@ def _run_sync(*, full=False):
     )
     succeeded = False
     try:
+        config = get_service("plex")
         if not config:
             return
         result = synchronize(config, full=full)
@@ -243,18 +244,18 @@ def _run_sync(*, full=False):
         succeeded = True
         if result["inserted"] or result["pruned"]:
             recommendation_worker.request_refresh()
-    except (ValueError, requests.RequestException) as exc:
-        job_state["lastError"] = str(exc)
-        logger.warning("Plex listening-history synchronization failed: %s", exc)
+    except (OSError, RuntimeError, ValueError, requests.RequestException) as exc:
+        job_state["lastError"] = type(exc).__name__
+        logger.warning("Plex listening-history synchronization failed (%s)", type(exc).__name__)
     except Exception as exc:
-        job_state["lastError"] = str(exc)
+        job_state["lastError"] = type(exc).__name__
         logger.exception("Plex listening-history synchronization failed")
     finally:
         completed_at = time.time()
         job_state.update(
             running=False,
             lastCompletedAt=completed_at,
-            nextExecutionAt=completed_at + SYNC_INTERVAL,
+            nextExecutionAt=completed_at + (RETRY_INTERVAL if job_state["lastError"] else SYNC_INTERVAL),
         )
         if succeeded:
             job_state["lastSuccessfulAt"] = completed_at
@@ -264,18 +265,22 @@ def run(initial_delay=0):
     """Run after its startup offset, then service daily and manual requests."""
     global sync_requested, full_sync_requested
     startup_sync_pending = True
+    retry_full = False
     job_state["nextExecutionAt"] = time.time() + initial_delay
     while True:
         now = time.time()
         with request_lock:
             requested = sync_requested
-            full = full_sync_requested
+            full = full_sync_requested or retry_full
             sync_requested = False
             full_sync_requested = False
         due = now >= (job_state["nextExecutionAt"] or now)
         if requested or due:
             try:
                 _run_sync(full=full)
+                # A newly linked account needs its entire window even if
+                # another account already advanced the shared server cursor.
+                retry_full = full and job_state["lastError"] is not None
             finally:
                 if startup_sync_pending:
                     # Coalesce this with any refresh requested for imported rows.

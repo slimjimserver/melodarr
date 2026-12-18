@@ -36,6 +36,7 @@ export { refreshMaintenance, stopMaintenanceRefresh } from "./maintenance";
 
 let lidarrDefaults: LidarrDefaults = {};
 let serviceReadVersion = 0;
+let notificationReadVersion = 0;
 
 let settingsPlexFlowToken = "";
 let settingsPlexServers: PlexServer[] = [];
@@ -59,6 +60,16 @@ function parseLidarrUrl(value: string) {
   } catch {
     return { hostname: "", port: "8686", useSsl: false };
   }
+}
+
+function setMelodarrApiKey(value: string) {
+  const form = $<MelodarrSettingsForm>("#melodarr-settings");
+  form.apiKey.value = value;
+  form.apiKey.type = "password";
+  const toggle = $("#toggle-melodarr-api-key");
+  toggle.setAttribute("aria-pressed", "false");
+  toggle.setAttribute("aria-label", "Show API key");
+  toggle.title = "Show API key";
 }
 
 // Both endpoints report saved settings. Neither probes the remote servers.
@@ -104,12 +115,7 @@ export async function refreshSettings(loadLidarrOptions = true) {
   const melodarrForm = $<MelodarrSettingsForm>("#melodarr-settings");
   melodarrForm.applicationTitle.value = melodarr.applicationTitle || "Melodarr";
   melodarrForm.applicationUrl.value = melodarr.applicationUrl || "";
-  melodarrForm.apiKey.value = melodarr.apiKey || "";
-  melodarrForm.apiKey.type = "password";
-  const toggleApiKeyButton = $<HTMLButtonElement>("#toggle-melodarr-api-key");
-  toggleApiKeyButton.setAttribute("aria-pressed", "false");
-  toggleApiKeyButton.setAttribute("aria-label", "Show API key");
-  toggleApiKeyButton.title = "Show API key";
+  setMelodarrApiKey(melodarr.apiKey || "");
   const version = String(melodarr.version || "development");
   const versionBadge = $<HTMLAnchorElement>("#melodarr-version");
   versionBadge.textContent = `Version ${version}`;
@@ -249,14 +255,22 @@ export async function refreshAdminStartupState() {
 }
 
 async function refreshNotificationSettings() {
-  if (currentUser?.role !== "admin") return;
+  const user = currentUser;
+  if (user?.role !== "admin") return;
   const globalForm = document.querySelector<HTMLFormElement>("#notification-global-settings");
   const emailForm = document.querySelector<HTMLFormElement>("#notification-email-settings");
   const pushForm = document.querySelector<HTMLFormElement>("#notification-web-push-settings");
   if (!globalForm || !emailForm || !pushForm) return;
+  const readVersion = ++notificationReadVersion;
+  const state = $("#notification-state");
+  const groups = document.querySelectorAll<HTMLFieldSetElement>("#settings-notifications fieldset");
+  // Until the saved values and submit handlers are ready, a native submission
+  // would put the form fields in the browser URL.
+  groups.forEach(group => { group.disabled = true; });
+  setServiceState(state, "Loading…", "idle");
   try {
     const config = await api("/api/settings/notifications");
-    const state = $<HTMLElement>("#notification-state");
+    if (currentUser !== user || readVersion !== notificationReadVersion) return;
     setServiceState(state, config.enabled ? "Enabled" : "Disabled", config.enabled ? "ready" : "idle");
     const input = (form: HTMLFormElement, name: string) => requiredDescendant<HTMLInputElement | HTMLSelectElement>(form, `[name="${name}"]`);
     (input(globalForm, "enabled") as HTMLInputElement).checked = Boolean(config.enabled);
@@ -294,7 +308,11 @@ async function refreshNotificationSettings() {
         catch (error) { setMessage(message, error.message, true); }
       });
     });
-  } catch (error) { setMessage($<HTMLElement>("#notification-state"), error.message, true); }
+    groups.forEach(group => { group.disabled = false; });
+  } catch (error) {
+    if (currentUser !== user || readVersion !== notificationReadVersion) return;
+    setMessage(state, `${error.message} Reopen Notifications to retry.`, true);
+  }
 }
 
 function focusLidarrHostname() {
@@ -342,6 +360,14 @@ export function showSettingsPage(page: SettingsPage, updateHistory = true) {
 }
 
 export function setupMelodarrSettings() {
+  window.addEventListener("melodarr-signed-out", () => {
+    serviceReadVersion += 1;
+    notificationReadVersion += 1;
+    settingsPlexFlowToken = "";
+    settingsPlexServers = [];
+    document.querySelectorAll<HTMLFormElement>("#settings form").forEach(form => form.reset());
+    setMelodarrApiKey("");
+  });
   const retry = $<HTMLButtonElement>("#retry-settings");
   retry.addEventListener("click", async () => {
     retry.disabled = true;
@@ -400,6 +426,7 @@ export function setupMelodarrSettings() {
   });
 
   regenerateButton.addEventListener("click", async () => {
+    const owner = currentUser;
     if (!window.confirm(
       "Regenerate the API key? Existing AnimeThemes integrations will stop working until they use the new key.",
     )) return;
@@ -409,16 +436,13 @@ export function setupMelodarrSettings() {
       const result = await api("/api/settings/melodarr/api-key/regenerate", {
         method: "POST",
       });
-      form.apiKey.value = result.melodarr.apiKey;
-      form.apiKey.type = "password";
-      toggleButton.setAttribute("aria-pressed", "false");
-      toggleButton.setAttribute("aria-label", "Show API key");
-      toggleButton.title = "Show API key";
+      if (owner !== currentUser) return;
+      setMelodarrApiKey(result.melodarr.apiKey);
       setMessage(message, result.message);
     } catch (error) {
-      setMessage(message, error.message, true);
+      if (owner === currentUser) setMessage(message, error.message, true);
     } finally {
-      regenerateButton.disabled = false;
+      if (owner === currentUser) regenerateButton.disabled = false;
     }
   });
 }

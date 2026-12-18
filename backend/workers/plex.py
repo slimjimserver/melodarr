@@ -47,12 +47,18 @@ def status(kind):
 
 
 def _run_scan(kind):
-    config = get_service("plex")
     state = job_state[kind]
     state["running"] = True
+    config = None
     failed = True
+    # Retry unreadable settings on the short interval, including at startup.
+    interval = PLEX_RECENT_SCAN_INTERVAL
     try:
+        config = get_service("plex")
+        if kind == "full":
+            interval = PLEX_FULL_SCAN_INTERVAL
         if not config:
+            failed = False
             return
         if kind == "full":
             result = plex.full_library_scan(config)
@@ -81,19 +87,17 @@ def _run_scan(kind):
             )
         room_artwork.warm_album_artwork(config)
         failed = False
-    except (ValueError, requests.RequestException) as exc:
-        logger.warning("Plex %s music-library scan failed: %s", kind, exc)
+    except (OSError, RuntimeError, ValueError, requests.RequestException) as exc:
+        logger.warning("Plex %s music-library scan failed (%s)", kind, type(exc).__name__)
     except Exception:
         logger.exception("Plex %s music-library scan failed", kind)
     finally:
         completed_at = time.time()
-        if config:
+        if config or failed:
             job_result(f"plex-{kind}", failed=failed)
         state["running"] = False
         state["lastCompletedAt"] = completed_at
-        state["nextExecutionAt"] = completed_at + (
-            PLEX_FULL_SCAN_INTERVAL if kind == "full" else PLEX_RECENT_SCAN_INTERVAL
-        )
+        state["nextExecutionAt"] = completed_at + interval
 
 
 def run(initial_delay=0):

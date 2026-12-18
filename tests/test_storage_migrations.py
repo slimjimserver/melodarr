@@ -4,6 +4,7 @@ import sqlite3
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
 from pathlib import Path
 from threading import Barrier
 from unittest.mock import Mock, patch
@@ -25,6 +26,106 @@ class StorageMigrationTests(unittest.TestCase):
     def version(self):
         with storage.db() as connection:
             return connection.execute("PRAGMA user_version").fetchone()[0]
+
+    def test_invalid_database_closes_connection_even_when_setup_fails(self):
+        Path(storage.DATABASE).write_bytes(b"invalid SQLite header" * 32)
+        for open_database in (storage.db, api_cache.cache_db):
+            with self.subTest(database=open_database.__name__), closing(
+                sqlite3.connect(storage.DATABASE)
+            ) as connection:
+                with (
+                    patch.object(sqlite3, "connect", return_value=connection),
+                    self.assertRaisesRegex(sqlite3.DatabaseError, "not a database"),
+                    open_database(),
+                ):
+                    self.fail("Invalid database reached the caller")
+                with self.assertRaises(sqlite3.ProgrammingError):
+                    connection.execute("SELECT 1")
+
+    def test_interrupted_settings_write_removes_partial_copy_and_preserves_original(self):
+        path = Path(storage.SETTINGS_FILE)
+        original = {"plex": {"token": "existing"}}
+        storage.write_settings_file(original)
+        snapshot = path.read_bytes()
+
+        def disk_full(settings, file, **kwargs):
+            file.write(settings["plex"]["token"])
+            raise OSError("disk full")
+
+        with (
+            patch.object(storage.json, "dump", side_effect=disk_full),
+            self.assertRaisesRegex(OSError, "disk full"),
+        ):
+            storage.save_service("plex", {"token": "replacement"})
+        self.assertEqual(path.read_bytes(), snapshot)
+        self.assertEqual(storage.load_settings_file(), original)
+        self.assertEqual(list(path.parent.iterdir()), [path])
+        storage.save_service("plex", {"token": "replacement"})
+        self.assertEqual(storage.get_service("plex"), {"token": "replacement"})
+
+    def test_settings_replacement_after_read_invalidates_cached_credentials(self):
+        path = Path(storage.SETTINGS_FILE)
+        path.write_text('{"plex":{"token":"old"}}', encoding="utf-8")
+        updated = path.with_suffix(".new")
+        updated.write_text('{"plex":{"token":"new"}}', encoding="utf-8")
+
+        @contextmanager
+        def replace_after_read(*args, **kwargs):
+            with open(*args, **kwargs) as source:
+                yield source
+            updated.replace(path)
+
+        with patch.object(storage, "open", replace_after_read, create=True):
+            self.assertEqual(storage.get_service("plex"), {"token": "old"})
+        self.assertEqual(storage.get_service("plex"), {"token": "new"})
+
+    def test_external_settings_replacement_during_save_takes_precedence(self):
+        updated = Path(storage.SETTINGS_FILE).with_suffix(".new")
+        updated.write_text('{"plex":{"token":"new"}}', encoding="utf-8")
+        replace = storage.os.replace
+
+        def replace_twice(source, target):
+            replace(source, target)
+            replace(updated, target)
+
+        with patch.object(storage.os, "replace", side_effect=replace_twice):
+            storage.save_service("plex", {"token": "old"})
+        self.assertEqual(storage.get_service("plex"), {"token": "new"})
+
+    def test_legacy_room_upgrade_allows_cleanup_of_unrelated_orphans(self):
+        storage.init_db()
+        with storage.db() as connection:
+            connection.execute("PRAGMA foreign_keys=OFF")
+            connection.execute("PRAGMA user_version=0")
+            schema = connection.execute(
+                "SELECT sql FROM sqlite_master WHERE name='rooms'"
+            ).fetchone()[0]
+            connection.execute("DROP TABLE rooms")
+            connection.execute(schema.replace("code TEXT NOT NULL", "code TEXT NOT NULL UNIQUE"))
+            connection.execute(
+                "INSERT INTO recommendation_cache (user_id, value, refreshed_at) VALUES (999, '{}', 1)"
+            )
+            connection.execute(
+                "INSERT INTO room_guests VALUES ('guest','missing','token','csrf','Name',0)"
+            )
+
+        with self.assertRaisesRegex(RuntimeError, "Room code migration failed"):
+            storage.init_db()
+        self.assertEqual(self.version(), 0)
+        with storage.db() as connection:
+            self.assertIn("code TEXT NOT NULL UNIQUE", connection.execute(
+                "SELECT sql FROM sqlite_master WHERE name='rooms'"
+            ).fetchone()[0])
+            connection.execute("DELETE FROM room_guests WHERE id='guest'")
+
+        storage.init_db()
+        storage.init_db()
+        with storage.db() as connection:
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+            self.assertIsNone(connection.execute("SELECT 1 FROM recommendation_cache").fetchone())
+            self.assertIsNotNone(connection.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='rooms_active_code'"
+            ).fetchone())
 
     def test_existing_v1_user_can_save_a_layout_after_upgrade_and_restart(self):
         with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS[:1]):

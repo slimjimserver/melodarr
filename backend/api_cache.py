@@ -79,10 +79,10 @@ def cache_db():
         CACHE_DATABASE,
         timeout=CACHE_BUSY_TIMEOUT_MS / 1000,
     )
-    connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout = {CACHE_BUSY_TIMEOUT_MS}")
-    connection.execute("PRAGMA synchronous = NORMAL")
     try:
+        connection.row_factory = sqlite3.Row
+        connection.execute(f"PRAGMA busy_timeout = {CACHE_BUSY_TIMEOUT_MS}")
+        connection.execute("PRAGMA synchronous = NORMAL")
         yield connection
         connection.commit()
     except Exception:

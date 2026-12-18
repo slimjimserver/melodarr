@@ -8,7 +8,7 @@ import {
   setMessage,
   showToast,
 } from "../ui";
-import { api, currentUser, sessionExpiryHandled, setCurrentUser } from "./session";
+import { api, currentUser, setCurrentUser } from "./session";
 import { activateDiscovery, pathNeedsDiscovery, resetDiscoverySession } from "./loader";
 import {
   plexControlElements,
@@ -328,11 +328,19 @@ export function setupAuth() {
 
 /** End the session from either the header button or the account menu. */
 export async function signOut() {
+  const user = currentUser;
+  const button = $<HTMLButtonElement>("#logout");
+  if (!user || button.disabled) return;
+  button.disabled = true;
   try {
     await api("/api/auth/logout", { method: "POST" });
-  } finally {
-    if (!sessionExpiryHandled) {
+    if (user === currentUser) {
       window.dispatchEvent(new Event("melodarr-signed-out"));
     }
+  } catch {
+    // A 401 already expires the session. Other failures may leave its cookie active.
+    if (user === currentUser) showToast("Couldn’t sign out. Please try again.", true);
+  } finally {
+    button.disabled = false;
   }
 }

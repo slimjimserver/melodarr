@@ -143,6 +143,38 @@ class LidarrDownloadStatusTests(unittest.TestCase):
 
 
 class LidarrClientTests(unittest.TestCase):
+    def test_invalid_library_scan_keeps_prior_availability_until_a_complete_retry(self):
+        artists = [{"id": 1, "foreignArtistId": "artist"}]
+        albums = {"records": [{"foreignAlbumId": "album"}], "totalRecords": 1}
+        with (
+            patch.object(lidarr, "_request") as request,
+            patch.object(lidarr, "set_cache_document") as save,
+            patch.object(lidarr.track_search_index, "index_lidarr_library") as index,
+            patch("backend.notifications.observe_availability") as notify,
+            patch.object(lidarr, "invalidate_document"),
+            patch.object(lidarr, "invalidate_detail_payloads"),
+        ):
+            for invalid in ({"error": "private"}, None, {"records": [], "totalRecords": 1}, [None]):
+                for responses in ((invalid, albums), (artists, invalid)):
+                    with self.subTest(responses=responses):
+                        request.side_effect = [Response(payload=value) for value in responses]
+                        with self.assertRaises(ValueError):
+                            lidarr.scan_library_availability()
+            save.assert_not_called()
+            index.assert_not_called()
+            notify.assert_not_called()
+
+            request.side_effect = [Response(payload=artists), Response(payload=albums)]
+            snapshot = lidarr.scan_library_availability()
+            self.assertIn("artist", snapshot["artists"])
+            self.assertIn("album", snapshot["albums"])
+            save.assert_called_once()
+            index.assert_called_once_with(snapshot)
+            notify.assert_called_once_with(snapshot["albums"])
+
+            request.side_effect = [Response(payload={"records": []}), Response(payload=[])]
+            self.assertEqual(lidarr.scan_library_availability(), {"artists": {}, "albums": {}})
+
     def test_connection_normalizes_url_and_retains_saved_key(self):
         result = lidarr.connection(
             {"hostname": "lidarr", "port": "8686", "apiKey": ""},

@@ -62,9 +62,9 @@ def _section_payload(values, allowed):
 def _supported_push_endpoint(value):
     if not isinstance(value, str) or len(value) > notifications.MAX_ENDPOINT:
         return False
-    parsed = urlparse(value)
-    host = (parsed.hostname or "").lower().rstrip(".")
     try:
+        parsed = urlparse(value)
+        host = (parsed.hostname or "").lower().rstrip(".")
         port = parsed.port
     except ValueError:
         return False
