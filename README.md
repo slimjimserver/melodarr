@@ -45,6 +45,8 @@ On Discover, swipe through **New from artists you follow** or use the previous a
 
 Each account can follow up to 500 artists and choose which releases to send to Lidarr. Melodarr checks MusicBrainz when the first person follows an artist and every 12 hours after that. It shares each catalog check across the household and keeps serving the last successful result if MusicBrainz is unavailable. Administrators can check the worker or run it under **Settings → Jobs & Cache**.
 
+For Plex-linked accounts, the listening-history sync can automatically follow up to the ten highest-ranked artists in the last 30 days. An artist needs listens on at least five different UTC dates, with total plays breaking ties by listening days. Only artists Melodarr can match to MusicBrainz are eligible. These follows work just like manual follows and stay in your list until you remove them. Once you unfollow an artist, listening history won't follow them again, but you can still follow them yourself.
+
 The feed uses MusicBrainz’s original release-group date, so editions of the same album share one entry. A known future release appears when its date arrives. For a month-only date, Melodarr waits until the month is complete and includes it when the whole month falls inside the feed window.
 
 For email or Web Push alerts, enable **New releases from followed artists** under your account’s **Notifications** and choose a configured delivery method. The first scan quietly fills your feed. Later checks can alert you to newly released albums, EPs, and singles with a confirmed day. Unfollowing removes an artist from your list immediately.

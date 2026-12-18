@@ -124,6 +124,7 @@ class DatabaseTestCase(unittest.TestCase):
             fetched=0,
             mapped=0,
             inserted=0,
+            autoFollowed=0,
             pruned=0,
             stored=0,
             users=0,

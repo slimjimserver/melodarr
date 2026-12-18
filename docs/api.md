@@ -39,7 +39,7 @@ These endpoints use the signed-in account. Send the session's `X-CSRF-Token` on 
 | --- | --- | --- |
 | GET | `/api/me/followed-artists/{artistMbid}` | The account's `following` flag. |
 | PUT | `/api/me/followed-artists/{artistMbid}` | Follow a MusicBrainz artist. Send an empty JSON object. Repeating the request is safe. |
-| DELETE | `/api/me/followed-artists/{artistMbid}` | Remove the follow. Repeating the request is safe. |
+| DELETE | `/api/me/followed-artists/{artistMbid}` | Remove the follow and prevent future auto-follows for this account and artist. A later manual follow is allowed. Repeating the request is safe. |
 | GET | `/api/me/followed-artists` | Followed artists in name order, with their last successful check and catalog status. |
 | GET | `/api/me/new-releases` | Albums, EPs, and singles from the past 90 days, ordered by original release date descending. |
 | GET | `/api/me/upcoming-releases` | Announced releases from followed artists, soonest first. |

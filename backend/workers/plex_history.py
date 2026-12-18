@@ -6,6 +6,7 @@ from threading import Event, Lock
 
 import requests
 
+from ..plex_auto_follow import sync_auto_follows
 from ..services import plex_history
 from ..storage import (
     db,
@@ -42,6 +43,7 @@ job_state = {
     "fetched": 0,
     "mapped": 0,
     "inserted": 0,
+    "autoFollowed": 0,
     "pruned": 0,
     "stored": 0,
     "users": 0,
@@ -196,11 +198,15 @@ def synchronize(config, *, full=False, now=None):
     inserted = insert_plex_listens(listens) if listens else 0
     pruned = prune_plex_listens(retention_cutoff)
     stats = plex_listen_stats(server_id=server_id)
+    # Use the whole rolling window, including already imported plays, so an
+    # upgrade or newly resolved artist needn't wait for another listen.
+    auto_followed = sync_auto_follows(config, server_id, account_users.values(), now)
     return {
         **diagnostics,
         "fetched": fetched,
         "mapped": mapped,
         "inserted": inserted,
+        "autoFollowed": auto_followed,
         "pruned": pruned,
         "stored": stats.get("count", 0),
         "users": stats.get("users", 0),
@@ -225,6 +231,7 @@ def _run_sync(*, full=False):
         fetched=0,
         mapped=0,
         inserted=0,
+        autoFollowed=0,
         pruned=0,
     )
     succeeded = False

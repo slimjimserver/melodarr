@@ -84,23 +84,66 @@ def follow_artist(user_id, mbid, name):
         count = connection.execute("SELECT COUNT(*) FROM artist_follows WHERE user_id = ?", (user_id,)).fetchone()[0]
         if count >= MAX_FOLLOWS:
             raise ValueError(f"You can follow up to {MAX_FOLLOWS} artists.")
-        connection.execute(
-            "INSERT INTO followed_artists_catalog (mbid, name) VALUES (?, ?) "
-            "ON CONFLICT(mbid) DO UPDATE SET name = excluded.name", (mbid, name),
-        )
-        connection.execute(
-            "INSERT INTO artist_follows (user_id, artist_mbid, followed_at) VALUES (?, ?, ?)",
-            (user_id, mbid, time.time()),
-        )
+        _insert_follow(connection, user_id, mbid, name, time.time(), automatic=False)
     from .workers.followed_releases import wake_requested
     wake_requested.set()
     return True
 
 
-def unfollow_artist(user_id, mbid):
+def _insert_follow(connection, user_id, mbid, name, now, *, automatic):
+    # Preserve an existing, potentially more authoritative catalog name when
+    # the new follow is based on Plex metadata.
+    conflict = "DO NOTHING" if automatic else "DO UPDATE SET name = excluded.name"
+    connection.execute(
+        "INSERT INTO followed_artists_catalog (mbid, name) VALUES (?, ?) "
+        f"ON CONFLICT(mbid) {conflict}", (mbid, name),
+    )
+    connection.execute(
+        "INSERT INTO artist_follows (user_id, artist_mbid, followed_at) VALUES (?, ?, ?)",
+        (user_id, mbid, now),
+    )
+
+
+def follow_plex_artists(user_id, candidates, now):
+    """Insert ranked auto-follows without undoing a concurrent manual unfollow."""
     with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        linked = connection.execute(
+            "SELECT 1 FROM users WHERE id = ? AND plex_id IS NOT NULL", (user_id,),
+        ).fetchone()
+        if not linked:
+            return 0
+        existing = {row[0] for row in connection.execute(
+            "SELECT artist_mbid FROM artist_follows WHERE user_id = ?", (user_id,),
+        )}
+        excluded = {row[0] for row in connection.execute(
+            "SELECT artist_mbid FROM artist_auto_follow_exclusions WHERE user_id = ?", (user_id,),
+        )}
+        added = 0
+        for mbid, name in candidates:
+            if len(existing) >= MAX_FOLLOWS:
+                break
+            if mbid in existing or mbid in excluded:
+                continue
+            _insert_follow(connection, user_id, mbid, name, now, automatic=True)
+            existing.add(mbid)
+            added += 1
+    if added:
+        from .workers.followed_releases import wake_requested
+        wake_requested.set()
+    return added
+
+
+def unfollow_artist(user_id, mbid):
+    mbid = mbid.casefold()
+    with db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        connection.execute(
+            "INSERT OR IGNORE INTO artist_auto_follow_exclusions (user_id, artist_mbid) "
+            "SELECT id, ? FROM users WHERE id = ?", (mbid, user_id),
+        )
         return bool(connection.execute(
-            "DELETE FROM artist_follows WHERE user_id = ? AND artist_mbid = ?", (user_id, mbid.casefold()),
+            "DELETE FROM artist_follows WHERE user_id = ? AND artist_mbid = ?", (user_id, mbid),
         ).rowcount)
 
 
