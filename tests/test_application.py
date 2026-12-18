@@ -23,8 +23,12 @@ class ApplicationFactoryTests(DatabaseTestCase):
             for method in rule.methods
             if method not in {"HEAD", "OPTIONS"}
         }
-        self.assertEqual(len(rules), 148)
-        self.assertEqual(len(route_methods), 148)
+        self.assertEqual(len(rules), 150)
+        self.assertEqual(len(route_methods), 150)
+        self.assertIn(("/api/settings/maintenance/lidarr-followups", "GET"), route_methods)
+        self.assertIn(
+            ("/api/settings/maintenance/lidarr-followups/<int:job_id>", "DELETE"), route_methods,
+        )
         self.assertIn(("/api/requests/<int:request_id>", "DELETE"), route_methods)
         self.assertIn(("/api/admin/requests/delete", "POST"), route_methods)
         self.assertIn(("/discover/following", "GET"), route_methods)

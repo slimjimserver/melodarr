@@ -137,6 +137,11 @@ def add_album(album, config=None):
     return _request("POST", "/album", config=config, json=album, timeout=20)
 
 
+def album_by_id(album_id, config=None):
+    """Check whether a local Lidarr album ID is still present."""
+    return _request("GET", f"/album/{int(album_id)}", config=config, timeout=5)
+
+
 def monitor_albums(album_ids, monitored=True, config=None):
     """Set Lidarr's monitored state for one or more local album records."""
     return _request(

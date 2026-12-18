@@ -93,6 +93,8 @@ def health_summary(jobs, artwork):
             job["lastSuccessfulAt"] = job["lastCompletedAt"]
             retry_at = follow_retry
         elif identity == "lidarr-followups":
+            # Historical item errors are no longer active after dismissal.
+            job["failed"] = bool(job.pop("passFailed", False) or lidarr_retry is not None)
             retry_at = lidarr_retry
         elif identity == "plex-metadata":
             job["phase"] = job.get("phase", "idle").split(" · ", 1)[0]

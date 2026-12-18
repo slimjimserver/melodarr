@@ -19,6 +19,9 @@ from backend.services import (
 )
 from backend.storage import (
     db,
+    defer_lidarr_search,
+    due_lidarr_searches,
+    enqueue_lidarr_search,
     get_lastfm_api_key,
     get_service,
     init_db,
@@ -28,6 +31,90 @@ from tests.helpers import DatabaseTestCase
 
 
 class SettingsMaintenanceTests(DatabaseTestCase):
+    def test_lidarr_retry_details_are_admin_only_and_sanitize_errors(self):
+        path = "/api/settings/maintenance/lidarr-followups"
+        self.assertEqual(self.client.get(path).status_code, 401)
+        mbid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        enqueue_lidarr_search(None, mbid, 12, 4, "Creep")
+        with db() as connection:
+            job = connection.execute("SELECT id FROM pending_lidarr_searches WHERE mbid = ?", (mbid,)).fetchone()
+        defer_lidarr_search(job["id"], "https://lidarr.invalid/?apikey=private")
+        self.register()
+        data = self.client.get(path).get_json()
+        self.assertEqual(data["total"], 1)
+        item = data["items"][0]
+        self.assertEqual(item["name"], "Creep")
+        self.assertNotIn("private", str(data))
+        self.assertEqual(item["attempts"], 1)
+        self.assertTrue(item["canRemove"])
+        self.assertGreater(item["nextAttemptAt"], time.time())
+        other = self.app.test_client()
+        with db() as connection:
+            connection.execute(
+                "INSERT INTO users (username, password_hash, role, created_at) VALUES (?, ?, ?, ?)",
+                ("listener", generate_password_hash("listener-password"), "user", time.time()),
+            )
+        login = other.post("/api/auth/login", json={"username": "listener", "password": "listener-password"})
+        self.assertEqual(login.status_code, 200)
+        self.assertEqual(other.get(path).status_code, 403)
+        self.assertEqual(
+            other.delete(f"{path}/{item['id']}", headers={"X-CSRF-Token": login.get_json()["csrfToken"]}).status_code,
+            403,
+        )
+
+    def test_lidarr_retry_removal_is_scoped_and_requires_backoff(self):
+        path = "/api/settings/maintenance/lidarr-followups"
+        token = self.register()
+        headers = {"X-CSRF-Token": token}
+        for album in (12, 13, 14):
+            enqueue_lidarr_search(None, f"aaaaaaaa-bbbb-4ccc-8ddd-{album:012d}", album, 4, f"Album {album}")
+        with db() as connection:
+            ids = [row[0] for row in connection.execute("SELECT id FROM pending_lidarr_searches ORDER BY id")]
+            connection.execute("UPDATE pending_lidarr_searches SET last_error = 'missing_album' WHERE id IN (?, ?)",
+                               ids[:2])
+            connection.execute("UPDATE pending_lidarr_searches SET next_attempt_at = ? WHERE id = ?",
+                               (time.time() + 300, ids[0]))
+            connection.execute("UPDATE pending_lidarr_searches SET next_attempt_at = ? WHERE id = ?",
+                               (time.time() - 1, ids[1]))
+        self.assertEqual(self.client.delete(f"{path}/{ids[0]}").status_code, 403)
+        self.assertEqual(self.client.delete(f"{path}/{ids[1]}", headers=headers).status_code, 409)
+        self.assertEqual(self.client.delete(f"{path}/{ids[2]}", headers=headers).status_code, 409)
+        self.assertEqual(self.client.delete(f"{path}/{ids[0]}", headers=headers).status_code, 200)
+        self.assertEqual(self.client.delete(f"{path}/{ids[0]}", headers=headers).status_code, 404)
+        with db() as connection:
+            self.assertEqual(
+                [row[0] for row in connection.execute("SELECT id FROM pending_lidarr_searches ORDER BY id")],
+                ids[1:],
+            )
+            self.assertEqual(connection.execute(
+                "SELECT COUNT(*) FROM automation_request_history WHERE mbid = ?",
+                ("aaaaaaaa-bbbb-4ccc-8ddd-000000000012",),
+            ).fetchone()[0], 1)
+            self.assertEqual(connection.execute(
+                "SELECT COUNT(*) FROM pending_lidarr_search_requesters WHERE job_id = ?", (ids[0],),
+            ).fetchone()[0], 0)
+
+    def test_lidarr_run_now_cannot_pick_up_a_removable_backoff_row(self):
+        path = "/api/settings/maintenance/lidarr-followups"
+        headers = {"X-CSRF-Token": self.register()}
+        mbid = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
+        enqueue_lidarr_search(None, mbid, 12, 4, "Creep")
+        deadline = time.time() + 60
+        with db() as connection:
+            connection.execute(
+                "UPDATE pending_lidarr_searches SET last_error = 'missing_album', next_attempt_at = ? WHERE mbid = ?",
+                (deadline, mbid),
+            )
+        with patch("backend.routes.settings.lidarr_search_worker.request_work") as wake:
+            self.assertEqual(self.client.post("/api/settings/jobs/lidarr-followups/run", headers=headers).status_code, 200)
+            wake.assert_called_once_with()
+        item = self.client.get(path).get_json()["items"][0]
+        self.assertTrue(item["canRemove"])
+        self.assertEqual(due_lidarr_searches(), [])
+        with patch("backend.storage.lidarr.time.time", return_value=deadline):
+            self.assertEqual([row["id"] for row in due_lidarr_searches()], [item["id"]])
+            self.assertEqual(self.client.delete(f"{path}/{item['id']}", headers=headers).status_code, 409)
+
     def test_invalid_application_urls_cannot_replace_a_working_link(self):
         headers = {"X-CSRF-Token": self.register()}
         original = "https://[::1]:5056/music"

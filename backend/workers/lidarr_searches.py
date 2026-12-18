@@ -24,6 +24,7 @@ work_requested = Event()
 running = Event()
 last_completed_at = None
 next_execution_at = None
+last_pass_failed = False
 
 
 def request_work():
@@ -33,6 +34,7 @@ def request_work():
 def status():
     return {
         "running": running.is_set(),
+        "passFailed": last_pass_failed,
         "lastCompletedAt": last_completed_at,
         "nextExecutionAt": next_execution_at,
     }
@@ -88,6 +90,16 @@ def _start_album_refresh(job):
 def _start_album_search(job):
     try:
         monitor = lidarr.monitor_albums([job["album_id"]])
+        if monitor.status_code in {404, 500}:
+            # Some Lidarr versions report missing rows as HTTP 500 on monitor.
+            # Confirm with a read; an unrelated transient 500 remains retryable.
+            try:
+                missing = lidarr.album_by_id(job["album_id"]).status_code == 404
+            except (ValueError, requests.RequestException):
+                missing = False
+            if missing:
+                _defer_jobs([job], "missing_album")
+                return
         monitor.raise_for_status()
         command_id = _start_command({
             "name": "AlbumSearch",
@@ -161,12 +173,14 @@ def process_job(job):
 
 
 def run():
-    global last_completed_at, next_execution_at
+    global last_completed_at, last_pass_failed, next_execution_at
     while True:
         running.set()
         try:
             process_jobs(due_lidarr_searches())
+            last_pass_failed = False
         except Exception:
+            last_pass_failed = True
             job_result("lidarr-followups", failed=True)
             # Keep the durable queue alive if SQLite or an unexpected response
             # causes one polling pass to fail. The jobs remain persisted and

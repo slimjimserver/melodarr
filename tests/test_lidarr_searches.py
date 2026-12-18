@@ -150,11 +150,19 @@ class LidarrSearchWorkerTests(unittest.TestCase):
             "search_command_id": None,
         }
 
-        lidarr_search_worker.process_job(job)
-
+        with patch.object(lidarr_search_worker.lidarr, "album_by_id", return_value=Response(200)) as lookup:
+            lidarr_search_worker.process_job(job)
+        lookup.assert_called_once_with(33)
         monitor_albums.assert_called_once_with([33])
         start_command.assert_not_called()
         defer_search.assert_called_once()
+        self.assertNotEqual(defer_search.call_args.args[1], "missing_album")
+
+        defer_search.reset_mock()
+        with patch.object(lidarr_search_worker.lidarr, "album_by_id", return_value=Response(404)):
+            lidarr_search_worker.process_job(job)
+        defer_search.assert_called_once_with(1, "missing_album", reset_refresh=False)
+        start_command.assert_not_called()
 
     @patch("backend.workers.lidarr_searches.set_lidarr_search_command")
     @patch("backend.workers.lidarr_searches.lidarr.start_command")

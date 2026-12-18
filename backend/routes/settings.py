@@ -1,5 +1,8 @@
 """Administrator service configuration and maintenance routes."""
 
+import re
+from time import time
+
 import requests
 from flask import Blueprint, current_app, jsonify, request
 
@@ -23,6 +26,7 @@ from ..storage import (
     recommendation_cache_stats,
     save_service,
 )
+from ..storage.lidarr import remove_retrying_lidarr_search, retrying_lidarr_searches
 from ..workers import followed_releases
 from ..workers import lidarr_library as lidarr_library_worker
 from ..workers import lidarr_searches as lidarr_search_worker
@@ -160,6 +164,64 @@ def regenerate_melodarr_api_key():
             current_app.config["AUTOMATION_API_KEY"]
         ),
     })
+
+
+_LIDARR_RETRY_ERRORS = {
+    "missing_album": "Lidarr cannot find the album this job was queued for.",
+    "Timeout": "Lidarr did not respond in time.",
+    "ReadTimeout": "Lidarr did not respond in time.",
+    "ConnectTimeout": "Could not connect to Lidarr in time.",
+    "ConnectionError": "Could not connect to Lidarr.",
+    "Invalid Lidarr command JSON.": "Lidarr returned an invalid command response.",
+    "Invalid Lidarr command response.": "Lidarr returned an invalid command response.",
+    "Invalid Lidarr command ID.": "Lidarr did not return a valid command ID.",
+    "Invalid Lidarr command status.": "Lidarr did not return a valid command status.",
+    "RefreshAlbum command failed": "Lidarr's album refresh failed.",
+    "RefreshAlbum command aborted": "Lidarr's album refresh was aborted.",
+    "RefreshAlbum command cancelled": "Lidarr's album refresh was cancelled.",
+}
+
+
+def _lidarr_retry_label(error):
+    if re.fullmatch(r"Lidarr HTTP [45][0-9]{2}", error):
+        return error
+    return _LIDARR_RETRY_ERRORS.get(error, "The last Lidarr follow-up attempt failed.")
+
+
+@blueprint.get("/api/settings/maintenance/lidarr-followups")
+@admin_required
+def lidarr_followup_retries():
+    rows, total = retrying_lidarr_searches()
+    now = time()
+    return jsonify({
+        "items": [{
+            "id": row["id"],
+            "name": row["name"],
+            "stage": (
+                "Monitor album" if row["last_error"] == "missing_album"
+                else "Refresh album and queue search" if row["refresh_command_id"]
+                else "Start album refresh"
+            ),
+            "lastError": _lidarr_retry_label(row["last_error"]),
+            "attempts": row["attempts"],
+            "nextAttemptAt": row["next_attempt_at"],
+            "canRemove": row["search_command_id"] is None and row["next_attempt_at"] > now,
+        } for row in rows],
+        "total": total,
+    })
+
+
+@blueprint.delete("/api/settings/maintenance/lidarr-followups/<int:job_id>")
+@admin_required
+def remove_lidarr_followup_retry(job_id):
+    if not 0 < job_id < 2**63:
+        return api_error("Lidarr follow-up not found.", 404)
+    result = remove_retrying_lidarr_search(job_id)
+    if result == "gone":
+        return api_error("Lidarr follow-up not found.", 404)
+    if result == "busy":
+        return api_error("This follow-up is not waiting to retry. Refresh and try again.", 409)
+    return jsonify({"message": "Lidarr follow-up removed from the queue."})
 
 
 @blueprint.get("/api/settings/maintenance")

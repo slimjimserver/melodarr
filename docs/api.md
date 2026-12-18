@@ -10,6 +10,17 @@ A machine-readable version of this contract is available in
 The session/guest Rooms API is documented separately in [`rooms.md`](rooms.md).
 Automation API keys do not authorize Room hosting or queue management.
 
+## Lidarr follow-up retries (administrator browser session)
+
+* GET /api/settings/maintenance/lidarr-followups returns the first 100 retrying
+  jobs ordered by their next attempt, then ID, and the total retry count. Each
+  item includes its name, stage, sanitized last error, attempt count, next
+  attempt (Unix seconds), and whether the job is safe to remove now.
+* DELETE /api/settings/maintenance/lidarr-followups/{id} requires the session's
+  X-CSRF-Token. It stops just that follow-up when the job is waiting to retry,
+  preserving request history and leaving Lidarr and Plex alone. A missing job
+  returns 404; a job not waiting to retry returns 409.
+
 ## Personal Discover sections (browser session)
 
 `GET /api/me/discover` returns the signed-in listener's `layout`, up to 12

@@ -1,4 +1,5 @@
 import { $, setMessage, tableCell } from "../ui";
+import { openLidarrRetries } from "./lidarr-retries";
 import { api, currentUser } from "./session";
 
 type Job = {
@@ -50,6 +51,7 @@ let session: AbortController | undefined;
 let refreshTimer: number | undefined;
 let countdownTimer: number | undefined;
 let loading = false;
+let refreshAfterLoad = false;
 let serverOffset = 0;
 
 function formatBytes(bytes: number | null) {
@@ -168,10 +170,20 @@ function jobRow(job: Job, health?: Health) {
     name.append(schedule);
   }
   const service = job.id.startsWith("plex-") ? "plex" : job.id.startsWith("lidarr-") ? "lidarr" : undefined;
-  const status = document.createElement("span");
+  const showRetryDetails = job.id === "lidarr-followups" && !!job.retrying && (!health || health.configured.lidarr);
+  const status = document.createElement(showRetryDetails ? "button" : "span");
   status.className = "job-status";
   if (service && health && !health.configured[service]) status.textContent = "Not configured";
-  else if (job.running) {
+  else if (showRetryDetails && status instanceof HTMLButtonElement) {
+    status.type = "button";
+    status.classList.add("job-retry-details", "health-warning");
+    status.textContent = job.retrying + " retrying";
+    status.dataset.action = "lidarr-retry-details";
+    status.setAttribute("aria-haspopup", "dialog");
+    status.addEventListener("click", () => {
+      if (session) openLidarrRetries(session.signal, refreshAfterQueueChange);
+    });
+  } else if (job.running) {
     status.classList.add("running");
     const phase = job.phase && job.phase !== "idle" ? job.phase : "Running";
     status.textContent = phase + (job.total ? " · " + job.completed + "/" + job.total : "");
@@ -246,8 +258,19 @@ export async function refreshMaintenance() {
   } catch (error) {
     if (!signal.aborted) setMessage($("#health-updated"), error.message, true);
   } finally {
-    if (!signal.aborted) loading = false;
+    if (!signal.aborted) {
+      loading = false;
+      if (refreshAfterLoad) {
+        refreshAfterLoad = false;
+        void refreshMaintenance();
+      }
+    }
   }
+}
+
+async function refreshAfterQueueChange() {
+  if (loading) refreshAfterLoad = true;
+  else await refreshMaintenance();
 }
 
 export function startMaintenanceRefresh() {
@@ -262,6 +285,7 @@ export function stopMaintenanceRefresh() {
   session.abort();
   session = undefined;
   loading = false;
+  refreshAfterLoad = false;
   window.clearInterval(refreshTimer);
   window.clearInterval(countdownTimer);
   for (const id of ["health-overview", "jobs-table", "cache-table", "health-workers", "health-providers", "health-deliveries"]) {

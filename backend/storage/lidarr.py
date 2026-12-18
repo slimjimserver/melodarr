@@ -102,3 +102,35 @@ def pending_lidarr_search_stats():
             "AS retrying FROM pending_lidarr_searches"
         ).fetchone()
     return dict(row)
+
+
+def retrying_lidarr_searches():
+    """Return a bounded, consistent snapshot of the queue errors for admins."""
+    with storage.db() as connection:
+        connection.execute("BEGIN")
+        total = connection.execute(
+            "SELECT COUNT(*) FROM pending_lidarr_searches WHERE last_error IS NOT NULL"
+        ).fetchone()[0]
+        rows = connection.execute(
+            "SELECT id, name, refresh_command_id, search_command_id, attempts, "
+            "last_error, next_attempt_at FROM pending_lidarr_searches "
+            "WHERE last_error IS NOT NULL ORDER BY next_attempt_at, id LIMIT 100"
+        ).fetchall()
+    return rows, total
+
+
+def remove_retrying_lidarr_search(job_id):
+    """Remove one stalled job while it is in backoff, not during a worker pass."""
+    with storage.db() as connection:
+        connection.execute("BEGIN IMMEDIATE")
+        deleted = connection.execute(
+            "DELETE FROM pending_lidarr_searches WHERE id = ? AND last_error IS NOT NULL "
+            "AND search_command_id IS NULL AND next_attempt_at > ?",
+            (job_id, time.time()),
+        ).rowcount
+        if deleted:
+            return "removed"
+        exists = connection.execute(
+            "SELECT 1 FROM pending_lidarr_searches WHERE id = ?", (job_id,),
+        ).fetchone()
+        return "busy" if exists else "gone"
