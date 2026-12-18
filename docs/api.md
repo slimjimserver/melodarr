@@ -370,10 +370,12 @@ the first page of matching release requests. Each page holds up to 100 entries.
 sources. Pages start at 1.
 
 The optional `kind` filter accepts `all` (the default), `artist`, or
-`release-group`. The optional `q` filter matches a literal substring of the
+`release-group`. The optional `status` filter accepts `all` (the default),
+`requested`, or `available`. It uses the same [availability rules](request-history-search.md#request-progress)
+as personal request history. The optional `q` filter matches a literal substring of the
 music title, artist, release type or date, requester name, local username, or
 Plex email. It ignores case and accents. A blank query clears the text filter.
-Invalid page numbers, unknown kinds, and queries over 500 characters return
+Invalid page numbers, unknown kinds or statuses, and queries over 500 characters return
 HTTP 400.
 
 Enabled administrator request notifications label the requester **Automation

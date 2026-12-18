@@ -213,8 +213,57 @@ class AdminAutomationRequestTests(DatabaseTestCase):
         links.assert_called_once_with({"group-2", "group-1"})
         pending.assert_called_once_with(["group-2", "group-1"])
 
+    def test_status_precedes_pagination_and_combines_with_kind_and_search_for_both_sources(self):
+        self.automation_history(created_at=0)
+        self.user_history(created_at=1)
+        with storage.db() as connection:
+            connection.executemany(
+                "INSERT INTO request_history (user_id, kind, mbid, name, created_at) "
+                "VALUES (?, 'artist', ?, 'Artist', ?)",
+                [(self.user_id, f"artist-{i}", i + 2) for i in range(201)],
+            )
+        self.plex.return_value = {
+            "configured": True,
+            "artistsByMbid": {f"artist-{i}": {"url": "artist"} for i in range(100)},
+            "releaseGroupsByMbid": {"automation-group": [{"url": "https://app.plex.tv/album"}]},
+        }
+        self.library.return_value = {"user-group": {"fullyAvailable": True}}
+
+        def history(**params):
+            response = self.client.get("/api/admin/requests", query_string=params)
+            self.assertEqual(response.status_code, 200)
+            result = response.get_json()
+            for row in result["requests"]:
+                self.assertEqual(row["progress"]["stage"] == "available", params["status"] == "available")
+            return result
+
+        first = history(status="available")
+        self.assertEqual(first["pagination"], {"page": 1, "pageSize": 100, "total": 101, "totalPages": 2})
+        self.assertEqual(len(first["requests"]), 100)
+        second = history(status="available", page=2)
+        self.assertEqual([row["source"] for row in second["requests"]], ["automation"])
+        self.assertEqual(history(status="requested")["pagination"]["total"], 102)
+        pending = history(status="requested", kind="release-group", q="album")
+        self.assertEqual([row["progress"]["stage"] for row in pending["requests"]], ["plex"])
+        ready = history(status="available", kind="release-group", q="automation api")
+        self.assertEqual(ready["requests"], second["requests"])
+        self.assertEqual(history(status="requested", kind="artist", q="automation api")["requests"], [])
+
+    def test_status_uses_one_local_lidarr_snapshot_without_plex(self):
+        self.user_history()
+        self.automation_history()
+        self.library.return_value = {
+            "user-group": {"fullyAvailable": True},
+            "automation-group": {"fullyAvailable": False, "trackFileCount": 1},
+        }
+        result = self.client.get("/api/admin/requests?status=available").get_json()
+        self.assertEqual([row["mbid"] for row in result["requests"]], ["user-group"])
+        self.assertEqual(result["requests"][0]["progress"]["stage"], "available")
+        self.library.assert_called_once()
+        self.downloads.assert_called_once()
+
     def test_invalid_global_filters_are_rejected_before_loading_the_library(self):
-        for params in ({"q": "x" * 501}, {"kind": "album"}, {"kind": ""}):
+        for params in ({"q": "x" * 501}, {"kind": "album"}, {"kind": ""}, {"status": "queued"}, {"status": ""}):
             with self.subTest(params=params):
                 response = self.client.get("/api/admin/requests", query_string=params)
                 self.assertEqual(response.status_code, 400)

@@ -15,6 +15,12 @@ if ("scrollRestoration" in window.history) {
 }
 
 export function setupNavigation() {
+  // WebKit can mark dialog autofocus and the restored tab panel as focus-visible after a tap.
+  document.addEventListener("pointerdown", event => {
+    document.documentElement.toggleAttribute("data-touch", event.pointerType === "touch");
+  }, true);
+  document.addEventListener("keydown", () => document.documentElement.removeAttribute("data-touch"), true);
+
   const { showAccountPage, isOwnAccountUsername, setActiveAccountRoute, updatePrimaryRequestsLinks } =
     createAccountPages(showView);
 

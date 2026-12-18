@@ -24,14 +24,16 @@ async function adminSession(page: Page) {
 }
 
 async function requestHistory(page: Page, items: (typeof local | typeof automation | typeof plex)[]) {
-  const reads: { page: number; query: string; kind: string }[] = [];
+  const reads: { page: number; query: string; kind: string; status?: string }[] = [];
   await page.route("**/api/admin/requests?*", route => {
     const params = new URL(route.request().url()).searchParams;
     const page = Number(params.get("page"));
     const query = params.get("q") || "";
     const kind = params.get("kind") || "all";
-    reads.push({ page, query, kind });
+    const status = params.get("status");
+    reads.push({ page, query, kind, ...(status ? { status } : {}) });
     const matches = items.filter(item => (kind === "all" || item.kind === kind)
+      && (!status || item.availableInPlex === (status === "available"))
       && [item.name, item.requester.username].some(text => text.toLowerCase().includes(query.toLowerCase())));
     return route.fulfill({ json: {
       requests: matches.slice((page - 1) * 100, page * 100),
@@ -65,6 +67,18 @@ for (const width of [1440, 390]) {
     await expect(rows.nth(1).locator(".admin-request-requester a")).toHaveAttribute("href", "/local-listener");
     await expect(rows.nth(2).locator(".admin-request-requester a")).toHaveAttribute("href", "/generated-plex-name");
     await expect(rows.nth(2).locator(".admin-request-plex")).toHaveAttribute("href", "https://app.plex.tv/album");
+
+    const status = page.getByRole("combobox", { name: "Request status" });
+    await expect(status.locator("option")).toHaveText(["All", "Requested", "Available"]);
+    await page.locator("#admin-select-page").check();
+    await status.selectOption("available");
+    await expect(rows.locator(".history-title")).toHaveText(["Plex Album"]);
+    await expect(page.locator("#admin-requests-total-label")).toHaveText("Matching requests");
+    await expect(page.locator("#admin-delete-selected")).toBeDisabled();
+    await status.selectOption("requested");
+    await expect(rows.locator(".history-title")).toHaveText(["Popstar", "Local Artist"]);
+    await status.selectOption("all");
+    await expect(rows).toHaveCount(3);
 
     await page.locator("#admin-requests-search").fill("Automation API");
     await expect(rows).toHaveCount(1);
@@ -108,7 +122,7 @@ test("combined totals and pagination include automation on later pages", async (
   expect(reads.at(-1)).toEqual({ page: 1, query: "Automation API", kind: "all" });
 });
 
-test("filtered pagination retains both filters and resets on each change", async ({ page }) => {
+test("filtered pagination retains search, type and status and resets on each change", async ({ page }) => {
   await adminSession(page);
   const artists = Array.from({ length: 102 }, (_, i) => ({
     ...local, id: i + 1, name: `R&B + Soul ${i}`, mbid: `artist-${i}`,
@@ -119,13 +133,18 @@ test("filtered pagination retains both filters and resets on each change", async
   const search = page.locator("#admin-requests-search");
   await search.fill("  R&B + Soul  ");
   await page.locator("#admin-requests-type").selectOption("artist");
+  await page.locator("#admin-requests-status").selectOption("requested");
   await expect(page.locator("#admin-requests-total")).toHaveText("102");
   await page.locator("#admin-requests-next").click();
   await expect(page.locator("#admin-requests-message")).toHaveText("Showing 101–102 of 102 matching requests.");
-  expect(reads.at(-1)).toEqual({ page: 2, query: "R&B + Soul", kind: "artist" });
+  expect(reads.at(-1)).toEqual({ page: 2, query: "R&B + Soul", kind: "artist", status: "requested" });
   await page.locator("#refresh-admin-requests").click();
   await expect(page.locator(".admin-request-item")).toHaveCount(2);
-  expect(reads.at(-1)).toEqual({ page: 2, query: "R&B + Soul", kind: "artist" });
+  expect(reads.at(-1)).toEqual({ page: 2, query: "R&B + Soul", kind: "artist", status: "requested" });
+  await page.locator("#admin-requests-status").selectOption("available");
+  await expect(page.locator(".admin-request-empty")).toBeVisible();
+  expect(reads.at(-1)).toEqual({ page: 1, query: "R&B + Soul", kind: "artist", status: "available" });
+  await page.locator("#admin-requests-status").selectOption("all");
   await page.locator("#admin-requests-type").selectOption("release-group");
   await expect(page.locator(".admin-request-item")).toHaveCount(1);
   expect(reads.at(-1)).toEqual({ page: 1, query: "R&B + Soul", kind: "release-group" });
@@ -161,9 +180,11 @@ test("superseded searches are cancelled and filters clear on sign-out", async ({
   resume();
   await cancelled;
   await expect(page.locator(".admin-request-requester strong")).toHaveText("Automation API");
+  await page.locator("#admin-requests-status").selectOption("requested");
   await page.locator("#logout").click();
   await expect(page.locator("#login-form")).toBeVisible();
   await expect(search).toHaveValue("");
   await expect(page.locator("#admin-requests-type")).toHaveValue("all");
+  await expect(page.locator("#admin-requests-status")).toHaveValue("all");
   await expect(page.locator("#admin-requests-list")).toBeEmpty();
 });

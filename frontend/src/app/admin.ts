@@ -241,6 +241,7 @@ function resetAdminRequests() {
   adminRequestsPagination = emptyAdminPage;
   $("#admin-requests-search").value = "";
   $("#admin-requests-type").value = "all";
+  $("#admin-requests-status").value = "all";
   $("#admin-requests-list").replaceChildren();
   $("#admin-requests-list").removeAttribute("aria-busy");
   setMessage($("#admin-requests-message"), "");
@@ -256,10 +257,12 @@ export async function refreshAdminRequests(page = adminRequestsPagination.page) 
   const { signal } = controller;
   const query = $("#admin-requests-search").value.trim();
   const kind = $("#admin-requests-type").value;
-  const filtered = Boolean(query) || kind !== "all";
+  const status = $("#admin-requests-status").value;
+  const filtered = Boolean(query) || kind !== "all" || status !== "all";
   const params = new URLSearchParams({ page: String(page) });
   if (query) params.set("q", query);
   if (kind !== "all") params.set("kind", kind);
+  if (status !== "all") params.set("status", status);
   const list = $("#admin-requests-list");
   list.setAttribute("aria-busy", "true");
   list.replaceChildren(skeletonBlock("admin-request-item", 6));
@@ -322,6 +325,7 @@ export function setupAdminRequests() {
     }
   });
   $("#admin-requests-type").addEventListener("change", () => refreshAdminRequests(1));
+  $("#admin-requests-status").addEventListener("change", () => refreshAdminRequests(1));
   $("#refresh-admin-requests").addEventListener("click", () => refreshAdminRequests());
   $("#admin-requests-previous").addEventListener("click", () => {
     if (adminRequestsPagination.page <= 1) return;

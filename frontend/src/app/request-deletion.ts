@@ -32,7 +32,7 @@ export function confirmRequestDeletion(entries: RequestEntry[], refresh: () => v
   dialog.setAttribute("aria-describedby", "request-delete-description");
   dialog.innerHTML = `<h2 id="request-delete-title"></h2>
     <ul></ul>
-    <p id="request-delete-description">This permanently deletes ${single ? "this request" : "these requests"} from Melodarr. Music in Plex, Lidarr monitoring and downloads stay unchanged.</p>
+    <p id="request-delete-description">This will remove the ${single ? "request" : "selected requests"} from Melodarr.</p>
     <p class="message error" role="alert" hidden></p>
     <div><button type="button" class="outline" autofocus>Cancel</button>
     <button type="button" class="confirm-delete"></button></div>`;

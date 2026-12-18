@@ -7,7 +7,7 @@ import unicodedata
 from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
 
-from ..request_progress import apply_request_progress
+from ..request_progress import apply_request_progress, request_status_filter
 from ..responses import api_error
 from ..security import admin_required, current_user
 from ..services import lastfm
@@ -191,10 +191,16 @@ def _matching_request_page(cursor, query, offset, plex_index):
     return rows, total
 
 
-def _request_page(page, query, kind, plex_index):
+def _request_page(page, query, kind, plex_index, status, availability):
     offset = (page - 1) * REQUESTS_PAGE_SIZE
-    kind_filter = " WHERE kind = :kind" if kind != "all" else ""
+    filters = []
     parameters = {"kind": kind, "limit": REQUESTS_PAGE_SIZE, "offset": offset}
+    if kind != "all":
+        filters.append("kind = :kind")
+    if status != "all":
+        filters.append("request_history_available(kind, mbid) = :available")
+        parameters["available"] = int(status == "available")
+    where = " WHERE " + " AND ".join(filters) if filters else ""
     sql = f"""
         WITH request_events AS (
             SELECT
@@ -202,13 +208,13 @@ def _request_page(page, query, kind, plex_index):
                 kind, mbid, name, artist_name, release_type, release_date,
                 anime_slug, anime_name, theme_id, theme_label,
                 song_id, song_title, created_at
-            FROM request_history{kind_filter}
+            FROM request_history{where}
             UNION ALL
             SELECT
                 id AS request_id, source, user_id,
                 kind, mbid, name, artist_name, release_type, release_date,
                 NULL, NULL, NULL, NULL, NULL, NULL, created_at
-            FROM automation_request_history{kind_filter}
+            FROM automation_request_history{where}
         )
         SELECT
             request_events.*,
@@ -226,6 +232,8 @@ def _request_page(page, query, kind, plex_index):
     """
 
     with db() as connection:
+        if status != "all":
+            connection.create_function("request_history_available", 2, availability, deterministic=True)
         if query:
             return _matching_request_page(connection.execute(sql, parameters), query, offset, plex_index)
 
@@ -233,8 +241,8 @@ def _request_page(page, query, kind, plex_index):
         # and page should see the same snapshot if another request arrives.
         connection.execute("BEGIN")
         total = connection.execute(
-            f"SELECT (SELECT COUNT(*) FROM request_history{kind_filter}) + "
-            f"(SELECT COUNT(*) FROM automation_request_history{kind_filter}) AS total",
+            f"SELECT (SELECT COUNT(*) FROM request_history{where}) + "
+            f"(SELECT COUNT(*) FROM automation_request_history{where}) AS total",
             parameters,
         ).fetchone()["total"]
         rows = connection.execute(sql + " LIMIT :limit OFFSET :offset", parameters).fetchall()
@@ -255,9 +263,13 @@ def requests():
     kind = request.args.get("kind", "all")
     if kind not in {"all", "artist", "release-group"}:
         return api_error("Kind must be all, artist, or release-group.")
+    status = request.args.get("status", "all")
+    if status not in {"all", "requested", "available"}:
+        return api_error("Status must be all, requested, or available.")
 
     plex_index = _profile_plex_index()
-    rows, total = _request_page(page, query, kind, plex_index)
+    availability, snapshots = request_status_filter(status, plex_index)
+    rows, total = _request_page(page, query, kind, plex_index, status, availability)
     lifecycle_rows = [
         {
             "id": (
@@ -269,7 +281,7 @@ def requests():
         }
         for row in rows
     ]
-    apply_request_progress(lifecycle_rows, plex_index, admin=True)
+    apply_request_progress(lifecycle_rows, plex_index, snapshots=snapshots, admin=True)
     anime_link_cache = _history_anime_links(lifecycle_rows)
     metadata_cache = {} if query else _history_metadata(lifecycle_rows, allow_expired=False)
     payload = []

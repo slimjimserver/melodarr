@@ -132,22 +132,54 @@ class RequestHistoryStatusTests(DatabaseTestCase):
         self.seed_states()
         payload = self.history("requested")
         rows = self.rows(payload)
-        self.assertEqual(set(rows), {"artist-missing", "artist-empty", "requested", "queued", "downloading", "partial", "plex-only"})
-        self.assertEqual(payload["matchCounts"], {"artist": 2, "release-group": 5})
-        self.assertTrue(rows["plex-only"]["availableInPlex"])
-        self.assertEqual(rows["plex-only"]["requestStatus"], "requested")
+        self.assertEqual(set(rows), {"artist-missing", "artist-empty", "requested", "queued", "downloading"})
+        self.assertEqual(payload["matchCounts"], {"artist": 2, "release-group": 3})
         self.plex_read.assert_called_once()
         self.album_read.assert_called_once()
         self.download_read.assert_called_once()
 
-    def test_available_uses_fully_available_lidarr_albums_and_existing_plex_artist_state(self):
+    def test_available_includes_plex_matches_and_complete_imports_without_plex_configured(self):
         self.seed_states()
         payload = self.history("available")
         rows = self.rows(payload)
-        self.assertEqual(set(rows), {"artist-ready", "available"})
-        self.assertEqual(payload["matchCounts"], {"artist": 1, "release-group": 1})
+        self.assertEqual(set(rows), {"artist-ready", "available", "partial", "plex-only"})
+        self.assertEqual(payload["matchCounts"], {"artist": 1, "release-group": 3})
+        self.assertTrue(rows["plex-only"]["availableInPlex"])
+        self.assertEqual(rows["plex-only"]["requestStatus"], "requested")
         self.assertEqual(rows["available"]["requestStatus"], "available")
         self.assertFalse(rows["available"]["availableInPlex"])
+
+    def test_both_filters_agree_with_progress_when_plex_is_configured(self):
+        self.seed_states()
+        self.plex["configured"] = True
+        self.plex["releaseGroupsByMbid"].update({
+            "queued": [{"url": "https://app.plex.tv/queued"}],
+            "downloading": [{"url": "https://app.plex.tv/downloading"}],
+            "requested": [{}],
+        })
+        requested = self.rows(self.history("requested"))
+        self.assertEqual(set(requested), {"artist-missing", "artist-empty", "requested", "available"})
+        self.assertEqual(requested["available"]["progress"]["stage"], "plex")
+        self.assertFalse(requested["requested"]["availableInPlex"])
+        ready = self.rows(self.history("available"))
+        self.assertEqual(set(ready), {"artist-ready", "partial", "plex-only", "queued", "downloading"})
+        for row in self.rows(self.history()).values():
+            self.assertEqual(row["progress"]["stage"] == "available", row["mbid"] in ready)
+            self.assertEqual(row["availableInPlex"], row["mbid"] in ready)
+
+    def test_legacy_uppercase_ids_and_multiple_plex_copies_use_the_same_match(self):
+        record_request(self.user_id, "artist", "ARTIST", "Artist")
+        record_request(self.user_id, "release-group", "ALBUM", "Album")
+        self.plex.update({
+            "configured": True,
+            "artistsByMbid": {"artist": {"url": "https://app.plex.tv/artist"}},
+            "releaseGroupsByMbid": {"album": [{}, {"year": 2026}, {"url": "https://app.plex.tv/album"}]},
+        })
+        ready = self.rows(self.history("available"))
+        self.assertEqual(set(ready), {"ARTIST", "ALBUM"})
+        for mbid, row in ready.items():
+            self.assertEqual(row["progress"]["stage"], "available")
+            self.assertEqual(row["plexUrl"], f"https://app.plex.tv/{mbid.lower()}")
 
     def test_requested_keeps_a_request_through_queue_and_download_until_available(self):
         record_request(self.user_id, "release-group", "transition", "Transition")

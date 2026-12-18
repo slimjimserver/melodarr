@@ -67,7 +67,12 @@
   .user-identity { min-width: 0; }
   .user-identity strong, .user-identity small { max-width: min(72vw, 380px); }
   .user-load-error > span { display: block; margin: 0 0 12px; }
-  .admin-request-filters { grid-template-columns: 1fr; max-width: none; }
+  .admin-request-filters { grid-template-columns: minmax(0, 1fr); }
+  @media (min-width: 375px) {
+    .admin-request-filters { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+    .admin-request-filters .users-filter:first-child { grid-column: 1 / -1; }
+    .admin-request-filters select { padding-inline: 8px; }
+  }
   #admin-requests-selection:has(button:enabled) { top: calc(64px + var(--safe-top)); }
   .admin-request-item { grid-template-columns: 44px minmax(0, 1fr) auto; }
   .admin-request-check, .admin-request-detail { border-bottom: 1px solid var(--border); }

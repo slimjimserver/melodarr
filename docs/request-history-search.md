@@ -39,8 +39,13 @@ Each page reads local snapshots and pending jobs in batches. The timeline
 shows the current step, earlier steps supported by those records, and
 applicable next steps. For example, an album already in Plex can be available
 without a recorded download. A complete Lidarr import waits for a Plex match
-only when Plex is configured. The existing status filter still uses Lidarr
-completion for albums and Plex availability for artists.
+only when Plex is configured.
+
+On both pages, **Request status** filters the full history before pagination.
+**Available** includes artists and release groups matched in the latest local
+Plex library snapshot, even during a new search or download. When Plex is
+unconfigured, a complete Lidarr import also qualifies a release group.
+**Requested** includes all other stages, including Waiting for Plex.
 
 The account and administrator history responses include `progress.stage`,
 `progress.steps` and `progress.detail`. The existing `requestStatus` and

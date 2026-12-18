@@ -28,6 +28,11 @@
   outline-offset: 3px;
 }
 
+/* Keep focus and keyboard navigation intact when touch opens or dismisses a dialog. */
+:root[data-touch] :is(button, a, summary, [role="link"], [role="tabpanel"], [tabindex]):focus {
+  outline: none;
+}
+
 button,
 .account-menu,
 .service-icon-link,

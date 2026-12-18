@@ -16,6 +16,41 @@ def release_group_snapshots():
     return _snapshot(lidarr.cached_library_availability), _snapshot(lidarr.cached_download_availability)
 
 
+def request_plex_item(plex_index, kind, mbid):
+    """Use the same Plex match for filtering, progress and playback links."""
+    if kind == "artist":
+        artists = plex_index.get("artistsByMbid", {})
+        return artists.get(mbid) or artists.get(mbid.casefold())
+    groups = plex_index.get("releaseGroupsByMbid", {})
+    fallback = None
+    for copy in groups.get(mbid) or groups.get(mbid.casefold()) or ():
+        if copy and copy.get("url"):
+            return copy
+        fallback = fallback or copy
+    return fallback
+
+
+def _album_available(album, in_plex, plex_configured):
+    return in_plex or (not plex_configured and bool(album and album.get("fullyAvailable")))
+
+
+def request_status_filter(status, plex_index):
+    """Return the SQL availability predicate and any snapshots needed again for the cards."""
+    if status == "all":
+        return None, None
+    plex_configured = plex_index.get("configured", False)
+    snapshots = None if plex_configured else release_group_snapshots()
+    albums = snapshots[0] if snapshots else {}
+
+    def available(kind, mbid):
+        in_plex = bool(request_plex_item(plex_index, kind, mbid))
+        if kind == "artist":
+            return in_plex
+        return _album_available(albums.get(mbid.casefold()), in_plex, plex_configured)
+
+    return available, snapshots
+
+
 def _pending_jobs(mbids):
     """Never load provider errors, command IDs, or other requesters' identities."""
     ids = {str(mbid).casefold() for mbid in mbids}
@@ -45,12 +80,14 @@ def _download_detail(download):
 
 
 def _album_stage(item, album, job, in_plex, plex_configured):
+    if _album_available(album, in_plex, plex_configured):
+        if not in_plex:
+            return "available", "Lidarr has imported all the tracks."
+        if item["requestStatus"] != "available":
+            return "available", "Plex has a playable copy. Lidarr has not confirmed a complete import."
+        return "available", "This release is available in Plex."
     if item["requestStatus"] == "available":
-        if in_plex:
-            return "available", "This release is available in Plex."
-        if plex_configured:
-            return "plex", "Lidarr has all the tracks. Plex still needs to scan and match this release."
-        return "available", "Lidarr has imported all the tracks."
+        return "plex", "Lidarr has all the tracks. Plex still needs to scan and match this release."
     if item["requestStatus"] == "downloading":
         return "downloading", _download_detail(item["downloadStatus"])
     if job:
@@ -61,8 +98,6 @@ def _album_stage(item, album, job, in_plex, plex_configured):
         if job["refreshing"]:
             return "lidarr", "Lidarr is refreshing the album details before searching."
         return "lidarr", "The album is queued for a metadata refresh and search."
-    if in_plex:
-        return "available", "Plex has a playable copy. Lidarr has not confirmed a complete import."
     if album:
         if album.get("monitored") is False:
             return "lidarr", "Lidarr is not monitoring this release. An administrator can check its settings."
@@ -115,18 +150,17 @@ def apply_request_progress(items, plex_index, *, snapshots=None, admin=False):
     plex_configured = plex_index.get("configured", False)
     for item in items:
         mbid = item["mbid"]
+        in_plex = bool(request_plex_item(plex_index, item["kind"], mbid))
         possible = ["requested", "lidarr"]
         job = None
         if item["kind"] == "artist":
             entry = artists.get(mbid)
-            in_plex = bool(plex_index.get("artistsByMbid", {}).get(mbid))
             stage, detail = _artist_stage(entry, in_plex, plex_configured)
             if plex_configured or in_plex:
                 possible.append("available")
         else:
             key = mbid.casefold()
             entry, job = albums.get(key), jobs.get(key)
-            in_plex = bool(plex_index.get("releaseGroupsByMbid", {}).get(mbid))
             item["requestStatus"], item["downloadStatus"] = lidarr.release_group_lifecycle(
                 entry, downloads.get(key), bool(job),
             )

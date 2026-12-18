@@ -36,8 +36,9 @@ test("a listener can cancel, retry and remove just their single without losing f
   const remove = page.getByRole("button", { name: /Delete request for Slow Burn/ });
   await remove.press("Enter");
   await expect(dialog(page)).toContainText("Slow Burn");
-  await expect(dialog(page)).toContainText("Lidarr");
+  await expect(dialog(page)).toHaveAccessibleDescription("This will remove the request from Melodarr.");
   await expect(dialog(page).getByRole("button", { name: "Cancel" })).toBeFocused();
+  await expect(dialog(page).getByRole("button", { name: "Cancel" })).toHaveCSS("outline-style", "solid");
   await page.keyboard.press("Escape");
   await expect(remove).toBeFocused();
   expect(calls).toBe(0);
@@ -170,6 +171,7 @@ for (const width of [320, 1280]) {
     await expect(selectPage).toHaveJSProperty("indeterminate", true);
     await bulk.click();
     await expect(dialog(page).getByRole("heading")).toHaveText("Delete 2 requests?");
+    await expect(dialog(page)).toHaveAccessibleDescription("This will remove the selected requests from Melodarr.");
     await expect(dialog(page)).toContainText("Automation API");
     await expect(dialog(page)).not.toContainText("Golden Hour");
     await dialog(page).getByRole("button", { name: "Cancel" }).click();
@@ -183,3 +185,37 @@ for (const width of [320, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   });
 }
+
+test.describe("touch request management", () => {
+  test.use({ hasTouch: true, isMobile: true, viewport: { width: 430, height: 932 } });
+
+  test("cancel keeps the selection without touch outlines and Tab restores keyboard focus styling", async ({ page }) => {
+    await page.route("**/api/auth/me", route => route.fulfill({ json: admin }));
+    const requests = Array.from({ length: 100 }, (_, id) => ({ ...single, id: id + 1, requester: listener }));
+    await page.route("**/api/admin/requests?*", route => route.fulfill({ json: {
+      requests, pagination: { total: requests.length, page: 1, pageSize: 100, totalPages: 1 },
+    } }));
+    await page.goto("/settings/requests");
+    const panel = page.locator("#settings-requests");
+    const button = page.locator("#admin-delete-selected");
+    const cancel = dialog(page).getByRole("button", { name: "Cancel" });
+    const row = page.locator(".admin-request-item").first();
+    await page.locator("#admin-select-page").tap();
+    await expect(button).toHaveText("Delete selected (100)");
+    await expect(row).toHaveCSS("box-shadow", "none");
+    await button.tap();
+    await expect(cancel).toBeFocused();
+    await expect(cancel).toHaveCSS("outline-style", "none");
+    await cancel.tap();
+    await expect(dialog(page)).toHaveCount(0);
+    // On iOS, closing the dialog restores focus to the entire tab panel.
+    await panel.focus();
+    await expect(panel).toHaveCSS("outline-style", "none");
+    await expect(page.locator(".admin-request-check input:checked")).toHaveCount(100);
+    await button.tap();
+    await page.keyboard.press("Tab");
+    const confirm = dialog(page).getByRole("button", { name: "Delete 100 requests" });
+    await expect(confirm).toBeFocused();
+    await expect(confirm).toHaveCSS("outline-style", "solid");
+  });
+});

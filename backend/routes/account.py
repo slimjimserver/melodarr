@@ -16,7 +16,11 @@ from ..request_history_search import (
     local_release_group_metadata,
     local_release_group_metadata_batch,
 )
-from ..request_progress import apply_request_progress, release_group_snapshots
+from ..request_progress import (
+    apply_request_progress,
+    request_plex_item,
+    request_status_filter,
+)
 from ..responses import api_error, request_json_object
 from ..security import (
     admin_required,
@@ -157,38 +161,28 @@ def _history_metadata(rows, *, allow_expired):
 
 def _apply_history_metadata(item, plex_index, *, local_only=False, metadata_cache=None):
     """Fill missing display fields and return the associated Plex copy."""
-    plex_item = None
-    if item["kind"] == "artist":
-        plex_item = plex_index.get("artistsByMbid", {}).get(item["mbid"])
-    else:
-        plex_items = plex_index.get("releaseGroupsByMbid", {}).get(
-            item["mbid"], []
+    plex_item = request_plex_item(plex_index, item["kind"], item["mbid"])
+    if _needs_history_metadata(item):
+        cached = metadata_cache.get(item["mbid"], {}) if metadata_cache is not None else (
+            local_release_group_metadata(item["mbid"]) if local_only else _cached_release_group_metadata(item["mbid"])
         )
-        plex_item = next(
-            (entry for entry in plex_items if entry.get("url")),
-            plex_items[0] if plex_items else None,
+        item["artist_name"] = (
+            item.get("artist_name")
+            or cached.get("artist_name")
+            or (plex_item or {}).get("artistName")
+            or ""
         )
-        if _needs_history_metadata(item):
-            cached = metadata_cache.get(item["mbid"], {}) if metadata_cache is not None else (
-                local_release_group_metadata(item["mbid"]) if local_only else _cached_release_group_metadata(item["mbid"])
-            )
-            item["artist_name"] = (
-                item.get("artist_name")
-                or cached.get("artist_name")
-                or (plex_item or {}).get("artistName")
-                or ""
-            )
-            item["release_type"] = (
-                item.get("release_type")
-                or cached.get("release_type")
-                or (plex_item or {}).get("releaseType")
-                or ""
-            )
-            item["release_date"] = (
-                item.get("release_date")
-                or cached.get("release_date")
-                or str((plex_item or {}).get("year") or "")
-            )
+        item["release_type"] = (
+            item.get("release_type")
+            or cached.get("release_type")
+            or (plex_item or {}).get("releaseType")
+            or ""
+        )
+        item["release_date"] = (
+            item.get("release_date")
+            or cached.get("release_date")
+            or str((plex_item or {}).get("year") or "")
+        )
     return plex_item
 
 
@@ -215,11 +209,6 @@ def _profile_history_item(row, plex_index, anime_link_cache=None, *, local_only=
         "plexampUrl": (plex_item or {}).get("plexampUrl") or "",
     })
     return item
-
-
-def _release_group_available(mbid, albums):
-    album = albums.get(str(mbid).casefold())
-    return bool(album and album.get("fullyAvailable"))
 
 
 def _profile_user_payload(user):
@@ -308,12 +297,7 @@ def account_profile():
     if status not in {"all", "requested", "available"}:
         return api_error("Status must be all, requested, or available.")
     plex_index = _profile_plex_index()
-    snapshots = release_group_snapshots() if status != "all" else None
-
-    def available(kind, mbid):
-        if kind == "artist":
-            return bool(plex_index.get("artistsByMbid", {}).get(mbid))
-        return _release_group_available(mbid, snapshots[0])
+    available, snapshots = request_status_filter(status, plex_index)
 
     group_counts = count_request_history_groups(
         user["id"], query=query, status=status, availability=available,

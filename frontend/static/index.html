@@ -469,7 +469,7 @@
             <div>
               <p class="eyebrow">REQUEST ACTIVITY</p>
               <h2>Requests</h2>
-              <p>Manage requests from all users and automation. Deleting a request leaves Lidarr and Plex unchanged.</p>
+              <p>Manage requests from all users and automation.</p>
             </div>
             <button id="refresh-admin-requests" class="outline" type="button">Refresh</button>
           </div>
@@ -489,6 +489,14 @@
                 <option value="all">All requests</option>
                 <option value="artist">Artists</option>
                 <option value="release-group">Release groups</option>
+              </select>
+            </label>
+            <label class="users-filter" for="admin-requests-status">
+              <span>Request status</span>
+              <select id="admin-requests-status">
+                <option value="all">All</option>
+                <option value="requested">Requested</option>
+                <option value="available">Available</option>
               </select>
             </label>
           </div>
