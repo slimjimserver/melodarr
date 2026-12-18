@@ -4,6 +4,7 @@ import { api, currentUser } from "./session";
 import { startPlexAuthentication } from "./plex";
 import { adminUserDisplayName, appendRequestLifecycle, createAnimeHistoryLinks, createUserAvatar } from "./history";
 import { updateAdminRole } from "./admin";
+import { deleteRequestButton } from "./request-deletion";
 
 function pushDeviceMetadata(): JsonObject {
   // This intentionally derives a small presentation label in the browser and
@@ -96,7 +97,7 @@ export function createAccountPages(
     return `/${encodedUsername}/settings/${page}`;
   }
 
-  function createHistoryItem(item: JsonObject, route: string, editableTaste = false) {
+  function createHistoryItem(item: JsonObject, route: string, editableTaste: boolean, refresh: () => void) {
     const row = document.createElement("article");
     row.className = "history-item";
     const main = document.createElement("div");
@@ -232,6 +233,16 @@ export function createAccountPages(
       icon.alt = "";
       plexBadge.append(icon);
       main.append(plexBadge);
+    }
+    if (typeof item.id === "number" && (editableTaste || currentUser?.role === "admin")) {
+      const label = [item.name, item.artist_name, item.release_type, !editableTaste && activeAccountUsername]
+        .filter(Boolean).join(" · ");
+      const remove = deleteRequestButton({ id: item.id, label }, () => {
+        tasteMutations.delete(String(item.id));
+        refresh();
+      });
+      remove.dataset.requestFocusKey = JSON.stringify([route, item.id, "delete"]);
+      (row.querySelector(".request-taste-controls") ?? main).append(remove);
     }
     row.querySelectorAll<HTMLElement>('a, input[type="checkbox"], .request-progress-toggle').forEach(control => {
       const identity = control instanceof HTMLAnchorElement ? `link:${control.getAttribute("href")}`
@@ -439,10 +450,18 @@ export function createAccountPages(
           searchAbort?.abort();
         });
 
-        const renderResults = (data: JsonObject, query: string, requestStatus: string, focusFallback: HTMLElement) => {
+        const renderResults = (data: JsonObject, query: string, requestStatus: string, focusFallback: HTMLElement, afterDelete: boolean) => {
           // Read focus at replacement time, rather than when loading began:
           // users can continue navigating while a response is pending.
-          const focusKey = focusedResultKey();
+          let focusKey = focusedResultKey();
+          const previousSections = Array.from(results.querySelectorAll("details"));
+          if (afterDelete && focusKey && document.activeElement?.matches(".request-delete")) {
+            const section = document.activeElement.closest("details")!;
+            const row = document.activeElement.closest("article")!;
+            const neighbor = row.nextElementSibling ?? row.previousElementSibling;
+            focusKey = neighbor?.querySelector<HTMLElement>(".history-title")?.dataset.requestFocusKey
+              ?? section.querySelector("summary")!.dataset.requestFocusKey!;
+          }
           results.replaceChildren();
           const filtered = Boolean(query) || requestStatus !== "all";
           const emptyMessage = query ? "No matching requests."
@@ -452,14 +471,15 @@ export function createAccountPages(
             ["Artists", data.requests?.artist || [], "artists"],
             ["Release groups", data.requests?.["release-group"] || [], "albums"],
           ];
-          requestGroups.forEach(([title, requests, route]) => {
+          requestGroups.forEach(([title, requests, route], index) => {
             const section = document.createElement("details");
             section.className = "account-section request-history-section";
             const summary = document.createElement("summary");
             summary.dataset.requestFocusKey = `section:${route}`;
             const heading = document.createElement("h2");
             const count = data.matchCounts?.[route === "artists" ? "artist" : "release-group"] ?? requests.length;
-            section.open = filtered ? count > 0 : route === "albums";
+            section.open = afterDelete && previousSections[index] ? previousSections[index].open
+              : filtered ? count > 0 : route === "albums";
             heading.textContent = filtered ? `${title} (${count.toLocaleString()})` : title;
             summary.append(heading);
             const list = document.createElement("div"); list.className = "results";
@@ -469,7 +489,11 @@ export function createAccountPages(
               empty.textContent = filtered && count > 0 ? "No matching requests on this page." : emptyMessage;
               list.append(empty);
             }
-            requests.forEach((item: JsonObject) => list.append(createHistoryItem(item, route, isOwnAccount)));
+            const refresh = () => {
+              if (!isCurrentRender()) return;
+              void loadResults(activeAccountRequestQuery, activeAccountRequestPage, activeAccountRequestStatus, searchInput, true);
+            };
+            requests.forEach((item: JsonObject) => list.append(createHistoryItem(item, route, isOwnAccount, refresh)));
             section.append(summary, list); results.append(section);
           });
 
@@ -509,7 +533,7 @@ export function createAccountPages(
           restoreResultFocus(focusKey, focusFallback);
         };
 
-        const loadResults = async (query: string, requestPage: number | string, requestStatus: string, focusFallback: HTMLElement = searchInput) => {
+        const loadResults = async (query: string, requestPage: number | string, requestStatus: string, focusFallback: HTMLElement = searchInput, afterDelete = false) => {
           searchAbort?.abort();
           const generation = ++searchGeneration;
           const fetchController = new AbortController();
@@ -528,13 +552,14 @@ export function createAccountPages(
             let data = await api(`/api/account/profile?${params}`, { signal: fetchController.signal });
             if (!isCurrentRender() || generation !== searchGeneration) return;
             if (Number(requestPage) > Math.max(1, data.pagination?.totalPages ?? 1)) {
-              activeAccountRequestPage = 1;
-              window.history.replaceState({ account: "requests", username: targetUsername, page: 1 }, "", accountPath("requests", targetUsername, 1));
-              params.set("page", "1");
+              const page = afterDelete ? Math.max(1, data.pagination?.totalPages ?? 1) : 1;
+              activeAccountRequestPage = page;
+              window.history.replaceState({ account: "requests", username: targetUsername, page }, "", accountPath("requests", targetUsername, page));
+              params.set("page", String(page));
               data = await api(`/api/account/profile?${params}`, { signal: fetchController.signal });
             }
             if (!isCurrentRender() || generation !== searchGeneration) return;
-            renderResults(data, query, requestStatus, focusFallback);
+            renderResults(data, query, requestStatus, focusFallback, afterDelete);
           } catch (error) {
             if (error.name !== "AbortError" && isCurrentRender() && generation === searchGeneration) {
               const focusKey = focusedResultKey();

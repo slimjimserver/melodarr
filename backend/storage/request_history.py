@@ -62,6 +62,52 @@ def _request_search_module():
     return request_history_search
 
 
+def delete_request_history(actor, history_ids, automation_ids=()):
+    """Remove exactly the selected history events, leaving shared acquisition jobs alone."""
+    admin = actor["role"] == "admin"
+    if not admin and (automation_ids or len(history_ids) != 1):
+        return False
+
+    with storage.db() as connection:
+        # Check the entire selection under the same write lock as the delete.
+        # A stale list must not result in a partially applied bulk action.
+        connection.execute("BEGIN IMMEDIATE")
+        owners = set()
+        if history_ids:
+            placeholders = ",".join("?" for _ in history_ids)
+            predicate = f"id IN ({placeholders})"
+            parameters = tuple(history_ids)
+            if not admin:
+                predicate += " AND user_id = ?"
+                parameters += (actor["id"],)
+            rows = connection.execute(
+                f"SELECT user_id FROM request_history WHERE {predicate}", parameters,
+            ).fetchall()
+            if len(rows) != len(history_ids):
+                return False
+            owners = {row["user_id"] for row in rows}
+        if automation_ids:
+            slots = ",".join("?" for _ in automation_ids)
+            count = connection.execute(
+                f"SELECT COUNT(*) FROM automation_request_history WHERE id IN ({slots})", automation_ids,
+            ).fetchone()[0]
+            if count != len(automation_ids):
+                return False
+            connection.execute(f"DELETE FROM automation_request_history WHERE id IN ({slots})", automation_ids)
+        if history_ids:
+            connection.execute(f"DELETE FROM request_history WHERE {predicate}", parameters)
+            affected = [(owner,) for owner in owners]
+            connection.executemany(
+                "INSERT INTO recommendation_preferences (user_id, revision) VALUES (?, 1) "
+                "ON CONFLICT(user_id) DO UPDATE SET revision=revision+1",
+                affected,
+            )
+            connection.executemany("DELETE FROM recommendation_cache WHERE user_id=?", affected)
+    if owners:
+        storage._wake_recommendations()
+    return True
+
+
 def record_request(
     user_id,
     kind,

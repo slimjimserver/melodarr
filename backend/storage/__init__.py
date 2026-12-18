@@ -45,6 +45,7 @@ from .recordings import (
 from .request_history import (
     count_request_history,
     count_request_history_groups,
+    delete_request_history,
     enqueue_lidarr_search,
     get_request_history,
     record_request,
@@ -62,6 +63,7 @@ __all__ = [
     "db",
     "defer_lidarr_search",
     "delete_recommendation_cache",
+    "delete_request_history",
     "due_lidarr_searches",
     "enqueue_lidarr_search",
     "get_lastfm_api_key",

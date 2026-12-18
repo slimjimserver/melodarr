@@ -469,7 +469,7 @@
             <div>
               <p class="eyebrow">REQUEST ACTIVITY</p>
               <h2>Requests</h2>
-              <p>Review artist and release-group requests from users and automation, including their current status and availability in Plex.</p>
+              <p>Manage requests from all users and automation. Deleting a request leaves Lidarr and Plex unchanged.</p>
             </div>
             <button id="refresh-admin-requests" class="outline" type="button">Refresh</button>
           </div>
@@ -493,6 +493,10 @@
             </label>
           </div>
           <p id="admin-requests-message" class="form-message" aria-live="polite"></p>
+          <div id="admin-requests-selection" hidden>
+            <label><input id="admin-select-page" type="checkbox">Select page</label>
+            <button id="admin-delete-selected" class="outline" type="button" aria-haspopup="dialog" disabled>Delete selected</button>
+          </div>
           <div id="admin-requests-list" class="admin-request-list" aria-label="Global request history">
             <p class="message">Open Requests to load request history.</p>
           </div>

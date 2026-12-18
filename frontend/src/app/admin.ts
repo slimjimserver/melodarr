@@ -1,6 +1,7 @@
 import type { AdminRequest, AdminRequestPagination, AdminUser, AdminUserIdentity } from "../types";
 import { $, mobilePlexDestination, normalizeSearch, setMessage, showToast, skeletonBlock, tableCell } from "../ui";
 import { api, currentUser } from "./session";
+import { confirmRequestDeletion, deleteRequestButton, type RequestEntry } from "./request-deletion";
 import {
   adminRequestDisplayName,
   adminUserDisplayName,
@@ -56,7 +57,7 @@ function createAdminRequestPlexBadge(item: AdminRequest) {
   return badge;
 }
 
-function createAdminRequestItem(item: AdminRequest) {
+function createAdminRequestItem(item: AdminRequest, entry: RequestEntry, select: HTMLInputElement, refresh: () => void) {
   const row = document.createElement("article");
   row.className = "admin-request-item";
 
@@ -129,9 +130,15 @@ function createAdminRequestItem(item: AdminRequest) {
   requesterCopy.append(requesterName, requesterMeta);
   requester.append(avatar, requesterCopy);
 
-  row.append(detail, requester);
+  const check = document.createElement("label");
+  check.className = "admin-request-check";
+  check.append(select);
+  const actions = document.createElement("div");
+  actions.className = "admin-request-actions";
   const plexBadge = createAdminRequestPlexBadge(item);
-  if (plexBadge) row.append(plexBadge);
+  if (plexBadge) actions.append(plexBadge);
+  actions.append(deleteRequestButton(entry, refresh));
+  row.append(check, detail, requester, actions);
   appendRequestLifecycle(copy, row, item, currentUser?.role === "admin");
   return row;
 }
@@ -160,6 +167,7 @@ function renderAdminRequestPagination() {
 function renderAdminRequests(requests: AdminRequest[], filtered: boolean) {
   const list = $("#admin-requests-list");
   list.replaceChildren();
+  $("#admin-requests-selection").hidden = !requests.length;
   if (!requests.length) {
     const empty = document.createElement("p");
     empty.className = "message admin-request-empty";
@@ -168,7 +176,43 @@ function renderAdminRequests(requests: AdminRequest[], filtered: boolean) {
       : "No requests yet. Requests from users and automation will appear here.";
     list.append(empty);
   } else {
-    requests.forEach((item) => list.append(createAdminRequestItem(item)));
+    const selectPage = $<HTMLInputElement>("#admin-select-page");
+    const remove = $<HTMLButtonElement>("#admin-delete-selected");
+    const entries = requests.map(item => ({
+      id: item.id,
+      label: [item.name, item.artist_name, item.release_type, adminRequestDisplayName(item)].filter(Boolean).join(" · "),
+    }));
+    const checks = entries.map(entry => {
+      const input = document.createElement("input");
+      input.type = "checkbox";
+      input.setAttribute("aria-label", "Select request for " + entry.label);
+      return input;
+    });
+    const selected = () => entries.filter((_, index) => checks[index].checked);
+    const updateSelection = () => {
+      const count = selected().length;
+      selectPage.checked = count === entries.length;
+      selectPage.indeterminate = count > 0 && count < entries.length;
+      remove.disabled = !count;
+      remove.textContent = count ? `Delete selected (${count})` : "Delete selected";
+    };
+    const refresh = async (index: number) => {
+      if ($("#settings-requests").hidden) return;
+      await refreshAdminRequests();
+      if ($("#settings-requests").hidden || document.activeElement !== document.body) return;
+      const titles = list.querySelectorAll<HTMLAnchorElement>(".history-title");
+      (titles[Math.min(index, titles.length - 1)] ?? $("#admin-requests-search")).focus();
+    };
+    requests.forEach((item, index) => {
+      checks[index].addEventListener("change", updateSelection);
+      list.append(createAdminRequestItem(item, entries[index], checks[index], () => refresh(index)));
+    });
+    selectPage.onchange = () => {
+      checks.forEach(check => { check.checked = selectPage.checked; });
+      updateSelection();
+    };
+    remove.onclick = () => confirmRequestDeletion(selected(), () => refresh(0));
+    updateSelection();
   }
 
   const { page, pageSize, total } = adminRequestsPagination;
@@ -187,6 +231,9 @@ function cancelAdminRequests() {
   window.clearTimeout(adminRequestsTimer);
   adminRequestsAbort?.abort();
   adminRequestsAbort = undefined;
+  $("#admin-requests-selection").hidden = true;
+  $("#admin-select-page").onchange = null;
+  $("#admin-delete-selected").onclick = null;
 }
 
 function resetAdminRequests() {
@@ -227,7 +274,7 @@ export async function refreshAdminRequests(page = adminRequestsPagination.page) 
     if (signal.aborted) return;
     if (page > Math.max(1, result.pagination.totalPages)) {
       // A refresh may follow a deletion that removed the last page.
-      return refreshAdminRequests(1);
+      return refreshAdminRequests(Math.max(1, result.pagination.totalPages));
     }
     adminRequestsPagination = result.pagination;
     renderAdminRequests(result.requests, filtered);

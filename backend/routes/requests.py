@@ -6,9 +6,10 @@ import requests
 from flask import Blueprint, jsonify
 
 from ..responses import api_error, request_json_object
-from ..security import current_user, login_required
+from ..security import admin_required, current_user, login_required
 from ..services import lidarr, release_requests
 from ..storage import (
+    delete_request_history,
     get_service,
     record_request,
 )
@@ -99,6 +100,41 @@ def _anime_request_context(body):
         "song_id": _context_id(body, "songId", "AnimeThemes song ID"),
         "song_title": _context_text(body, "songTitle", "Song title"),
     }
+
+
+@blueprint.delete("/api/requests/<int:request_id>")
+@login_required
+def delete_request(request_id):
+    """Delete one private history entry without revealing another user's requests."""
+    if not 0 < request_id < 2**63 or not delete_request_history(current_user(), [request_id]):
+        return api_error("Request not found.", 404)
+    return jsonify({"deleted": 1})
+
+
+@blueprint.post("/api/admin/requests/delete")
+@admin_required
+def delete_selected_requests():
+    """Accept only explicit event IDs from one page of the global history."""
+    ids = (request_json_object() or {}).get("ids")
+    if not isinstance(ids, list) or not 1 <= len(ids) <= 100:
+        return api_error("Select between 1 and 100 requests.")
+    history_ids = []
+    automation_ids = []
+    for value in ids:
+        if type(value) is int and 0 < value < 2**63:
+            history_ids.append(value)
+        elif isinstance(value, str) and re.fullmatch(r"automation:[1-9][0-9]{0,18}", value):
+            identity = int(value.split(":")[1])
+            if identity >= 2**63:
+                return api_error("Invalid request ID.")
+            automation_ids.append(identity)
+        else:
+            return api_error("Invalid request ID.")
+    if len(set(ids)) != len(ids):
+        return api_error("Select each request only once.")
+    if not delete_request_history(current_user(), history_ids, automation_ids):
+        return api_error("The request list changed. Refresh and select the requests again.", 409)
+    return jsonify({"deleted": len(ids)})
 
 
 @blueprint.post("/api/request")

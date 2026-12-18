@@ -983,6 +983,10 @@ export function setupDiscovery(session: DiscoverySession) {
     if (window.location.pathname !== "/discover/following") sectionsOnView();
   });
   window.addEventListener("melodarr-view-changed", sectionsOnView);
+  window.addEventListener("melodarr-requests-deleted", () => {
+    recommendationsLoaded = false;
+    home.refresh();
+  });
   window.addEventListener("melodarr-recommendations-changed", () => {
     recommendationsLoaded = false;
     syncSections();

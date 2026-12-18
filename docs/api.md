@@ -396,6 +396,26 @@ Neither the key nor requester identities are included in recording/search
 responses; only the existing lifecycle fields and compact target snapshots are
 returned. Keys are not stored in requester/audit rows.
 
+## Deleting requests
+
+From **Requests**, a signed-in user can delete their own entries. Administrators
+can delete anyone's entries and select up to one page at a time under
+**Settings → Requests**. Both endpoints require the session CSRF token.
+
+- `DELETE /api/requests/{id}` deletes a single numeric user-history entry.
+  A missing entry or an entry owned by another user returns HTTP 404 for a
+  non-admin.
+- `POST /api/admin/requests/delete` accepts a JSON body such as
+  `{"ids":[42,"automation:42"]}`. Only admins can use this endpoint. Supply
+  1–100 distinct IDs as returned by the global history. Malformed selections
+  return HTTP 400. If any entry is missing, HTTP 409 leaves the batch unchanged.
+
+Successful responses include the number of deleted entries in `deleted`.
+Deletion permanently removes the selected history and its contribution to
+recommendations. Discover shows a pending release until its last applicable
+entry is gone. Shared searches, recording acquisitions, Lidarr monitoring,
+downloads and Plex media are unchanged.
+
 ## Resolve AnimeThemes series
 
 ```http
