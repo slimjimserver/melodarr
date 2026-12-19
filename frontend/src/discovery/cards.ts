@@ -13,6 +13,12 @@ import type { DetailActions, DetailKind } from "./details";
 import { requestStatusLabel } from "./availability";
 import type { ArtistIdentity, FollowedRelease, PlexArtist, ReleaseGroup } from "./catalog";
 
+export interface ShelfRelease extends FollowedRelease {
+  similarTo?: string;
+  chartRank?: number;
+  reason?: string;
+}
+
 export function createCards(actions: DetailActions, getLidarrExternalUrl: () => Promise<string>) {
   const { showDetail, addDetailPrefetch, openRequestDialog, requestReleaseGroup } = actions;
 
@@ -116,7 +122,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
   }
 
   let followedCardId = 0;
-  function followedReleaseCard(group: FollowedRelease & { similarTo?: string }) {
+  function followedReleaseCard(group: ShelfRelease) {
     const card = document.createElement("article");
     card.className = "recommendation-card followed-release-card";
     const title = document.createElement("h3");
@@ -125,16 +131,26 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
     artist.textContent = group.artist;
     if (group.similarTo) artist.append(" · Similar to " + group.similarTo);
     const open = shelfReleaseLink(group);
-    const date = document.createElement("time");
-    date.dateTime = group.date;
-    // Midnight UTC keeps release days stable when a browser is west of Greenwich.
-    const parsed = new Date(group.date);
-    date.textContent = /^\d{4}-\d{2}-\d{2}$/.test(group.date) && !Number.isNaN(parsed.getTime())
-      ? parsed.toLocaleDateString(undefined, { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })
-      : group.date;
+    if (group.chartRank) {
+      artist.append((group.artist ? " · #" : "#") + group.chartRank);
+      if (group.reason) {
+        open.title += "\n" + group.reason;
+        open.setAttribute("aria-description", group.reason);
+      }
+    }
     const meta = document.createElement("span");
     meta.className = "followed-release-date";
-    meta.append(date, ` · ${group.type}`);
+    if (group.date) {
+      const date = document.createElement("time");
+      date.dateTime = group.date;
+      // Midnight UTC keeps release days stable when a browser is west of Greenwich.
+      const parsed = new Date(group.date);
+      date.textContent = /^\d{4}-\d{2}-\d{2}$/.test(group.date) && !Number.isNaN(parsed.getTime())
+        ? parsed.toLocaleDateString(undefined, { timeZone: "UTC", month: "short", day: "numeric", year: "numeric" })
+        : group.date;
+      meta.append(date, " · ");
+    }
+    meta.append(group.type);
     const info = document.createElement("div");
     info.className = "followed-release-info";
     info.append(title, artist, meta);

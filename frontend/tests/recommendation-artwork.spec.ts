@@ -102,7 +102,8 @@ for (const width of [1280, 390]) {
         const skeleton = page.locator("#recommendation-results .skeleton-art");
         await expect(skeleton).toHaveCount(8);
         const skeletonBox = await skeleton.first().boundingBox();
-        expect(skeletonBox!.width).toBe(width > 700 ? 210 : 176);
+        const size = width * (width > 700 ? 0.16 : 0.41);
+        expect(skeletonBox!.width).toBeCloseTo(size, 1);
         expect(skeletonBox!.height).toBe(skeletonBox!.width);
         await discover!.fulfill({ json: feed(variant) });
 
@@ -111,10 +112,8 @@ for (const width of [1280, 390]) {
         await cards.last().scrollIntoViewIfNeeded();
         await cards.first().scrollIntoViewIfNeeded();
         await expect.poll(() => artwork.length).toBe(2);
-        const size = variant === "popular albums" ? (width > 700 ? 210 : 176)
-          : width * (width > 700 ? 0.16 : 0.41);
         const before = await expectAligned(cards, size);
-        if (variant === "popular albums") expect(before[0].width).toBe(skeletonBox!.width);
+        expect(before[0].width).toBe(skeletonBox!.width);
 
         await releaseArtwork(artwork);
         await expectSettled(cards);

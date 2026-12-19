@@ -5,13 +5,13 @@ import type { DiscoveryClient } from "./client";
 import type { Cards } from "./cards";
 import type { Availability } from "./availability";
 import { applyArtistReleaseGroupAvailability, artistReleaseGroups, incompleteArtistReleaseGroups } from "./availability";
-import type { Recommendation, Recommendations } from "./recommendations";
+import type { Recommendations, SimilarArtist } from "./recommendations";
 import type { AnimePages } from "./anime";
 import type { ArtistDetail, ReleaseGroup } from "./catalog";
 import type { AnimeAssociation } from "./anime-types";
 
 interface SimilarArtists {
-  artists?: (Recommendation & { rank?: number })[];
+  artists?: SimilarArtist[];
   provider?: string;
   configured?: boolean;
   pending?: number;
@@ -55,7 +55,7 @@ export function createArtistPage(
   { getJson }: DiscoveryClient,
   { createReleaseCard, createReleaseGroupCard }: Cards,
   { startDetailAvailability }: Availability,
-  { createRecommendationCarouselCard }: Recommendations,
+  { createSimilarArtistCard }: Recommendations,
   { createReleaseAnimeThemes }: AnimePages,
 ) {
   const { captureDetailActionContext, isCurrentDetailAction } = view;
@@ -123,7 +123,7 @@ export function createArtistPage(
           const id = String(artist.id || "");
           if (!id || renderedArtistIds.has(id)) return;
           renderedArtistIds.add(id);
-          const card = createRecommendationCarouselCard(artist, "artist", $("#detail-message"));
+          const card = createSimilarArtistCard(artist);
           const rank = Number(artist.rank);
           card.dataset.recommendationRank = String(Number.isFinite(rank) ? rank : Number.MAX_SAFE_INTEGER);
           firstNewCard ||= card;

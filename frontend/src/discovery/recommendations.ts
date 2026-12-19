@@ -5,17 +5,20 @@ import { createCarouselArtwork } from "./artwork";
 import { detailPath, interceptInternalLink } from "./links";
 import type { DetailActions } from "./details";
 import type { DiscoveryClient } from "./client";
-import type { ArtistIdentity, FollowedRelease } from "./catalog";
-import type { Cards } from "./cards";
+import type { ArtistIdentity, ReleaseGroup } from "./catalog";
+import type { Cards, ShelfRelease } from "./cards";
 
-export interface Recommendation extends ArtistIdentity {
-  kind?: "artist" | "release-group";
+export interface SimilarArtist extends ArtistIdentity {
   recommendationSource?: string;
   type?: string;
-  artist?: string;
-  reason?: string;
-  availability?: string;
   availableInLidarr?: boolean;
+  rank?: number;
+}
+
+interface ChartAlbum extends ReleaseGroup {
+  reason?: string;
+  chartRank?: number;
+  availability?: ShelfRelease["availability"] | "unknown";
   recentRelease?: boolean;
 }
 
@@ -29,14 +32,14 @@ interface ChartState {
 interface CountryCharts {
   popularCharts?: Record<string, ChartState>;
   popularChart?: ChartState;
-  popularAlbumsByCountry?: Record<string, Recommendation[]>;
-  popularAlbums?: Recommendation[];
+  popularAlbumsByCountry?: Record<string, ChartAlbum[]>;
+  popularAlbums?: ChartAlbum[];
 }
 
 interface AlbumRow {
   id: string;
   title: string;
-  items: (FollowedRelease & { similarTo?: string })[];
+  items: ShelfRelease[];
   description?: string;
 }
 
@@ -48,7 +51,7 @@ interface RecommendationFeed extends CountryCharts {
 
 export function createRecommendations(
   { getJson }: DiscoveryClient,
-  { showDetail, addDetailPrefetch, openRequestDialog, requestReleaseGroup }: DetailActions,
+  { showDetail, addDetailPrefetch, openRequestDialog }: DetailActions,
   { followedReleaseCard }: Cards,
   decorateRow: (row: HTMLElement, key?: string) => void,
 ) {
@@ -60,15 +63,10 @@ export function createRecommendations(
   let recommendationChartFilter = "recent";
   let nextCardId = 0;
 
-  function createRecommendationCarouselCard(
-    item: Recommendation,
-    kind: "artist" | "release-group",
-    messageElement: Element = $("#detail-message"),
-  ) {
+  function createSimilarArtistCard(item: SimilarArtist) {
     const card = document.createElement("article");
     card.className = "recommendation-card";
     const artwork = createCarouselArtwork(item);
-    if (kind === "release-group") card.dataset.itemId = item.id;
     const sourceName = item.recommendationSource || "Recommendation";
     const source = document.createElement("span");
     source.className = "recommendation-source";
@@ -102,93 +100,54 @@ export function createRecommendations(
     title.id = `recommendation-title-${++nextCardId}`;
     title.textContent = item.name;
     const subtitle = document.createElement("span");
-    subtitle.textContent = kind === "artist" ? (item.type || "Artist") : [item.artist, item.type].filter(Boolean).join(" · ");
+    subtitle.textContent = item.type || "Artist";
     info.append(title, subtitle);
     const openLink = document.createElement("a");
     openLink.className = "recommendation-open";
-    openLink.href = detailPath(kind, item.id);
+    openLink.href = detailPath("artist", item.id);
     openLink.setAttribute("aria-label", `Open details for ${item.name}`);
-    openLink.append(artwork, ...(kind === "artist" ? [source] : []), info);
-    if (kind === "release-group") {
-      const reason = document.createElement("p");
-      reason.className = "recommendation-reason";
-      reason.textContent = item.reason || "";
-      openLink.append(reason);
-    }
-    interceptInternalLink(openLink, () => showDetail(kind, item.id));
-    addDetailPrefetch(openLink, kind, item.id);
+    openLink.append(artwork, source, info);
+    interceptInternalLink(openLink, () => showDetail("artist", item.id));
+    addDetailPrefetch(openLink, "artist", item.id);
     card.append(openLink);
     const requestButton = document.createElement("button");
     requestButton.id = `${title.id}-request`;
     requestButton.setAttribute("aria-labelledby", `${requestButton.id} ${title.id}`);
     requestButton.className = "recommendation-request";
     requestButton.type = "button";
-    if (kind === "artist" && item.availableInLidarr) {
+    if (item.availableInLidarr) {
       requestButton.textContent = "In Lidarr";
       requestButton.disabled = true;
       requestButton.title = "This artist is already in Lidarr";
     } else {
-      requestButton.textContent = kind === "release-group"
-        ? (item.availability === "partial" ? "Request missing tracks" : "Request album") : "Request";
+      requestButton.textContent = "Request";
       requestButton.addEventListener("click", (event) => {
         event.stopPropagation();
-        if (kind === "artist") openRequestDialog(item, messageElement);
-        else requestReleaseGroup({ id: item.id, button: requestButton });
+        openRequestDialog(item, $("#detail-message"));
       });
     }
     card.append(requestButton);
     return card;
   }
 
+  function albumCard(item: ShelfRelease) {
+    const card = followedReleaseCard(item);
+    card.dataset.itemId = item.id;
+    return card;
+  }
+
   function albumRow(section: AlbumRow) {
-    const cards = section.items.map(item => {
-      const card = followedReleaseCard(item);
-      card.dataset.itemId = item.id;
-      return card;
-    });
-    const row = releaseShelf("recommendation-" + section.id, section.title, cards);
+    const { section: row, heading } = releaseShelf(
+      "recommendation-" + section.id, section.title, section.items.map(albumCard),
+    );
     if (section.description) {
       const description = document.createElement("p");
       description.className = "followed-message";
       description.textContent = section.description;
-      row.querySelector(".followed-heading")!.after(description);
+      heading.after(description);
     }
     decorateRow(row, section.id);
     return row;
-  }
-
-  function chartRow(items: Recommendation[]) {
-    const group = document.createElement("div");
-    group.className = "recommendation-row";
-    const carousel = document.createElement("div");
-    carousel.className = "recommendation-carousel";
-    group.append(carousel);
-    const batchSize = 6;
-    let rendered = 0;
-    const more = document.createElement("button");
-    more.className = "outline recommendation-more";
-    more.type = "button";
-
-    const renderMore = () => {
-      const end = Math.min(rendered + batchSize, items.length);
-      const fragment = document.createDocumentFragment();
-      for (let index = rendered; index < end; index += 1) {
-        fragment.append(createRecommendationCarouselCard(items[index], "release-group"));
-      }
-      carousel.append(fragment);
-      rendered = end;
-      if (rendered >= items.length) {
-        more.remove();
-      } else {
-        more.textContent = `Show ${Math.min(batchSize, items.length - rendered)} more`;
-        more.setAttribute("aria-label", "Show more from Chart albums");
-      }
-    };
-
-    more.addEventListener("click", renderMore);
-    renderMore();
-    if (rendered < items.length) group.append(more);
-    return group;
   }
 
   function pollCountryCharts(data: CountryCharts) {
@@ -217,12 +176,10 @@ export function createRecommendations(
   }
 
   function popularAlbumSection(data: CountryCharts) {
-    const section = document.createElement("section");
-    section.className = "popular-albums";
-    const heading = document.createElement("h2");
-    heading.textContent = "Popular albums right now";
+    const { section, heading, list } = releaseShelf("recommendation-charts", "Popular albums right now", []);
+    section.classList.add("popular-albums");
     const description = document.createElement("p");
-    description.className = "recommendation-description";
+    description.className = "followed-message";
     const countryLabel = document.createElement("label");
     countryLabel.className = "popular-albums-filter";
     countryLabel.append("Country ");
@@ -249,9 +206,32 @@ export function createRecommendations(
     });
     filter.value = recommendationChartFilter;
     filterLabel.append(filter);
-    const results = document.createElement("div");
-    results.className = "popular-albums-results";
-    results.setAttribute("aria-live", "polite");
+    list.setAttribute("aria-live", "polite");
+    const message = document.createElement("p");
+    message.className = "message";
+    message.setAttribute("role", "status");
+    const more = document.createElement("button");
+    more.className = "outline recommendation-more";
+    more.type = "button";
+    more.setAttribute("aria-label", "Show more from Chart albums");
+
+    const batchSize = 6;
+    let items: ChartAlbum[] = [];
+    let rendered = 0;
+    const renderMore = () => {
+      const batch = items.slice(rendered, rendered + batchSize);
+      list.append(...batch.map(item => albumCard({
+        ...item, artist: item.artist || "", type: item.type || "Album", date: item.date || "",
+        // Chart matches can be requested before their Lidarr status is known.
+        availability: !item.availability || item.availability === "unknown" ? "missing" : item.availability,
+      })));
+      rendered += batch.length;
+      const remaining = items.length - rendered;
+      more.hidden = remaining === 0;
+      if (remaining) more.textContent = `Show ${Math.min(batchSize, remaining)} more`;
+    };
+    more.addEventListener("click", renderMore);
+
     const render = () => {
       const chart: ChartState = data.popularCharts?.[country.value] || (country.value === "us" ? data.popularChart : null) || {};
       const countryName = country.value === "jp" ? "Japan" : "US";
@@ -262,13 +242,14 @@ export function createRecommendations(
           : chart.status === "partial" ? " Some albums are still being matched." : "");
       const albums = data.popularAlbumsByCountry?.[country.value]
         || (country.value === "us" ? data.popularAlbums : []) || [];
-      const items = albums.filter(item => filter.value === "all" || item.recentRelease);
-      results.replaceChildren();
-      if (items.length) {
-        results.append(chartRow(items));
-      } else {
-        const message = document.createElement("p");
-        message.className = "message";
+      items = albums.filter(item => filter.value === "all" || item.recentRelease);
+      rendered = 0;
+      list.replaceChildren();
+      list.hidden = !items.length;
+      message.hidden = !!items.length;
+      renderMore();
+      list.scrollTo({ left: 0, behavior: "instant" });
+      if (!items.length) {
         message.textContent = country.value === "jp" && !data.popularCharts?.jp
           ? "Japan’s chart is being prepared. It will appear when recommendations refresh."
           : chart.status === "refreshing"
@@ -278,7 +259,6 @@ export function createRecommendations(
           : filter.value === "recent"
             ? "No new chart albums to request right now. Try All chart albums."
             : "No additional chart albums to request right now.";
-        results.append(message);
       }
     };
     filter.addEventListener("change", () => {
@@ -292,7 +272,8 @@ export function createRecommendations(
     const controls = document.createElement("div");
     controls.className = "popular-albums-controls";
     controls.append(countryLabel, filterLabel);
-    section.append(heading, description, controls, results);
+    heading.after(description, controls);
+    section.append(more, message);
     decorateRow(section, "charts");
     render();
     return section;
@@ -308,7 +289,7 @@ export function createRecommendations(
     const results = $("#recommendation-results");
     results.setAttribute("aria-busy", "true");
     const placeholder = document.createElement("div");
-    placeholder.className = "recommendation-carousel recommendation-loading";
+    placeholder.className = "recommendation-carousel followed-release-list recommendation-loading";
     placeholder.append(skeletonBlock("skeleton-art", 8));
     results.replaceChildren(placeholder);
 
@@ -322,7 +303,9 @@ export function createRecommendations(
         }
         // A cold personal cache must not hold up the independently refreshed charts.
         const chart = results.querySelector(".popular-albums");
-        if (data.pending && chart && (!data.sections?.length || results.querySelector(".discover-shelf"))) return;
+        if (data.pending && chart) {
+          if (!data.sections?.length || results.querySelector(".discover-shelf:not(.popular-albums)")) return;
+        }
         if (data.catalogStatus === "partial" || data.catalogStatus === "unavailable") {
           recommendationPoll = setTimeout(readFeed, 300_000);
         }
@@ -355,7 +338,7 @@ export function createRecommendations(
     $("#recommendation-results").replaceChildren();
   }
 
-  return { loadRecommendations, resetRecommendations, createRecommendationCarouselCard };
+  return { loadRecommendations, resetRecommendations, createSimilarArtistCard };
 }
 
 export type Recommendations = ReturnType<typeof createRecommendations>;

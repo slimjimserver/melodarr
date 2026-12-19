@@ -75,7 +75,7 @@ export function releaseShelf(key: string, title: string, cards: HTMLElement[], l
   list.setAttribute("aria-label", title);
   list.append(...cards);
   section.append(heading, list);
-  return section;
+  return { section, heading, list };
 }
 
 function shelf(key: string, title: string, cards: HTMLElement[], link?: HTMLAnchorElement) {
@@ -84,11 +84,11 @@ function shelf(key: string, title: string, cards: HTMLElement[], link?: HTMLAnch
     host.replaceChildren();
     return;
   }
-  const section = releaseShelf(key, title, cards, link);
+  const { section, list } = releaseShelf(key, title, cards, link);
   const previous = host.querySelector(".recommendation-carousel");
   const offset = previous?.scrollLeft ?? 0;
   host.replaceChildren(section);
-  section.querySelector(".recommendation-carousel")!.scrollLeft = offset;
+  list.scrollLeft = offset;
 }
 
 export function createDiscoverHome(
