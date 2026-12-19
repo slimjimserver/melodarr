@@ -10,8 +10,7 @@ def recommendation_users():
     """Return the user fields needed to assemble recommendation caches."""
     with storage.db() as connection:
         return connection.execute(
-            "SELECT id, username, listenbrainz_username, lastfm_username, plex_id "
-            "FROM users"
+            "SELECT id FROM users"
         ).fetchall()
 
 

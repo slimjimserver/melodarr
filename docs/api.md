@@ -32,8 +32,8 @@ The browser uses the separate followed-artist endpoints for release dates.
 `PUT /api/me/discover/layout` saves a JSON object for the current account.
 Supply the session's `X-CSRF-Token`. Include each section exactly once in
 `order`. The `hidden` list can also contain recommendation rows named
-`familiar`, `requests`, `discovery` and `charts`. Hiding a row leaves the
-account's taste preferences unchanged.
+`requests`, `discovery` and `charts`. Hiding a row leaves the
+account's followed artists unchanged.
 
 ```json
 {
@@ -362,7 +362,7 @@ An initial automation acquisition uses the same locked release-group service,
 Lidarr defaults, metadata-refresh/search queue, and worker wakeups as a user
 request. Its release-group audit is stored in `automation_request_history`
 (`source: automation`, null `user_id`), once per release group. It does not create
-private user history or change a user's recommendation history. The recording
+private user history or affect a user's followed artists. The recording
 association records when automation joined that exact recording acquisition.
 Personal request-history endpoints continue to list only that user's history.
 The administrator Requests view (`GET /api/admin/requests`) combines user
@@ -424,10 +424,11 @@ can delete anyone's entries and select up to one page at a time under
   return HTTP 400. If any entry is missing, HTTP 409 leaves the batch unchanged.
 
 Successful responses include the number of deleted entries in `deleted`.
-Deletion permanently removes the selected history and its contribution to
-recommendations. Discover shows a pending release until its last applicable
-entry is gone. Shared searches, recording acquisitions, Lidarr monitoring,
-downloads and Plex media are unchanged.
+Deletion permanently removes the selected history. A missing album can reappear
+in Discover once there are no remaining requests or active downloads for it.
+Discover shows a pending release until its last applicable entry is gone.
+Shared searches, recording acquisitions, Lidarr monitoring, downloads and Plex
+media are unchanged.
 
 ## Resolve AnimeThemes series
 

@@ -211,14 +211,8 @@
       <div data-section="upcoming"></div>
       <div data-section="pending"></div>
       <div data-section="recent"></div>
-      <section class="recommendations" aria-labelledby="recommendations-title" data-section="recommendations">
-        <div class="recommendations-heading">
-          <h2 id="recommendations-title">Recommended for you</h2>
-          <button id="load-recommendations" class="outline" type="button">Refresh picks</button>
-        </div>
-        <p id="recommendations-message" class="message" aria-live="polite">Your requests and listening help us find your next favorite. Tell us what catches your ear.</p>
-        <div id="recommendation-preferences"></div>
-        <div id="recommendation-results" aria-label="Music recommendations"></div>
+      <section class="recommendations" aria-label="Music recommendations" data-section="recommendations">
+        <div id="recommendation-results"></div>
       </section>
       </div>
       <dialog id="discover-layout" aria-labelledby="layout-title">
@@ -407,7 +401,7 @@
         </section>
 
         <section class="settings-section">
-          <div class="service-intro"><img class="service-icon" src="/icons/last-fm.svg" width="42" height="42" loading="lazy" decoding="async" alt="Last.fm"><div><h2>Last.fm</h2><p>Use one shared API key for personalized recommendations across Melodarr.</p></div><span id="lastfm-state" class="service-state">Not configured</span></div>
+          <div class="service-intro"><img class="service-icon" src="/icons/last-fm.svg" width="42" height="42" loading="lazy" decoding="async" alt="Last.fm"><div><h2>Last.fm</h2><p>Use one shared API key to find similar artists on Last.fm.</p></div><span id="lastfm-state" class="service-state">Not configured</span></div>
           <form id="lastfm-settings" class="service-card">
             <label>API key
               <small>The saved key is never displayed. Enter a key to save it or replace the existing one.</small>
@@ -522,7 +516,7 @@
             <div>
               <p class="eyebrow">ACCESS &amp; ACCOUNTS</p>
               <h2>Users</h2>
-              <p>Manage who can use Melodarr, how they sign in, and the accounts that shape their recommendations.</p>
+              <p>Manage who can use Melodarr, how they sign in, and their linked accounts.</p>
             </div>
             <button id="refresh-users" class="outline" type="button">Refresh</button>
           </div>

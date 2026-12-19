@@ -49,6 +49,7 @@ from .request_history import (
     enqueue_lidarr_search,
     get_request_history,
     record_request,
+    requested_album_ids,
 )
 
 __all__ = [
@@ -84,6 +85,7 @@ __all__ = [
     "record_request",
     "recording_acquisition",
     "recording_acquisitions",
+    "requested_album_ids",
     "save_recommendation_cache",
     "save_recording_acquisition",
     "save_service",

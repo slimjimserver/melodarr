@@ -10,12 +10,20 @@ def get_request_history(user_id, limit=100, offset=0, query="", *, status="all",
     with storage.db() as connection:
         search, parameters = _request_history_filter(connection, query, status, availability)
         return connection.execute(
-            "SELECT id, use_for_recommendations, kind, mbid, name, artist_name, release_type, release_date, "
+            "SELECT id, kind, mbid, name, artist_name, release_type, release_date, "
             "anime_slug, anime_name, theme_id, theme_label, song_id, song_title, "
             "created_at FROM request_history "
             "WHERE user_id = ?" + search + " ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?",
             (user_id, *parameters, limit, offset),
         ).fetchall()
+
+
+def requested_album_ids(user_id):
+    """Read only release-group IDs for Discover's duplicate-request filter."""
+    with storage.db() as connection:
+        return {row["mbid"].casefold() for row in connection.execute(
+            "SELECT mbid FROM request_history WHERE user_id = ? AND kind = 'release-group'", (user_id,)
+        )}
 
 
 def count_request_history(user_id, query="", *, status="all", availability=None):
@@ -97,11 +105,6 @@ def delete_request_history(actor, history_ids, automation_ids=()):
         if history_ids:
             connection.execute(f"DELETE FROM request_history WHERE {predicate}", parameters)
             affected = [(owner,) for owner in owners]
-            connection.executemany(
-                "INSERT INTO recommendation_preferences (user_id, revision) VALUES (?, 1) "
-                "ON CONFLICT(user_id) DO UPDATE SET revision=revision+1",
-                affected,
-            )
             connection.executemany("DELETE FROM recommendation_cache WHERE user_id=?", affected)
     if owners:
         storage._wake_recommendations()

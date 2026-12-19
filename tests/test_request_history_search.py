@@ -436,4 +436,4 @@ class RequestHistorySearchTests(DatabaseTestCase):
             payload = self.search("wrong")
         self.assertEqual(self.ids(payload), {self.album_id})
         self.assertIn("requestStatus", payload["requests"]["release-group"][0])
-        self.assertIn("use_for_recommendations", payload["requests"]["release-group"][0])
+        self.assertNotIn("use_for_recommendations", payload["requests"]["release-group"][0])

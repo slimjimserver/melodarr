@@ -16,7 +16,7 @@ next_execution_at = None
 
 
 def request_refresh():
-    """Wake the cache loop when linked-account inputs change."""
+    """Wake the cache loop when follows or album availability change."""
     refresh_requested.set()
 
 

@@ -23,7 +23,7 @@ def respond(app, payload):
     items = payload["items"]
     username = payload.get("username") or "ada"
     columns = ("id", "kind", "mbid", "name", "artist_name", "anime_name", "anime_slug",
-               "song_title", "theme_label", "theme_id", "created_at", "use_for_recommendations")
+               "song_title", "theme_label", "theme_id", "created_at")
     with db() as connection:
         connection.execute("DELETE FROM request_history")
         connection.execute("DELETE FROM request_history_search_aliases")

@@ -8,10 +8,12 @@ const sections: Record<string, string> = {
   recent: "Recently added to Plex",
   recommendations: "Recommended for you",
 };
-const rows: Record<string, string> = {
-  familiar: "More from artists you love",
-  requests: "Because you requested…",
+export const albumRows = {
+  requests: "Similar to artists you follow",
   discovery: "Try something new",
+};
+const rows: Record<string, string> = {
+  ...albumRows,
   charts: "Popular albums right now",
 };
 export interface Layout { order: string[]; hidden: string[] }
@@ -82,7 +84,9 @@ export function createLayout(session: DiscoverySession, reload: () => void) {
     button.addEventListener("click", () => {
       if (!saving) void save({ ...layout, hidden: [...layout.hidden, key] });
     });
-    row.prepend(button);
+    const heading = row.querySelector(".followed-heading");
+    if (heading) heading.append(button);
+    else row.prepend(button);
   }
 
   function toggle(key: string, text: string) {

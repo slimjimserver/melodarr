@@ -23,8 +23,8 @@ class ApplicationFactoryTests(DatabaseTestCase):
             for method in rule.methods
             if method not in {"HEAD", "OPTIONS"}
         }
-        self.assertEqual(len(rules), 150)
-        self.assertEqual(len(route_methods), 150)
+        self.assertEqual(len(rules), 144)
+        self.assertEqual(len(route_methods), 144)
         self.assertIn(("/api/settings/maintenance/lidarr-followups", "GET"), route_methods)
         self.assertIn(
             ("/api/settings/maintenance/lidarr-followups/<int:job_id>", "DELETE"), route_methods,
@@ -43,9 +43,10 @@ class ApplicationFactoryTests(DatabaseTestCase):
         self.assertIn(("/api/rooms/sessions", "GET"), route_methods)
         self.assertIn(("/api/rooms/<code>/diagnostics", "GET"), route_methods)
         self.assertIn(("/api/rooms/<code>/plex-artwork/<cache_key>", "GET"), route_methods)
-        for route in (("/api/discover/charts", "GET"), ("/api/discover/preferences", "GET"),
-                      ("/api/discover/preferences", "POST"), ("/api/discover/request-influence", "POST")):
-            self.assertIn(route, route_methods)
+        self.assertEqual(
+            {route for route in route_methods if route[0].startswith("/api/discover")},
+            {("/api/discover", "GET"), ("/api/discover/charts", "GET")},
+        )
         self.assertIn(("/api/music/artist/<mbid>/similar", "GET"), route_methods)
         self.assertIn(("/api/music/artist/<mbid>/release-popularity", "GET"), route_methods)
         self.assertIn(("/api/music/recording/<mbid>/acquisition", "GET"), route_methods)

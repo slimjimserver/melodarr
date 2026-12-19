@@ -285,13 +285,13 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertEqual(charts.popular_albums()["status"], "unavailable")
 
     @patch("backend.recommendation_feed.lidarr.cached_library_availability")
-    def test_chart_cards_share_availability_feedback_and_request_tracking(self, availability):
-        csrf = self.register()
+    def test_chart_cards_share_availability_and_request_tracking(self, availability):
+        self.register()
         with self.client.session_transaction() as session:
             user_id = session["user_id"]
         items = [{"id": mbid, "kind": "release-group", "name": mbid, "artist": "Artist", "lane": "popular", "chartRank": rank}
                  for rank, mbid in enumerate(["owned", "requested", "fresh"], start=1)]
-        save_recommendation_cache(user_id, {"feedVersion": 3, "candidates": [], "popularCandidates": items})
+        save_recommendation_cache(user_id, {"feedVersion": 7, "followedIds": [], "candidates": [{**items[-1], "lane": "familiar"}]})
         set_cache_document(charts.CACHE_NAMESPACE, "current", {"items": items, "status": "ok"}, charts.CHART_TTL)
         availability.return_value = {"owned": {"fullyAvailable": True}}
         record_request(user_id, "release-group", "requested", "requested")
@@ -314,12 +314,12 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertEqual(summary["primaryExclusionReasons"]["lidarr_available"], 1)
         self.assertEqual(summary["primaryExclusionReasons"]["requested"], 1)
         result = self.client.get("/api/discover").get_json()
+        self.assertTrue(result["pending"])
+        self.assertEqual(result["sections"], [])
         self.assertEqual([item["id"] for item in result["popularAlbums"]], ["fresh"])
         self.assertNotIn("popularCandidates", result)
-        response = self.client.post("/api/discover/activity", headers={"X-CSRF-Token": csrf}, json={
-            "events": [{"id": "fresh", "kind": "release-group", "action": "dismiss"}]})
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self.client.get("/api/discover").get_json()["popularAlbums"], [])
+        self.assertNotIn("feedback", result["popularAlbums"][0])
+        self.assertNotIn("dismissed", summary["primaryExclusionReasons"])
 
     @patch("backend.services.charts.cached_popular_albums")
     def test_users_without_linked_accounts_still_get_public_chart_picks(self, popular):
@@ -327,16 +327,16 @@ class AlbumChartTests(DatabaseTestCase):
         with self.client.session_transaction() as session:
             user_id = session["user_id"]
         popular.return_value = {"items": [{"id": "chart", "name": "Chart", "kind": "release-group", "lane": "popular"}], "status": "ok"}
-        payload = feed.build_personal_feed({"id": user_id}, {}, {"artist_ids": set(), "artist_names": set(), "album_ids": set(), "album_names": set()})
+        payload = feed.build_personal_feed({"id": user_id}, shared_exclusions={"album_ids": set(), "album_names": set()})
         result = self.client.get("/api/discover").get_json()
         self.assertEqual(result["popularAlbums"][0]["id"], "chart")
-        self.assertEqual(payload["sections"], [])
+        self.assertEqual(payload["candidates"], [])
 
     def test_an_album_already_featured_personally_is_not_repeated_in_the_chart(self):
         self.register()
         with self.client.session_transaction() as session:
             user_id = session["user_id"]
-        item = {"id": "same", "kind": "release-group", "name": "Same", "artist": "Artist"}
+        item = {"id": "same", "kind": "release-group", "name": "Same", "artist": "Artist", "lane": "requests"}
         payload = {"candidates": [item], "popularCandidates": [{**item, "lane": "popular", "chartRank": 2}]}
         trace = {}
         result = feed.current_feed(user_id, payload, chart_trace=trace)
@@ -391,8 +391,8 @@ class AlbumChartTests(DatabaseTestCase):
         get.assert_not_called()
 
     @patch("backend.services.charts.cached_popular_albums")
-    def test_both_charts_are_filtered_and_japanese_feedback_is_accepted(self, popular):
-        csrf = self.register()
+    def test_both_charts_filter_requested_albums(self, popular):
+        self.register()
         with self.client.session_transaction() as session:
             user_id = session["user_id"]
         popular.side_effect = lambda country: {
@@ -401,8 +401,7 @@ class AlbumChartTests(DatabaseTestCase):
                       for rank, mbid in enumerate(["shared", country + "-only"], start=1)],
             "status": "ok", "country": country,
         }
-        payload = feed.build_personal_feed({"id": user_id}, {},
-            {"artist_ids": set(), "artist_names": set(), "album_ids": set(), "album_names": set()})
+        payload = feed.build_personal_feed({"id": user_id}, shared_exclusions={"album_ids": set(), "album_names": set()})
         self.assertNotIn("popularCharts", payload)
         popular.assert_not_called()
         save_recommendation_cache(user_id, payload)
@@ -411,9 +410,5 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertEqual([item["id"] for item in data["popularAlbumsByCountry"]["us"]], ["us-only"])
         self.assertEqual([item["id"] for item in data["popularAlbumsByCountry"]["jp"]], ["jp-only"])
         self.assertNotIn("popularCandidates", data)
-        response = self.client.post("/api/discover/activity", headers={"X-CSRF-Token": csrf}, json={
-            "events": [{"id": "jp-only", "kind": "release-group", "action": "dismiss"}]})
-        self.assertEqual(response.status_code, 200)
-        data = self.client.get("/api/discover").get_json()
-        self.assertEqual(data["popularAlbumsByCountry"]["jp"], [])
-        self.assertEqual(len(data["popularAlbumsByCountry"]["us"]), 1)
+        self.assertEqual(self.client.get("/api/discover/charts").get_json()["popularAlbumsByCountry"],
+                         data["popularAlbumsByCountry"])

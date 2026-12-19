@@ -1,296 +1,264 @@
-"""Album-first, explainable recommendations built from personal intent and listening."""
+"""Follow-based Discover rows. Provider work runs only in the refresh worker."""
 
 import json
-import math
+import logging
+import sqlite3
 import time
-from collections import Counter, defaultdict
 from datetime import datetime, timezone
+from itertools import islice
 
 import requests
 
-from . import recommendations as engine
+from . import artist_follows
 from .media_urls import release_group_cover_art
-from .recommendation_activity import exposure_counts, feedback_for, prune_exposures
-from .recommendation_preferences import preferences_for
-from .services import charts, lidarr, musicbrainz, plex
+from .services import artist_discovery, charts, lidarr, musicbrainz, plex
 from .storage import (
-    get_lastfm_api_key,
-    get_request_history,
+    get_recommendation_cache,
     get_service,
     pending_lidarr_search_mbids,
+    requested_album_ids,
+    save_recommendation_cache,
 )
+from .workers import similar_artists
 
+logger = logging.getLogger(__name__)
 DAY = 86400
-FEED_VERSION = 5
+FEED_VERSION = 8
+ROW_SIZE = 12
+POOL_SIZE = ROW_SIZE * 3
+SIMILAR_LIMIT = 3
+# Keep the existing layout keys so saved visibility settings continue to work.
+ROWS = {
+    "requests": ("Similar to artists you follow", "Albums from the three closest matches for each artist you follow."),
+    "discovery": ("Try something new", "Albums from similar artists who aren’t in Lidarr yet."),
+}
+LOOKUP_ERRORS = (requests.RequestException, ValueError, sqlite3.Error)
 
 
-def request_seeds(history, feedback=(), now=None):
-    """Cap each artist using its strongest request, regardless of discography size."""
-    now = time.time() if now is None else now
-    artists = {}
-    for raw in history:
-        row = dict(raw)
-        if not row.get("use_for_recommendations", True):
+def _similar_picks(artist_id, in_lidarr):
+    """Select independently. A tracked artist consumes only an overall slot."""
+    _, candidates = artist_discovery.similar_artists(artist_id, priority="background")
+    seen = {artist_id}
+    overall, new = [], []
+    for candidate in candidates:
+        artist = candidate if candidate["id"] else similar_artists.resolve(candidate)
+        mbid = artist["id"]
+        if not mbid or mbid in seen or musicbrainz.is_library_only_artist(mbid):
             continue
-        name = str(row.get("name") if row.get("kind") == "artist" else row.get("artist_name") or "").strip()
-        if not name:
-            continue
-        weight = 2.5 * 2 ** (-max(0, now - row["created_at"]) / (90 * DAY))
-        seed = {"id": row["mbid"] if row["kind"] == "artist" else "", "name": name,
-                "score": weight, "origin": "request", "requestedName": row["name"]}
-        existing = artists.get(name.casefold())
-        if existing and existing.get("id"):
-            seed["id"] = existing["id"]
-        if not existing or weight > existing["score"]:
-            artists[name.casefold()] = seed
-        elif seed["id"]:
-            existing["id"] = seed["id"]
-    for row in feedback:
-        if row["action"] != "more":
-            continue
-        item = json.loads(row["item_json"])
-        name = item.get("artist") or item.get("name", "")
-        key = name.casefold()
-        seed = artists.setdefault(key, {
-            "id": item.get("artistId", "") if item["kind"] == "release-group" else item["id"],
-            "name": name, "score": 0, "origin": "feedback",
-        })
-        seed["score"] = max(seed["score"], 2.0)
-    return sorted(artists.values(), key=lambda item: item["score"], reverse=True)[:12]
-
-
-def listening_seeds(user, api_key):
-    seeds = []
-    config = get_service("plex")
-    if engine._user_value(user, "plex_id") and config:
-        try:
-            seeds.extend(engine.plex_taste_profile(user["id"], config)[0])
-        except (ValueError, requests.RequestException):
-            pass
-    if engine._user_value(user, "lastfm_username") and api_key:
-        try:
-            seeds.extend(engine._lastfm_taste_artists(user["lastfm_username"], api_key))
-        except (ValueError, requests.RequestException):
-            pass
-    maximum = max((item["score"] for item in seeds), default=1) or 1
-    return [{**item, "score": item["score"] / maximum, "origin": "listening"} for item in seeds]
-
-
-def resolve_seed(seed):
-    if seed.get("id"):
-        return seed
-    # Album request history stores the artist name, not its MBID. Only accept
-    # an exact name match; never silently seed an unrelated search result.
-    result = musicbrainz.search('artist:"' + seed["name"].replace('"', '') + '"', "artist", priority="background")
-    matches = [item for item in result.get("artists", [])
-               if item.get("name", "").casefold() == seed["name"].casefold()]
-    if len(matches) != 1:
-        return seed
-    return {**seed, "id": matches[0]["id"]}
-
-
-def familiar_albums(seeds, exclusions, *, status=None):
-    albums = []
-    today = datetime.now(timezone.utc).date().isoformat()
-    excluded_names = {(a.casefold(), b.casefold()) for a, b in exclusions["album_names"]}
-    for original in seeds[:8]:
-        try:
-            seed = resolve_seed(original)
-            if not seed.get("id"):
-                continue
-            groups = []
-            # Bound background catalog work for unusually large discographies.
-            for offset in range(0, 300, 100):
-                page = musicbrainz.get("/release-group", "", artist=seed["id"],
-                                       type="album|ep", limit=100, offset=offset, priority="background")
-                batch = page.get("release-groups", [])
-                groups.extend(batch)
-                if not batch or offset + len(batch) >= page.get("release-group-count", len(groups)):
-                    break
-            eligible = []
-            for group in groups:
-                mbid, title = group.get("id"), group.get("title", "")
-                date = group.get("first-release-date", "")
-                if (not mbid or not title or not date or date > today
-                        or mbid in exclusions["album_ids"]
-                        or (seed["name"].casefold(), title.casefold()) in excluded_names
-                        or group.get("primary-type") not in {"Album", "EP"}
-                        or set(group.get("secondary-types", [])) & {"Compilation", "Live", "Remix", "DJ-mix"}):
-                    continue
-                origin = seed.get("origin")
-                reason = (f'You requested {seed.get("requestedName", seed["name"])}'
-                          if origin == "request" else f'You asked for more like {seed["name"]}'
-                          if origin == "feedback" else f'You chose {seed["name"]} as a favorite'
-                          if origin == "starter" else f'You listen to {seed["name"]}')
-                eligible.append({
-                    "id": mbid, "name": title, "artist": seed["name"], "artistId": seed["id"],
-                    "type": group["primary-type"], "date": date,
-                    "score": seed["score"] * engine._release_recency_score(date),
-                    "reason": reason + "; this album is missing from your library",
-                    "recommendationSource": "Your artists", "lane": "familiar",
-                    "coverArt": release_group_cover_art(mbid),
-                })
-            eligible.sort(key=lambda item: (item["score"], item["date"]), reverse=True)
-            albums.extend(eligible[:6])
-        except (ValueError, requests.RequestException) as exc:
-            if status is not None:
-                status["failures"] = status.get("failures", 0) + 1
-            engine.logger.warning("Familiar album lookup failed (%s)", engine._safe_error_label(exc))
-    return albums
-
-
-def rank_candidates(items, feedback=(), exposures=None):
-    """Normalize each provider's ranks, reward agreement and cap repeat exposure."""
-    hidden = {(row["kind"], row["mbid"]) for row in feedback if row["action"] == "dismiss"}
-    liked = {(row["kind"], row["mbid"]) for row in feedback if row["action"] == "more"}
-    exposures = exposures or {}
-    sources = defaultdict(list)
-    for item in items:
-        if item.get("id") and item.get("name"):
-            if item.get("providerRanks"):
-                for source, rank in item["providerRanks"].items():
-                    sources[source].append({**item, "score": 1 / math.sqrt(rank + 1)})
-            else:
-                sources[item.get("recommendationSource", "Listening")].append(item)
-    merged = {}
-    for source, candidates in sources.items():
-        candidates.sort(key=lambda item: float(item.get("score") or 0), reverse=True)
-        source_seen = set()
-        for rank, item in enumerate(candidates):
-            key = (item.get("kind", "release-group"), item["id"])
-            if key in hidden or key in source_seen:
-                continue
-            source_seen.add(key)
-            score = (1 / math.sqrt(rank + 1)) * (1 + min(0.2, max(0, len(item.get("seedNames", [])) - 1) * 0.1))
-            if item.get("lane") == "requests":
-                score *= 1.3
-            if key not in merged:
-                merged[key] = {**item, "kind": key[0], "rankScore": score, "sources": [source]}
-            else:
-                entry = merged[key]
-                entry["rankScore"] = max(entry["rankScore"], score) + 0.15
-                entry["sources"].append(source)
-                if item.get("lane") in {"familiar", "requests"}:
-                    entry.update({field: item[field] for field in ("lane", "reason") if field in item})
-    for key, item in merged.items():
-        item["rankScore"] *= 1 - min(0.3, max(0, exposures.get(key, 0) - 2) * 0.06)
-        if key in liked:
-            item["rankScore"] *= 1.15
-            item["feedback"] = "more"
-        item["reason"] = item.get("reason") or (
-            "Similar to " + ", ".join(item["seedNames"][:2]) if item.get("seedNames")
-            else "Picked from your ListenBrainz recommendations" if "ListenBrainz" in item["sources"]
-            else "Matched to your listening history"
-        )
-        item["rankScore"] = round(item["rankScore"], 5)
-    return sorted(merged.values(), key=lambda item: (-item["rankScore"], item["id"]))
-
-
-def select_sections(ranked, mode="balanced"):
-    sections = []
-    used = set()
-    artist_counts = Counter()
-    lanes = [
-        ("familiar", "More from artists you love", "Missing albums and recent releases from your personal favorites."),
-        ("requests", "Because you requested…", "Follow your recent requests to your next favorite album."),
-        ("discovery", "Try something new", "A few discoveries connected to your listening and feedback."),
-    ]
-    limits = {"familiar": 6, "requests": 6, "discovery": 6}
-    if mode == "familiar":
-        limits.update(familiar=8, discovery=4)
-    elif mode == "discovery":
-        limits.update(familiar=4, discovery=8)
-        lanes.reverse()
-    for lane, title, description in lanes:
-        picks = []
-        candidates = [item for item in ranked if item.get("lane", "discovery") == lane
-                      or (lane == "discovery" and item.get("lane") == "requests"
-                          and len(item.get("seedNames", [])) >= 2)]
-        # Offer specific albums first. Artists only fill otherwise empty spaces.
-        candidates.sort(key=lambda item: item["kind"] == "artist")
-        for item in candidates:
-            key = (item["kind"], item["id"])
-            artist = (item.get("artist") or item["name"]).casefold()
-            if key in used or artist_counts[artist] >= 2:
-                continue
-            used.add(key)
-            artist_counts[artist] += 1
-            picks.append(item)
-            if len(picks) == limits[lane]:
+        seen.add(mbid)
+        if len(overall) < SIMILAR_LIMIT:
+            overall.append(artist)
+        if mbid not in in_lidarr:
+            new.append(artist)
+            if len(new) == SIMILAR_LIMIT:
                 break
-        if picks:
-            sections.append({"id": lane, "title": title, "description": description, "items": picks})
-    return sections
+    return overall, new
 
 
-def build_personal_feed(user, payload, shared_exclusions=None):
-    user_id = user["id"]
-    prune_exposures(user_id)
-    feedback = feedback_for(user_id)
-    preferences = preferences_for(user_id)
-    history = get_request_history(user_id, limit=500)
-    seeds = request_seeds(history, feedback)
-    seeded_names = {seed["name"].casefold() for seed in seeds}
-    seeds.extend({**artist, "score": 2.2, "origin": "starter"} for artist in preferences["starterArtists"]
-                 if artist["name"].casefold() not in seeded_names)
-    api_key = get_lastfm_api_key()
-    exclusions = engine._recommendation_exclusions(user, shared_exclusions)
-    personal_seeds = {item["name"].casefold(): item for item in seeds}
-    for seed in listening_seeds(user, api_key):
-        personal_seeds.setdefault(seed["name"].casefold(), seed)
-    candidates = []
-    for kind, key in (("release-group", "albums"), ("artist", "artists")):
-        candidates.extend({**item, "kind": kind} for item in payload.get(key, []))
-    # Genre chart fallback stays in browse; it is not a personal recommendation.
-    for row in payload.get("tagRows", []):
-        candidates.extend({**item, "kind": "release-group"} for item in row.get("albums", [])
-                          if item.get("seedNames"))
-    payload["requestStatus"] = "ok" if seeds else "empty"
-    if seeds and api_key:
-        try:
-            artists, albums = engine.seeded_lastfm_recommendations(
-                seeds, api_key, excluded_artist_ids=exclusions["artist_ids"],
-                excluded_artist_names=exclusions["artist_names"],
-                excluded_album_ids=exclusions["album_ids"], excluded_album_names=exclusions["album_names"],
+def _discography(artist_id):
+    """Browse albums even for artists nobody has opened or added to Lidarr."""
+    albums, seen = [], set()
+    while True:
+        offset = len(seen)
+        page = musicbrainz.get(
+            "/release-group", "", type="album", artist=artist_id, limit=100, offset=offset,
+            priority="background", cache_ttl=DAY,
+        )
+        if not isinstance(page, dict) or "release-groups" not in page:
+            raise ValueError("Invalid artist album response")
+        batch = page["release-groups"]
+        if not isinstance(batch, list) or page.get("release-group-offset", offset) != offset:
+            raise ValueError("Invalid artist album page")
+        for group in batch:
+            mbid = group.get("id") if isinstance(group, dict) else None
+            if not isinstance(mbid, str) or not mbid or mbid in seen:
+                raise ValueError("Invalid or repeated release group")
+            seen.add(mbid)
+            if group.get("primary-type") == "Album" and group.get("title"):
+                albums.append({
+                    "release_group_mbid": mbid, "title": group["title"],
+                    "first_release_date": group.get("first-release-date") or "",
+                    "secondary": group.get("secondary-types") or [],
+                })
+        count = page.get("release-group-count", len(seen))
+        if type(count) is not int or count < len(seen):
+            raise ValueError("Invalid release-group count")
+        if len(seen) == count:
+            return albums
+        if not batch:
+            raise ValueError("Incomplete artist album page")
+
+
+def _artist_albums(artist_id, name, today):
+    albums = _discography(artist_id)
+    try:
+        counts = artist_discovery.album_fan_counts(artist_id, albums)
+        failed = False
+    except LOOKUP_ERRORS as exc:
+        logger.warning("Deezer album popularity unavailable (%s)", type(exc).__name__)
+        counts, failed = {}, True
+
+    result = []
+    for album in albums:
+        date = album["first_release_date"]
+        if not date or date > today or {"Compilation", "Live", "Remix", "DJ-mix"}.intersection(album["secondary"]):
+            continue
+        mbid = album["release_group_mbid"]
+        result.append({
+            "kind": "release-group", "id": mbid, "name": album["title"], "type": "Album",
+            "date": date, "artistId": artist_id, "artist": name,
+            "fans": counts.get(mbid, 0), "coverArt": release_group_cover_art(mbid),
+        })
+    return result, failed
+
+
+def _take_round(items, used):
+    """Pick the highest-ranked remaining album from each artist."""
+    artists = set()
+    for item in items:
+        artist = item.get("artistId") or item["artist"].casefold()
+        if item["id"] in used or artist in artists:
+            continue
+        artists.add(artist)
+        used.add(item["id"])
+        yield item
+
+
+def _order(item):
+    # The release ID keeps exact ties stable across catalog fetches.
+    return item.get("fans", 0), item.get("date", ""), item["id"]
+
+
+def select_sections(items, *, size=ROW_SIZE):
+    """Take one album per artist per round, most Deezer fans first."""
+    pools = {lane: [] for lane in ROWS}
+    for item in sorted(items, key=_order, reverse=True):
+        if item.get("lane") in pools:
+            pools[item["lane"]].append(item)
+    picks = {lane: [] for lane in ROWS}
+    used = set()
+    # Alternate passes because both rows may share the same three artists.
+    for _ in range(size):
+        count = len(used)
+        for lane, pool in pools.items():
+            remaining = size - len(picks[lane])
+            picks[lane].extend(islice(_take_round(pool, used), remaining))
+        if len(used) == count:
+            break
+    return [{"id": lane, "title": title, "description": description, "items": picks[lane]}
+            for lane, (title, description) in ROWS.items() if picks[lane]]
+
+
+def _candidate_pool(catalogs, closest, discoveries, follows):
+    pools = {lane: [] for lane in ROWS}
+    for mbid, albums in catalogs.items():
+        if mbid in closest:
+            _, source_id = closest[mbid]
+            pools["requests"].extend(
+                {**album, "lane": "requests", "similarTo": follows[source_id]} for album in albums
             )
-            requested_names = {seed["name"]: seed.get("requestedName", seed["name"])
-                               for seed in seeds if seed.get("origin") == "request"}
-            for kind, items in (("artist", artists), ("release-group", albums)):
-                for item in items:
-                    anchors = [name for name in item.get("seedNames", []) if name in requested_names]
-                    reason = ("Because you requested " + ", ".join(requested_names[name] for name in anchors[:2])
-                              if anchors else "Similar to " + ", ".join(item.get("seedNames", [])[:2])
-                              if item.get("seedNames") else "Connected to your favorite artists")
-                    candidates.append({**item, "kind": kind, "lane": "requests" if anchors else "discovery",
-                                       "reason": reason, "recommendationSource": "Your requests and feedback"})
-        except (ValueError, requests.RequestException) as exc:
-            payload["requestStatus"] = "unavailable"
-            engine.logger.warning("Request recommendations unavailable (%s)", engine._safe_error_label(exc))
-    elif seeds:
-        payload["requestStatus"] = "similarity-unconfigured"
-    catalog_status = {}
-    familiar = familiar_albums(
-        sorted(personal_seeds.values(), key=lambda item: item["score"], reverse=True),
-        exclusions, status=catalog_status,
-    )
-    payload["catalogStatus"] = ("partial" if familiar else "unavailable") if catalog_status.get("failures") else "ok"
-    candidates.extend({**item, "kind": "release-group"} for item in familiar)
-    payload["feedVersion"] = FEED_VERSION
-    payload["candidates"] = rank_candidates(candidates, feedback, exposure_counts(user_id))[:100]
-    payload["tasteRevision"] = preferences["revision"]
-    payload["sections"] = select_sections(payload["candidates"], preferences["mode"])
-    # Charts are refreshed independently and joined from cache only by the routes.
-    return payload
+        if mbid in discoveries:
+            pools["discovery"].extend({**album, "lane": "discovery"} for album in albums)
+
+    # Keep alternates for read-time changes. An album can still qualify for
+    # both related rows until the final availability and deduplication pass.
+    candidates = []
+    for items in pools.values():
+        for section in select_sections(items, size=POOL_SIZE):
+            candidates.extend(section["items"])
+    return candidates
+
+
+def matches_follows(payload, follows):
+    return payload.get("feedVersion") == FEED_VERSION and payload.get("followedIds") == list(follows)
+
+
+def personal_snapshot(user_id):
+    row = get_recommendation_cache(user_id)
+    payload = json.loads(row["value"]) if row else {}
+    # A follow can change while a slow worker is still building the old list.
+    # Never serve a previous generation or a different set of follows.
+    follows = artist_follows.recommendation_artists(user_id)
+    current = matches_follows(payload, follows)
+    if not current:
+        payload = {"feedVersion": FEED_VERSION, "candidates": []}
+    pending = not current or payload.get("catalogStatus") == "building"
+    return {**payload, "pending": pending, "refreshedAt": row["refreshed_at"] if row else 0}
+
+
+def build_personal_feed(user, *, shared_exclusions):
+    """Use follows to find similar artists and load each match's catalog once."""
+    user_id = user["id"]
+    follows = artist_follows.recommendation_artists(user_id)
+    base = {"feedVersion": FEED_VERSION, "followedIds": list(follows)}
+    if not follows:
+        return {**base, "catalogStatus": "ok", "candidates": []}
+
+    in_lidarr = {key.casefold() for key in lidarr.cached_artist_availability()}
+    in_lidarr.update(shared_exclusions.get("lidarr_artist_ids", ()))
+    excluded_ids = {key.casefold() for key in shared_exclusions["album_ids"]}
+    excluded_ids.update(requested_album_ids(user_id))
+    excluded_names = {(a.casefold(), b.casefold()) for a, b in shared_exclusions["album_names"]}
+    today = datetime.now(timezone.utc).date().isoformat()
+    catalogs, closest, discoveries = {}, {}, set()
+    failed = False
+    preview_due = time.monotonic() + 15
+
+    def load_catalog(mbid, name):
+        nonlocal failed
+        if mbid in catalogs:
+            return
+        catalogs[mbid] = []
+        try:
+            albums, partial = _artist_albums(mbid, follows.get(mbid, name), today)
+            failed |= partial
+        except LOOKUP_ERRORS as exc:
+            logger.warning("Artist album lookup failed (%s)", type(exc).__name__)
+            failed = True
+            return
+        catalogs[mbid] = [
+            album for album in albums if album["id"].casefold() not in excluded_ids
+            and (album["artist"].casefold(), album["name"].casefold()) not in excluded_names
+        ]
+
+    for position, artist_id in enumerate(follows, 1):
+        try:
+            overall, new = _similar_picks(artist_id, in_lidarr)
+        except LOOKUP_ERRORS as exc:
+            logger.warning("Similar artist lookup failed (%s)", type(exc).__name__)
+            failed = True
+            overall, new = [], []
+        for rank, match in enumerate(overall):
+            mbid = match["id"]
+            if mbid not in closest or rank < closest[mbid][0]:
+                closest[mbid] = (rank, artist_id)
+            load_catalog(mbid, match["name"])
+        for match in new:
+            discoveries.add(match["id"])
+            load_catalog(match["id"], match["name"])
+
+        # On a cold install the paced catalog requests for hundreds of follows
+        # can take a long time. Publish one usable preview, never replacing a
+        # complete feed for the same follows while a scheduled refresh runs.
+        if position < len(follows) and preview_due and time.monotonic() >= preview_due and any(catalogs.values()):
+            preview_due = None
+            cached = get_recommendation_cache(user_id)
+            if not cached or not matches_follows(json.loads(cached["value"]), follows):
+                save_recommendation_cache(user_id, {
+                    **base, "catalogStatus": "building",
+                    "candidates": _candidate_pool(catalogs, closest, discoveries, follows),
+                })
+
+    candidates = _candidate_pool(catalogs, closest, discoveries, follows)
+    return {**base, "candidates": candidates,
+            "catalogStatus": ("partial" if candidates else "unavailable") if failed else "ok"}
 
 
 def current_feed(user_id, payload, *, chart_trace=None):
-    """Apply feedback and current cached availability without upstream HTTP calls."""
-    feedback = feedback_for(user_id)
-    hidden = {(row["kind"], row["mbid"]) for row in feedback if row["action"] == "dismiss"}
-    liked = {(row["kind"], row["mbid"]) for row in feedback if row["action"] == "more"}
-    history = {(row["kind"], row["mbid"]) for row in get_request_history(user_id, limit=500)}
+    """Apply current availability and request exclusions without upstream HTTP calls."""
+    requested = requested_album_ids(user_id)
     albums = lidarr.cached_library_availability()
-    artists = lidarr.cached_artist_availability()
+    artists = {mbid.casefold() for mbid in lidarr.cached_artist_availability()}
     downloads = lidarr.cached_download_availability()
     config = get_service("plex")
     plex_index = plex.cached_library_index(config) if config else {}
@@ -301,14 +269,12 @@ def current_feed(user_id, payload, *, chart_trace=None):
     pending = pending_lidarr_search_mbids(item["id"] for item in candidates if item["kind"] == "release-group")
     result = []
     for item in candidates:
-        key = (item["kind"], item["id"])
+        is_requested = item["id"].casefold() in requested
         if chart_trace is not None and item.get("lane") == "popular":
             mbid = item["id"]
             status = albums.get(mbid.casefold(), {})
             reasons = []
-            if key in hidden:
-                reasons.append("dismissed")
-            if key in history:
+            if is_requested:
                 reasons.append("requested")
             if status.get("fullyAvailable"):
                 reasons.append("lidarr_available")
@@ -323,21 +289,23 @@ def current_feed(user_id, payload, *, chart_trace=None):
             chart_trace[(item.get("chartCountry", "us"), item.get("chartRank"))] = {
                 "exclusions": reasons, "disposition": reasons[0] if reasons else "candidate",
             }
-        if key in hidden or key in history:
+        if is_requested or item["kind"] != "release-group":
             continue
-        if item["kind"] == "artist" and (item["id"] in artists or item["id"] in plex_index.get("artistsByMbid", {})):
+        if item.get("lane") == "discovery" and item.get("artistId") in artists:
             continue
-        status = albums.get(item["id"].casefold(), {}) if item["kind"] == "release-group" else {}
-        if item["kind"] == "release-group" and (
+        status = albums.get(item["id"].casefold(), {})
+        if (
             status.get("fullyAvailable") or item["id"].casefold() in pending
             or item["id"].casefold() in downloads
             or item["id"] in plex_albums
             or (item.get("artist", "").casefold(), item["name"].casefold()) in plex_names
         ):
             continue
-        result.append({**item, "feedback": "more" if key in liked else None, "availability": "partial" if status.get("trackFileCount") else
-                       "missing" if status else "unknown"})
-    sections = select_sections([item for item in result if item.get("lane") != "popular"], preferences_for(user_id)["mode"])
+        availability = "partial" if status.get("trackFileCount") else "missing"
+        if not status and item.get("lane") == "popular":
+            availability = "unknown"
+        result.append({**item, "availability": availability})
+    sections = select_sections(item for item in result if item.get("lane") != "popular")
     featured = {(item["kind"], item["id"]) for section in sections for item in section["items"]}
     popular = [item for item in result if item.get("lane") == "popular"
                and (item["kind"], item["id"]) not in featured]
@@ -351,7 +319,7 @@ def current_feed(user_id, payload, *, chart_trace=None):
                 outcome["disposition"] = "featured_elsewhere"
             else:
                 outcome["disposition"] = "final_requestable"
-    return {**{key: value for key, value in payload.items() if key not in {"candidates", "popularCandidates"}},
+    return {**{key: value for key, value in payload.items() if key not in {"candidates", "popularCandidates", "followedIds"}},
             "sections": sections,
             "popularAlbums": [item for item in popular if item.get("chartCountry", "us") == "us"],
             "popularAlbumsByCountry": {

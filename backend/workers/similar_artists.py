@@ -124,6 +124,20 @@ def _matching_artist(name):
     }
 
 
+def resolve(candidate):
+    """Resolve an uncached Last.fm match at background priority, preserving rank."""
+    return _resolve(_candidate_key(candidate), _candidate_name(candidate))
+
+
+def _resolve(key, name):
+    resolution = get_cache_document(RESOLUTION_NAMESPACE, key)
+    if resolution is None:
+        resolution = _matching_artist(name)
+        ttl = MUSICBRAINZ_METADATA_CACHE_TTL if resolution["id"] else MISSING_RESOLUTION_TTL
+        set_cache_document(RESOLUTION_NAMESPACE, key, resolution, ttl)
+    return resolution
+
+
 def process_one():
     """Resolve one queued name without delaying interactive MusicBrainz work."""
     with queue_lock:
@@ -137,13 +151,7 @@ def process_one():
         job_state["running"] = True
         job_state["queued"] = len(queued_candidates)
     try:
-        resolution = _matching_artist(name)
-        ttl = (
-            MUSICBRAINZ_METADATA_CACHE_TTL
-            if resolution["id"]
-            else MISSING_RESOLUTION_TTL
-        )
-        set_cache_document(RESOLUTION_NAMESPACE, key, resolution, ttl)
+        _resolve(key, name)
         job_result("similar-artists")
     except (ValueError, requests.RequestException):
         job_result("similar-artists", failed=True)

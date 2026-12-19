@@ -6,7 +6,7 @@ from tests._test_environment import TEST_ROOT  # noqa: F401
 
 from unittest.mock import patch
 
-from backend import discover_home, recommendation_preferences, storage
+from backend import discover_home, storage
 from tests.helpers import DatabaseTestCase
 
 
@@ -42,7 +42,7 @@ class DeleteRequestTests(DatabaseTestCase):
     def bulk(self, ids):
         return self.client.post("/api/admin/requests/delete", json={"ids": ids}, headers=self.admin_headers)
 
-    def test_owner_clears_pending_search_and_taste_without_touching_shared_work(self):
+    def test_owner_clears_pending_search_and_cached_picks_without_touching_shared_work(self):
         for user in (self.listener, self.admin):
             storage.save_recommendation_cache(user, {"saved": True})
         self.assertEqual(len(discover_home.home(self.listener)["pending"]), 1)
@@ -60,7 +60,8 @@ class DeleteRequestTests(DatabaseTestCase):
             ).fetchone()[0], 0)
         self.assertIsNone(storage.get_recommendation_cache(self.listener))
         self.assertIsNotNone(storage.get_recommendation_cache(self.admin))
-        self.assertEqual(recommendation_preferences.preferences_for(self.listener)["revision"], 1)
+        with storage.db() as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM recommendation_preferences").fetchone())
         self.assertEqual(self.user.delete(f"/api/requests/{self.own}", headers=self.headers).status_code, 404)
         self.wake.assert_called_once()
 

@@ -123,7 +123,7 @@ def select(artist_mbid, artist=None, *, loader=None):
         return _save(artist_mbid, value, previous, SELECTION_TTL if selected else FAN_TTL)
 
 
-def _related_musicbrainz_artists(deezer_artist_id):
+def _related_musicbrainz_artists(deezer_artist_id, priority):
     rows = deezer.related_artists(deezer_artist_id, RELATED_LIMIT)
     resources = dict.fromkeys(
         f"https://www.deezer.com/artist/{int(row['id'])}"
@@ -133,7 +133,7 @@ def _related_musicbrainz_artists(deezer_artist_id):
         return []
 
     try:
-        response = musicbrainz.lookup_urls(resources, inc="artist-rels", priority="interactive")
+        response = musicbrainz.lookup_urls(resources, inc="artist-rels", priority=priority)
     except requests.HTTPError as exc:
         if len(resources) == 1 and exc.response is not None and exc.response.status_code == 404:
             return []
@@ -155,7 +155,7 @@ def _related_musicbrainz_artists(deezer_artist_id):
     return [matches[resource] for resource in resources if resource in matches]
 
 
-def related_artists(artist_mbid):
+def related_artists(artist_mbid, *, priority="interactive"):
     """Resolve the ranked Deezer profiles through exact MusicBrainz URL links."""
     selection = select(artist_mbid)
     deezer_artist_id = selection.get("deezer_artist_id")
@@ -168,7 +168,7 @@ def related_artists(artist_mbid):
         cached = get_cache_document(RELATED_NAMESPACE, deezer_artist_id)
         if cached is not None:
             return cached
-        artists = _related_musicbrainz_artists(deezer_artist_id)
+        artists = _related_musicbrainz_artists(deezer_artist_id, priority)
         set_cache_document(RELATED_NAMESPACE, deezer_artist_id, artists, RELATED_TTL)
         return artists
 

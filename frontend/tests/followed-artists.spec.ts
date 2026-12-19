@@ -20,7 +20,7 @@ async function signIn(page: Page, username: string) {
   await expect(page.locator("body")).toHaveClass(/authenticated/);
 }
 
-async function catalog(page: Page) {
+async function catalog(page: Page, requested: string[]) {
   let following = false;
   const mutations: string[] = [];
   await page.route("**/api/me/followed-artists/fixture-artist", async route => {
@@ -45,6 +45,14 @@ async function catalog(page: Page) {
       pendingCount: 0, retryingCount: 0,
     } });
   });
+  await page.route("**/api/discover", route => route.fulfill({ json: {
+    feedVersion: 8, sections: !following ? [] : [{
+      id: "requests", title: "Similar to artists you follow", items: [
+        { id: "older", kind: "release-group", name: "Related album", artist: "Related Artist", similarTo: artist.name, type: "Album", date: "2020", availability: "missing" },
+        ...(requested.includes(releases[0].id) ? [] : [releases[0]]),
+      ],
+    }],
+  } }));
   return mutations;
 }
 
@@ -56,8 +64,8 @@ for (const mobile of [false, true]) {
 
     test("follow an artist, use release actions and unfollow from Discover", async ({ page, request }) => {
       await request.post("/api/auth/login", { data: { username: "ada" } });
-      const mutations = await catalog(page);
       const requested: string[] = [];
+      const mutations = await catalog(page, requested);
       await page.route("**/api/request/release-group", route => {
         requested.push(route.request().postDataJSON().mbid);
         return route.fulfill({ json: { pending: true, message: "Album queued" } });
@@ -75,6 +83,7 @@ for (const mobile of [false, true]) {
       const previous = shelf.getByRole("button", { name: "Previous releases" });
       const next = shelf.getByRole("button", { name: "Next releases" });
       await expect(carousel.locator("article")).toHaveCount(releases.length);
+      await expect(page.locator("#recommendation-results")).toContainText("Related album");
       await expect(previous).toBeDisabled();
       await expect(next).toBeEnabled();
       const geometry = await carousel.locator("article").evaluateAll(cards =>
@@ -92,8 +101,11 @@ for (const mobile of [false, true]) {
       await expect(card("Current download")).toContainText("Downloading 36%");
       await expect(card("Requested release")).toContainText("Requested");
       await expect(card("Queued release")).toContainText("Queued");
+      await expect(page.locator("#recommendation-results")).toContainText("Missing album");
       await card("Missing album").getByRole("button", { name: "Request", exact: true }).click();
       await expect(card("Missing album").getByRole("button", { name: "Queued", exact: true })).toBeDisabled();
+      await expect(page.locator("#recommendation-results")).toContainText("Related album");
+      await expect(page.locator("#recommendation-results")).not.toContainText("Missing album");
       await card("Partial album").getByRole("button", { name: "Request missing tracks" }).click();
       await carousel.press("End");
       const single = card("New song");
@@ -111,6 +123,7 @@ for (const mobile of [false, true]) {
       await shelf.getByRole("button", { name: "Unfollow Fixture Artist" }).click();
       await expect(shelf.locator("article")).toHaveCount(0);
       await expect(next).toBeHidden();
+      await expect(page.locator("#recommendation-results [data-recommendation-row]")).toHaveCount(0);
       expect(mutations).toEqual(["PUT", "DELETE"]);
       await shelf.getByRole("button", { name: "Find an artist" }).click();
       await expect(page.locator("#search-input")).toBeFocused();

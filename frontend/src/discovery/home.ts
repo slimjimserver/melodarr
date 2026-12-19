@@ -57,12 +57,7 @@ function recentCard(album: RecentAlbum, shelfReleaseLink: Cards["shelfReleaseLin
   return card;
 }
 
-function shelf(key: string, title: string, cards: HTMLElement[], link?: HTMLAnchorElement) {
-  const host = $<HTMLElement>('[data-section="' + key + '"]');
-  if (!cards.length) {
-    host.replaceChildren();
-    return;
-  }
+export function releaseShelf(key: string, title: string, cards: HTMLElement[], link?: HTMLAnchorElement) {
   const section = document.createElement("section");
   section.className = "followed-releases discover-shelf";
   section.setAttribute("aria-labelledby", key + "-title");
@@ -80,10 +75,20 @@ function shelf(key: string, title: string, cards: HTMLElement[], link?: HTMLAnch
   list.setAttribute("aria-label", title);
   list.append(...cards);
   section.append(heading, list);
+  return section;
+}
+
+function shelf(key: string, title: string, cards: HTMLElement[], link?: HTMLAnchorElement) {
+  const host = $<HTMLElement>('[data-section="' + key + '"]');
+  if (!cards.length) {
+    host.replaceChildren();
+    return;
+  }
+  const section = releaseShelf(key, title, cards, link);
   const previous = host.querySelector(".recommendation-carousel");
   const offset = previous?.scrollLeft ?? 0;
   host.replaceChildren(section);
-  list.scrollLeft = offset;
+  section.querySelector(".recommendation-carousel")!.scrollLeft = offset;
 }
 
 export function createDiscoverHome(

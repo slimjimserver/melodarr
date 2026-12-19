@@ -101,7 +101,7 @@ export function setupDiscovery(session: DiscoverySession) {
   const { createCard, followedReleaseCard } = cards;
   const home = createDiscoverHome(session, cards, syncSections);
   const { resetSearch, findArtists, resetTrackActions } = setupSearch(client, actions, cards, () => home.refresh());
-  const recommendations = createRecommendations(client, actions, home.layout.decorateRow);
+  const recommendations = createRecommendations(client, actions, cards, home.layout.decorateRow);
   const { loadRecommendations, resetRecommendations } = recommendations;
   const availability = createAvailability(view, client);
   const { startDetailAvailability, stopDetailAvailability } = availability;
@@ -118,7 +118,12 @@ export function setupDiscovery(session: DiscoverySession) {
     return link;
   }
   const artistFollows = createArtistFollows(session, {
-    releaseCard: followedReleaseCard, artistLink, findArtists, changed: () => home.refresh(true),
+    releaseCard: followedReleaseCard, artistLink, findArtists,
+    changed: () => {
+      recommendationsLoaded = false;
+      home.refresh(true);
+      syncSections();
+    },
   });
   const returnToDiscover = () => window.dispatchEvent(new Event("melodarr-return-discover"));
   const following = createFollowing(session, {
@@ -136,7 +141,7 @@ export function setupDiscovery(session: DiscoverySession) {
       recommendationsLoaded = false;
     } else if (!recommendationsLoaded && session.active && $("#discover").classList.contains("active")) {
       recommendationsLoaded = true;
-      void loadRecommendations($("#load-recommendations"));
+      void loadRecommendations();
     }
   }
 
@@ -684,6 +689,13 @@ export function setupDiscovery(session: DiscoverySession) {
       // A listener can return to Discover before the detail request completes.
       if (action.sessionGeneration !== detailSessionGeneration) return;
       artistFollows.requestChanged(releaseGroup.id, Boolean(action.detail));
+      // The same album may also appear in New from artists you follow.
+      // Keep the clicked card's confirmation and refresh any duplicate pick.
+      const picks = $("#recommendation-results");
+      if (!picks.contains(button) && picks.querySelector(`[data-item-id="${CSS.escape(releaseGroup.id)}"]`)) {
+        recommendationsLoaded = false;
+        syncSections();
+      }
       home.refresh();
       if (!isCurrentDetailAction(action)) return;
       showToast(result.message);

@@ -116,13 +116,14 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
   }
 
   let followedCardId = 0;
-  function followedReleaseCard(group: FollowedRelease) {
+  function followedReleaseCard(group: FollowedRelease & { similarTo?: string }) {
     const card = document.createElement("article");
     card.className = "recommendation-card followed-release-card";
     const title = document.createElement("h3");
     title.textContent = releaseGroupDisplayTitle(group);
     const artist = document.createElement("span");
     artist.textContent = group.artist;
+    if (group.similarTo) artist.append(" · Similar to " + group.similarTo);
     const open = shelfReleaseLink(group);
     const date = document.createElement("time");
     date.dateTime = group.date;

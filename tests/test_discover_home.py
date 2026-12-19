@@ -1,5 +1,6 @@
 """Account-specific layout, private pending requests and cached additions."""
 
+import json
 from unittest.mock import patch
 from uuid import UUID
 
@@ -46,6 +47,17 @@ class DiscoverHomeTests(DatabaseTestCase):
             self.assertIsNone(conn.execute("SELECT 1 FROM recommendation_preferences").fetchone())
             conn.execute("DELETE FROM users WHERE id=?", (self.user,))
             self.assertIsNone(conn.execute("SELECT 1 FROM discover_layouts").fetchone())
+
+    def test_retired_hidden_row_does_not_reset_or_prevent_saving_a_custom_layout(self):
+        order = list(reversed(discover_home.SECTIONS))
+        saved = {"order": order, "hidden": ["recent", "familiar", "discovery"]}
+        with storage.db() as conn:
+            conn.execute("INSERT INTO discover_layouts VALUES (?, ?)", (self.user, json.dumps(saved)))
+        layout = self.client.get(HOME).get_json()["layout"]
+        self.assertEqual(layout, {"order": order, "hidden": ["recent", "discovery"]})
+        self.assertEqual(self.client.put(LAYOUT, json=layout, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.get(HOME).get_json()["layout"], layout)
+        self.assertEqual(self.client.put(LAYOUT, json=saved, headers=self.headers).status_code, 400)
 
     def test_pending_is_filtered_before_limit_and_excludes_other_people(self):
         def insert(conn, owner, number, timestamp):

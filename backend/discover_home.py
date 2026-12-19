@@ -8,7 +8,7 @@ from .media_urls import release_group_cover_art
 from .services import lidarr, plex
 
 SECTIONS = ("followed", "upcoming", "pending", "recent", "recommendations")
-RECOMMENDATION_ROWS = ("familiar", "requests", "discovery", "charts")
+RECOMMENDATION_ROWS = ("requests", "discovery", "charts")
 LIMIT = 12
 
 
@@ -17,7 +17,12 @@ def layout_for(user_id):
         row = connection.execute(
             "SELECT layout_json FROM discover_layouts WHERE user_id=?", (user_id,),
         ).fetchone()
-    return json.loads(row[0]) if row else {"order": list(SECTIONS), "hidden": []}
+    if not row:
+        return {"order": list(SECTIONS), "hidden": []}
+    layout = json.loads(row[0])
+    # Drop retired rows so existing layouts can still be edited and saved.
+    layout["hidden"] = [key for key in layout["hidden"] if key in SECTIONS + RECOMMENDATION_ROWS]
+    return layout
 
 
 def save_layout(user_id, layout):

@@ -185,7 +185,6 @@
   background: rgba(15, 15, 18, .9);
   box-shadow: none;
 }
-:root[data-theme="midnight"] .recommendation-later { background: rgba(255, 255, 255, .025); }
 :root[data-theme="midnight"] .tab-bar,
 :root[data-theme="midnight"] .dialog-actions { background: #08080a; }
 :root[data-theme="midnight"] .skip-link { background: var(--foreground); color: var(--background-deep); }

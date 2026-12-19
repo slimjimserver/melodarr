@@ -22,9 +22,7 @@
 .results { display: grid; max-width: var(--content-narrow); gap: 10px; }
 .search-show-more { justify-self: start; margin-top: 8px; }
 .search-musicbrainz { margin-top: 12px; }
-.recommendations, .followed-releases { margin-top: 32px; }
-.recommendations-heading { display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: 12px; }
-.recommendations-heading h2 { margin: 0; font-size: clamp(21px, 3vw, 27px); letter-spacing: -.04em; }
+.followed-releases { margin-top: 32px; }
 .followed-heading, .followed-artists li, .followed-pagination { display: flex; align-items: center; justify-content: space-between; gap: 10px 16px; }
 .followed-heading { flex-wrap: wrap; }
 .followed-heading h2 { margin: 0; font-size: clamp(21px, 3vw, 27px); letter-spacing: -.04em; }

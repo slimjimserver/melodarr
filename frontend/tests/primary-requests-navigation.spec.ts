@@ -9,7 +9,7 @@ test.beforeEach(async ({ request, page }) => {
   await page.route("**/api/account/profile?*", async route => {
     const params = new URL(route.request().url()).searchParams;
     const response = await page.request.post("/__request-history", { data: {
-      items: Array.from({ length: 201 }, (_, i) => ({ id: i + 1, kind: "artist", mbid: `nav-${i}`, name: "Reo Another", created_at: i + 1, use_for_recommendations: true, availableInPlex: i % 2 === 0 })),
+      items: Array.from({ length: 201 }, (_, i) => ({ id: i + 1, kind: "artist", mbid: `nav-${i}`, name: "Reo Another", created_at: i + 1, availableInPlex: i % 2 === 0 })),
       username: params.get("username"), query: params.get("q") || "", status: params.get("status") || "all", page: params.get("page") || "1",
     } });
     const result = await response.json();

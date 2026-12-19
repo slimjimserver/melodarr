@@ -199,7 +199,7 @@ class StoragePerformanceTests(DatabaseTestCase):
             user_plan = [
                 row["detail"] for row in connection.execute(
                     "EXPLAIN QUERY PLAN "
-                    "SELECT id, use_for_recommendations, kind, mbid, name, "
+                    "SELECT id, kind, mbid, name, "
                     "artist_name, release_type, release_date, anime_slug, "
                     "anime_name, theme_id, theme_label, song_id, song_title, "
                     "created_at FROM request_history WHERE user_id = ? "

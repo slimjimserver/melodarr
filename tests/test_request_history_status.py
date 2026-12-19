@@ -126,7 +126,7 @@ class RequestHistoryStatusTests(DatabaseTestCase):
         for row in rows.values():
             self.assertIn("id", row)
             self.assertIn("created_at", row)
-            self.assertEqual(row["use_for_recommendations"], 1)
+            self.assertNotIn("use_for_recommendations", row)
 
     def test_requested_includes_all_in_progress_states_and_unavailable_artists(self):
         self.seed_states()

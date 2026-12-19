@@ -6,14 +6,14 @@ const expect = baseExpect.configure({ timeout: 10_000 });
 type HistoryItem = {
   id: number; kind: string; mbid: string; name: string; artist_name?: string;
   anime_name?: string; anime_slug?: string; song_title?: string; theme_label?: string;
-  aliases?: string[]; created_at: number; use_for_recommendations: boolean;
+  aliases?: string[]; created_at: number;
   requestStatus?: string; theme_id?: number; availableInPlex?: boolean; plexUrl?: string;
 };
 
-const artist: HistoryItem = { id: 1, kind: "artist", mbid: "fixture-artist", name: "All Time Low", aliases: ["Known Artist Alias"], created_at: 1, use_for_recommendations: true };
+const artist: HistoryItem = { id: 1, kind: "artist", mbid: "fixture-artist", name: "All Time Low", aliases: ["Known Artist Alias"], created_at: 1 };
 const album: HistoryItem = { id: 2, kind: "release-group", mbid: "fixture-album", name: "So Wrong, It's Right", artist_name: "All Time Low",
   anime_name: "Fullmetal Alchemist", anime_slug: "fullmetal_alchemist", song_title: "again", theme_label: "Opening 1", theme_id: 3,
-  aliases: ["Known Artist Alias", "Romanized Album Title", "Hagane no Renkinjutsushi"], created_at: 2, use_for_recommendations: true,
+  aliases: ["Known Artist Alias", "Romanized Album Title", "Hagane no Renkinjutsushi"], created_at: 2,
   requestStatus: "available", availableInPlex: true, plexUrl: "https://app.plex.tv/album" };
 
 test.beforeEach(async ({ request }) => { await request.post("/__reset"); });
@@ -22,7 +22,6 @@ test.afterEach(async ({ page }) => { await page.unrouteAll({ behavior: "ignoreEr
 async function fixture(page: Page, extra: HistoryItem[] = [], initial: HistoryItem[] = [artist, album]) {
   const items = [...initial.map(item => ({ ...item })), ...extra].sort((a, b) => b.created_at - a.created_at || b.id - a.id);
   const reads: { query: string; page: number; username: string; status?: string }[] = [];
-  const updates: unknown[] = [];
   await page.route("**/api/discover", route => route.fulfill({ json: { sections: [] } }));
   await page.route("**/api/account/profile?*", async route => {
     const params = new URL(route.request().url()).searchParams;
@@ -36,12 +35,6 @@ async function fixture(page: Page, extra: HistoryItem[] = [], initial: HistoryIt
     const result = await response.json();
     if (!route.request().failure()) await route.fulfill({ status: result.status, json: result.body });
   });
-  await page.route("**/api/discover/request-influence", async route => {
-    const update = route.request().postDataJSON();
-    updates.push(update);
-    items.find(item => item.id === update.requestId)!.use_for_recommendations = update.useForRecommendations;
-    await route.fulfill({ json: { ok: true } });
-  });
   await page.goto("/");
   await page.locator("#login-form").getByLabel("Username").fill("ada");
   await page.locator("#login-form").getByLabel("Password").fill("fixture-password");
@@ -49,7 +42,7 @@ async function fixture(page: Page, extra: HistoryItem[] = [], initial: HistoryIt
   await expect(page.locator("body")).toHaveClass(/authenticated/);
   await page.goto("/ada/requests");
   await expect(page.locator(".request-history-section")).toHaveCount(2);
-  return { reads, updates, items };
+  return { reads, items };
 }
 
 for (const theme of ["midnight", "warm"]) {
@@ -57,18 +50,14 @@ for (const theme of ["midnight", "warm"]) {
     test(`history search preserves grouped controls in ${theme} at ${width}px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 1200 });
       await page.addInitScript(theme => localStorage.setItem("melodarr-theme", theme), theme);
-      const { reads, updates } = await fixture(page);
+      const { reads } = await fixture(page);
       const search = page.getByRole("searchbox", { name: "Search request history" });
       const groups = page.locator(".request-history-section");
       const status = page.locator(".request-search-status");
       await expect(groups.first()).not.toHaveAttribute("open");
       await expect(groups.last()).toHaveAttribute("open");
       await expect(page.getByRole("button", { name: "Clear request search" })).toBeHidden();
-      const placement = await search.evaluate(element => ({
-        inputTop: element.getBoundingClientRect().top,
-        helpBottom: document.querySelector("#request-taste-help")!.getBoundingClientRect().bottom,
-      }));
-      expect(placement.inputTop).toBeGreaterThan(placement.helpBottom);
+      await expect(page.locator("#account-content")).not.toContainText(/Use for recommendations|taste profile/i);
       reads.length = 0;
       const unexpected: string[] = [];
       page.on("request", request => {
@@ -103,11 +92,7 @@ for (const theme of ["midnight", "warm"]) {
       expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width);
       await page.screenshot({ path: testInfo.outputPath("history-search.png") });
 
-      await groups.first().getByLabel("Use for recommendations", { exact: true }).uncheck();
-      await expect(groups.first().getByText("Excluded from your taste profile.", { exact: false })).toBeVisible();
-      await groups.last().getByLabel("Use for recommendations", { exact: true }).uncheck();
-      await expect(groups.last().getByText("Excluded from your taste profile.", { exact: false })).toBeVisible();
-      expect(updates).toEqual([{ requestId: 1, useForRecommendations: false }, { requestId: 2, useForRecommendations: false }]);
+      await expect(groups.locator(".request-delete")).toHaveCount(2);
       await page.getByRole("button", { name: "Clear request search" }).click();
       await expect(status).toBeEmpty();
       await expect(search).toHaveValue("");
@@ -117,7 +102,6 @@ for (const theme of ["midnight", "warm"]) {
       await expect(groups.first().getByRole("heading")).toHaveText("Artists");
       await expect(groups.last().getByRole("heading")).toHaveText("Release groups");
       await expect(page).toHaveURL(/\/ada\/requests$/);
-      await expect(groups.last().getByLabel("Use for recommendations", { exact: true })).not.toBeChecked();
     });
   }
 }
@@ -145,7 +129,7 @@ test("history search sends album, anime, song, theme and known alias queries to 
 });
 
 test("search finds off-page requests, paginates filtered totals, restores query on back and resets on clear", async ({ page }) => {
-  const extra = Array.from({ length: 205 }, (_, i) => ({ id: 100 + i, mbid: `other-${i}`, kind: "artist", name: "Bulk match", created_at: 100 + i, use_for_recommendations: true }));
+  const extra = Array.from({ length: 205 }, (_, i) => ({ id: 100 + i, mbid: `other-${i}`, kind: "artist", name: "Bulk match", created_at: 100 + i }));
   const { reads } = await fixture(page, extra);
   const search = page.getByRole("searchbox", { name: "Search request history" });
   const pagination = page.getByRole("navigation", { name: "Request history pages" });
@@ -191,7 +175,7 @@ test("search cancels pending debounce when leaving history", async ({ page }) =>
 test("search category counts include matches on later pages", async ({ page }) => {
   await fixture(page, Array.from({ length: 101 }, (_, i) => ({
     id: 100 + i, mbid: `artist-${i}`, kind: "artist", name: "All Time Low",
-    created_at: 100 + i, use_for_recommendations: true,
+    created_at: 100 + i,
   })));
   const search = page.getByRole("searchbox", { name: "Search request history" });
   await search.fill("All Time Low");
@@ -209,11 +193,11 @@ for (const theme of ["midnight", "warm"]) {
     test(`status filter composes with search and preserves controls in ${theme} at ${width}px`, async ({ page }, testInfo) => {
       await page.setViewportSize({ width, height: 1200 });
       await page.addInitScript(theme => localStorage.setItem("melodarr-theme", theme), theme);
-      const { reads, updates } = await fixture(page, [
+      const { reads } = await fixture(page, [
         { ...artist, id: 3, mbid: "ready-artist", created_at: 3, availableInPlex: true, plexUrl: "https://app.plex.tv/artist" },
         ...["requested", "queued", "downloading"].map((requestStatus, i) => ({
           id: 4 + i, kind: "release-group", mbid: requestStatus, name: `${requestStatus} album`, artist_name: "All Time Low",
-          requestStatus, created_at: 4 + i, use_for_recommendations: true,
+          requestStatus, created_at: 4 + i,
         })),
       ]);
       const search = page.getByRole("searchbox", { name: "Search request history" });
@@ -246,8 +230,6 @@ for (const theme of ["midnight", "warm"]) {
       await expect(groups.first()).not.toHaveAttribute("open");
       await expect(groups.last()).toHaveAttribute("open");
       await groups.first().locator("summary").click();
-      await groups.first().getByLabel("Use for recommendations", { exact: true }).uncheck();
-      expect(updates).toEqual([{ requestId: 1, useForRecommendations: false }]);
 
       await search.fill("All Time Low");
       await search.press("Enter");
@@ -258,8 +240,6 @@ for (const theme of ["midnight", "warm"]) {
       await expect(groups.last().locator(".history-title")).toHaveAttribute("href", "/albums/fixture-album");
       await expect(groups.last().locator("time")).toHaveAttribute("datetime", "1970-01-01T00:00:02.000Z");
       await expect(groups.last().locator(".history-plex")).toHaveAttribute("href", "https://app.plex.tv/album");
-      await groups.last().getByLabel("Use for recommendations", { exact: true }).uncheck();
-      expect(updates.at(-1)).toEqual({ requestId: 2, useForRecommendations: false });
       await search.fill("again");
       await search.press("Enter");
       await expect(message).toHaveText("1 matching requests.");
@@ -287,7 +267,7 @@ for (const theme of ["midnight", "warm"]) {
 
 test("status pagination preserves query and restores both from back navigation", async ({ page }) => {
   const { reads } = await fixture(page, Array.from({ length: 205 }, (_, i) => ({
-    id: 100 + i, mbid: `bulk-${i}`, kind: "artist", name: "Bulk match", created_at: 100 + i, use_for_recommendations: true,
+    id: 100 + i, mbid: `bulk-${i}`, kind: "artist", name: "Bulk match", created_at: 100 + i,
   })));
   const search = page.getByRole("searchbox", { name: "Search request history" });
   const select = page.getByRole("combobox", { name: "Request status" });
@@ -352,7 +332,7 @@ const nextPage = (page: Page) => historyPages(page).getByRole("button", { name: 
 function bulkHistory(size: number, available = false): HistoryItem[] {
   return Array.from({ length: size }, (_, i) => ({
     id: 100 + i, kind: i % 2 ? "artist" : "release-group", mbid: `boundary-${i}`,
-    name: "Bulk match", aliases: ["Bulk Alias"], created_at: 1, use_for_recommendations: true,
+    name: "Bulk match", aliases: ["Bulk Alias"], created_at: 1,
     availableInPlex: available, requestStatus: available ? "available" : "requested",
   }));
 }
@@ -382,11 +362,11 @@ for (const status of ["all", "requested", "available"]) {
       const pages = Math.ceil(size / 100);
       for (let current = 1; current <= Math.max(1, pages); current++) {
         await expect(historyPages(page)).toContainText(size ? `Page ${current} of ${pages} · ${size} requests` : "No requests");
-        const ids = await page.locator(".history-item").evaluateAll(cards => cards.map(card => (card as HTMLElement).dataset.tasteRequestId!));
+        const ids = await page.locator(".history-item").evaluateAll(cards => cards.map(card => (card as HTMLElement).dataset.requestId!));
         const ordered = items.slice((current - 1) * 100, current * 100);
         expect(new Set(ids)).toEqual(new Set(ordered.map(item => String(item.id))));
         for (const [index, kind] of ["artist", "release-group"].entries()) {
-          expect(await page.locator(".request-history-section").nth(index).locator(".history-item").evaluateAll(cards => cards.map(card => (card as HTMLElement).dataset.tasteRequestId))).toEqual(ordered.filter(item => item.kind === kind).map(item => String(item.id)));
+          expect(await page.locator(".request-history-section").nth(index).locator(".history-item").evaluateAll(cards => cards.map(card => (card as HTMLElement).dataset.requestId))).toEqual(ordered.filter(item => item.kind === kind).map(item => String(item.id)));
         }
         seen.push(...ids);
         if (current < pages) await nextPage(page).click();
@@ -473,81 +453,6 @@ test("failed searches remove obsolete cards and pagination and allow recovery", 
   await historySearch(page).fill("Bulk");
   await historySearch(page).press("Enter");
   await expect(historyPages(page)).toContainText("Page 1 of 3 · 205 requests");
-});
-
-for (const succeeds of [true, false]) {
-  test(`recommendation mutation ${succeeds ? "succeeds" : "fails"} after search and filter rerenders`, async ({ page }) => {
-    const { items } = await fixture(page);
-    let pending: Route | undefined;
-    const posts: unknown[] = [];
-    await page.route("**/api/discover/request-influence", route => {
-      posts.push(route.request().postDataJSON());
-      expect(route.request().headers()["x-csrf-token"]).toBe("csrf-ada");
-      pending = route;
-    });
-    const toggle = page.locator(".request-history-section").last().getByLabel("Use for recommendations", { exact: true });
-    await toggle.uncheck();
-    await expect(toggle).toBeDisabled();
-    await historySearch(page).fill("again");
-    await historySearch(page).press("Enter");
-    await expect(historyMessage(page)).toHaveText("1 matching requests.");
-    await historyStatus(page).selectOption("available");
-    await expect(historyMessage(page)).toHaveText("1 matching requests.");
-    await expect(toggle).not.toBeChecked();
-    await expect(toggle).toBeDisabled();
-    if (succeeds) items.find(item => item.id === 2)!.use_for_recommendations = false;
-    await pending!.fulfill({ status: succeeds ? 200 : 500, json: succeeds ? { ok: true } : { error: "Private error detail" } });
-    await expect(toggle).toBeEnabled();
-    await expect(toggle).toBeChecked({ checked: !succeeds });
-    await expect(page.getByText(succeeds ? "Excluded from your taste profile." : "Couldn’t save this preference. Please try again.", { exact: false })).toBeVisible();
-    expect(posts).toEqual([{ requestId: 2, useForRecommendations: false }]);
-    await page.reload();
-    await expect(toggle).toBeChecked({ checked: !succeeds });
-  });
-}
-
-test("pending recommendation save survives page changes without touching another account", async ({ page }) => {
-  const { items } = await fixture(page);
-  let pending: Route | undefined;
-  let posts = 0;
-  await page.route("**/api/discover/request-influence", async route => {
-    posts++;
-    if (posts === 1) pending = route;
-    else await route.fallback();
-  });
-  const toggle = page.locator(".request-history-section").last().getByLabel("Use for recommendations", { exact: true });
-  await toggle.uncheck();
-  await page.locator('[data-account-route="profile"]').click();
-  await page.locator('[data-account-route="requests"]').click();
-  await expect(toggle).toBeDisabled();
-  await expect(toggle).not.toBeChecked();
-  items.find(item => item.id === 2)!.use_for_recommendations = false;
-  await pending!.fulfill({ json: { ok: true } });
-  await expect(toggle).toBeEnabled();
-  await expect(toggle).not.toBeChecked();
-  await toggle.check();
-  await expect(toggle).toBeEnabled();
-  expect(posts).toBe(2);
-  await toggle.uncheck();
-  await expect(toggle).toBeEnabled();
-  // Hold another mutation across logout/login; even a stale 401 cannot sign
-  // the new account out or change its independently rendered control.
-  await page.route("**/api/discover/request-influence", route => { posts++; pending = route; });
-  await toggle.check();
-  await expect(toggle).toBeDisabled();
-  await page.getByRole("button", { name: "Sign out", exact: true }).click();
-  await page.locator("#login-form").getByLabel("Username").fill("bea");
-  await page.locator("#login-form").getByLabel("Password").fill("fixture-password");
-  await page.getByRole("button", { name: "Sign in", exact: true }).click();
-  await expect(page.locator("body")).toHaveClass(/authenticated/);
-  await page.locator('.header-nav [data-primary-account="requests"]').click();
-  await expect(toggle).toBeEnabled();
-  await expect(toggle).not.toBeChecked();
-  await pending!.fulfill({ status: 401, json: { error: "Not signed in" } });
-  await expect(page.locator("body")).toHaveClass(/authenticated/);
-  await expect(page).toHaveURL(/\/bea\/requests$/);
-  await expect(toggle).not.toBeChecked();
-  expect(posts).toBe(4);
 });
 
 test("account sidebar href click keyboard and new tab all use the account's default Requests route", async ({ page, context }) => {

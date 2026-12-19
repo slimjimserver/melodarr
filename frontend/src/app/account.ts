@@ -1,4 +1,4 @@
-import type { AccountPage, AdminUserIdentity, AppForm, AppView, CurrentUser, JsonObject } from "../types";
+import type { AccountPage, AdminUserIdentity, AppForm, AppView, JsonObject } from "../types";
 import { $, copyInputValue, mobilePlexDestination, requiredDescendant, setMessage } from "../ui";
 import { api, currentUser } from "./session";
 import { startPlexAuthentication } from "./plex";
@@ -40,11 +40,7 @@ export function createAccountPages(
   let activeAccountRequestPage: number | string = 1;
   let activeAccountRequestQuery = "";
   let activeAccountRequestStatus = "all";
-  const tasteMutations = new Map<string, {
-    owner: CurrentUser; included: boolean; previous: boolean; pending: boolean; message: string;
-  }>();
   window.addEventListener("melodarr-signed-out", () => {
-    tasteMutations.clear();
     activeAccountUsername = "";
     activeAccountRequestQuery = "";
     $("#account-content").replaceChildren();
@@ -102,7 +98,7 @@ export function createAccountPages(
     return `/${encodedUsername}/settings/${page}`;
   }
 
-  function createHistoryItem(item: JsonObject, route: string, editableTaste: boolean, refresh: () => void) {
+  function createHistoryItem(item: JsonObject, route: string, isOwnAccount: boolean, refresh: () => void) {
     const row = document.createElement("article");
     row.className = "history-item";
     const main = document.createElement("div");
@@ -145,75 +141,7 @@ export function createAccountPages(
     detailLink.append(copy, requestedAt);
     main.append(detailLink);
     appendRequestLifecycle(copy, row, item, currentUser?.role === "admin");
-    if (editableTaste && item.id !== undefined) {
-      const owner = currentUser!;
-      const requestId = String(item.id);
-      const remembered = tasteMutations.get(requestId);
-      if (remembered && (remembered.owner !== owner || (!remembered.pending && remembered.included === (item.use_for_recommendations !== 0 && item.use_for_recommendations !== false)))) {
-        // Once a fresh read acknowledges a save, use server state again.
-        tasteMutations.delete(requestId);
-      }
-      row.dataset.tasteRequestId = requestId;
-      const label = document.createElement("label");
-      label.className = "request-taste-toggle";
-      const toggle = document.createElement("input");
-      toggle.type = "checkbox";
-      toggle.checked = item.use_for_recommendations !== 0 && item.use_for_recommendations !== false;
-      label.append(toggle, "Use for recommendations");
-      toggle.setAttribute("aria-describedby", "request-taste-help");
-      const status = document.createElement("span");
-      status.className = "field-help";
-      status.setAttribute("aria-live", "polite");
-      const controls = document.createElement("div");
-      controls.className = "request-taste-controls";
-      controls.append(label, status);
-      row.append(controls);
-      const sync = () => {
-        const mutation = tasteMutations.get(requestId);
-        if (mutation?.owner !== owner) return;
-        toggle.checked = mutation.included;
-        // Keep keyboard focus during saving; the change guard below prevents
-        // further mutations while aria-disabled communicates the pending state.
-        if (mutation.pending) toggle.setAttribute("aria-disabled", "true");
-        else toggle.removeAttribute("aria-disabled");
-        status.textContent = mutation.message;
-      };
-      // A pending save belongs to the request, not to a particular card node.
-      row.addEventListener("request-taste-updated", sync);
-      sync();
-      toggle.addEventListener("change", async () => {
-        const included = toggle.checked;
-        const existing = tasteMutations.get(requestId);
-        if (existing?.owner === owner && existing.pending) {
-          toggle.checked = existing.included;
-          return;
-        }
-        const mutation = { owner, included, previous: !included, pending: true, message: "Saving…" };
-        tasteMutations.set(requestId, mutation);
-        const updateVisibleCards = () => {
-          if (currentUser !== owner || tasteMutations.get(requestId) !== mutation) return;
-          document.querySelectorAll<HTMLElement>("#account-content [data-taste-request-id]").forEach(card => {
-            if (card.dataset.tasteRequestId === requestId) card.dispatchEvent(new Event("request-taste-updated"));
-          });
-        };
-        updateVisibleCards();
-        try {
-          await api("/api/discover/request-influence", {
-            method: "POST", headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ requestId: item.id, useForRecommendations: included }),
-          });
-          mutation.message = included ? "This request shapes your picks." : "Excluded from your taste profile. Your request is unchanged.";
-          if (currentUser === owner) window.dispatchEvent(new Event("melodarr-recommendations-changed"));
-        } catch (error) {
-          mutation.included = mutation.previous;
-          mutation.message = "Couldn’t save this preference. Please try again.";
-        } finally {
-          mutation.pending = false;
-          updateVisibleCards();
-        }
-      });
-    }
-
+    if (item.id !== undefined) row.dataset.requestId = String(item.id);
 
     if (item.availableInPlex) {
       const destination = mobilePlexDestination(
@@ -239,19 +167,16 @@ export function createAccountPages(
       plexBadge.append(icon);
       main.append(plexBadge);
     }
-    if (typeof item.id === "number" && (editableTaste || currentUser?.role === "admin")) {
-      const label = [item.name, item.artist_name, item.release_type, !editableTaste && activeAccountUsername]
+    if (typeof item.id === "number" && (isOwnAccount || currentUser?.role === "admin")) {
+      const label = [item.name, item.artist_name, item.release_type, !isOwnAccount && activeAccountUsername]
         .filter(Boolean).join(" · ");
-      const remove = deleteRequestButton({ id: item.id, label }, () => {
-        tasteMutations.delete(String(item.id));
-        refresh();
-      });
+      const remove = deleteRequestButton({ id: item.id, label }, refresh);
       remove.dataset.requestFocusKey = JSON.stringify([route, item.id, "delete"]);
-      (row.querySelector(".request-taste-controls") ?? main).append(remove);
+      main.append(remove);
     }
-    row.querySelectorAll<HTMLElement>('a, input[type="checkbox"], .request-progress-toggle').forEach(control => {
+    row.querySelectorAll<HTMLElement>('a, .request-progress-toggle').forEach(control => {
       const identity = control instanceof HTMLAnchorElement ? `link:${control.getAttribute("href")}`
-        : control instanceof HTMLButtonElement ? "progress" : "recommendations";
+        : "progress";
       control.dataset.requestFocusKey = JSON.stringify([route, item.id ?? item.mbid, identity]);
     });
     return row;
@@ -383,13 +308,6 @@ export function createAccountPages(
         }
       } else if (page === "requests") {
         content.replaceChildren();
-        if (isOwnAccount) {
-          const tasteHelp = document.createElement("p");
-          tasteHelp.id = "request-taste-help";
-          tasteHelp.className = "request-taste-help";
-          tasteHelp.textContent = "Requested something for someone else? Turn off Use for recommendations to keep it out of your taste profile.";
-          content.append(tasteHelp);
-        }
         const searchForm = document.createElement("form");
         searchForm.className = "request-history-search";
         const searchInput = document.createElement("input");
@@ -675,11 +593,11 @@ export function createAccountPages(
           </fieldset>
           <fieldset>
             <legend>ListenBrainz</legend>
-            <label>Username<small>Used to tailor recommendations. Leave blank to disconnect it.</small><input name="listenbrainzUsername" autocomplete="username" placeholder="your-listenbrainz-name"></label>
+            <label>Username<small>Leave blank to disconnect your ListenBrainz account.</small><input name="listenbrainzUsername" autocomplete="username" placeholder="your-listenbrainz-name"></label>
           </fieldset>
           <fieldset>
             <legend>Last.fm</legend>
-            <label>Username<small>Used to tailor recommendations from your Last.fm listening history. An administrator manages the shared API key.</small><input name="lastfmUsername" autocomplete="username" placeholder="your-lastfm-name"></label>
+            <label>Username<small>Leave blank to disconnect your Last.fm account. An administrator manages the shared API key.</small><input name="lastfmUsername" autocomplete="username" placeholder="your-lastfm-name"></label>
           </fieldset>
           <div class="form-actions"><p class="form-message"></p><button>Save linked accounts</button></div>
         `;

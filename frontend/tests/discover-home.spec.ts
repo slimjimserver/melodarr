@@ -33,8 +33,8 @@ async function home(page: Page, plexampUrl = "") {
     json: { items: [{ ...album, name: "On the Horizon", date: "2030-03-01", availability: "upcoming" }] },
   }));
   await page.route("**/api/discover", route => route.fulfill({ json: {
-    feedVersion: 5, refreshedAt: 1769000000,
-    sections: [{ id: "discovery", title: "Try something new", description: "Based on your listens", items: [album] }],
+    feedVersion: 8, refreshedAt: 1769000000,
+    sections: [{ id: "discovery", title: "Try something new", description: "Similar artists outside Lidarr", items: [album] }],
   } }));
   await page.goto("/");
   await expect(page.getByRole("button", { name: "Customize", exact: true })).toBeEnabled();
@@ -128,9 +128,14 @@ test.describe("mobile recent albums", () => {
     await expect(page.locator("#detail-title")).toHaveText("On Record");
     await page.goBack();
     // The whitespace between metadata and the button belongs to details too.
-    const bounds = await details.boundingBox();
-    expect((await action.boundingBox())!.y).toBeCloseTo(bounds!.y + bounds!.height, 0);
-    await details.tap({ position: { x: bounds!.width / 2, y: bounds!.height - 1 } });
+    // Read both edges in the same animation frame during back navigation.
+    const bounds = await card.evaluate(element => {
+      const link = element.querySelector(".recommendation-open")!.getBoundingClientRect();
+      const button = element.querySelector(".followed-release-action")!.getBoundingClientRect();
+      return { width: link.width, height: link.height, bottom: link.bottom, actionTop: button.top };
+    });
+    expect(bounds.actionTop).toBeCloseTo(bounds.bottom, 0);
+    await details.tap({ position: { x: bounds.width / 2, y: bounds.height - 1 } });
     await expect(page).toHaveURL(recentPath);
     await page.goBack();
     await expect(action).toBeVisible();
@@ -164,6 +169,11 @@ test("listeners can dismiss, reorder and restore sections on a small screen", as
   await expect(row).toBeHidden();
   await page.getByRole("button", { name: "Customize", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Customize Discover" });
+  for (const name of ["New from artists you follow", "Upcoming releases", "Your pending requests", "Recently added to Plex"]) {
+    await expect(dialog.getByRole("checkbox", { name, exact: true })).toBeChecked();
+    await expect(dialog.getByRole("button", { name: "Move " + name + " up" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Move " + name + " down" })).toBeVisible();
+  }
   await expect(dialog.getByLabel("Try something new")).not.toBeChecked();
   await dialog.getByRole("button", { name: "Move Upcoming releases up" }).click();
   await dialog.getByRole("checkbox", { name: "Your pending requests" }).uncheck();

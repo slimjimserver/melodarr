@@ -319,9 +319,9 @@ class MusicRoutesTests(DatabaseTestCase):
         )
 
     @patch("backend.routes.music.deezer_artist.related_artists", return_value=None)
-    @patch("backend.routes.music.listenbrainz.similar_artists", return_value=[])
-    @patch("backend.routes.music.lastfm.get_public")
-    @patch("backend.routes.music.get_lastfm_api_key", return_value="")
+    @patch("backend.services.artist_discovery.listenbrainz.similar_artists", return_value=[])
+    @patch("backend.services.artist_discovery.lastfm.get_public")
+    @patch("backend.services.artist_discovery.get_lastfm_api_key", return_value="")
     def test_similar_artists_is_empty_when_public_providers_have_no_matches(
         self, get_api_key, get_public, listenbrainz_similar, deezer_related
     ):
@@ -345,12 +345,12 @@ class MusicRoutesTests(DatabaseTestCase):
         get_api_key.assert_called_once_with()
         get_public.assert_not_called()
         listenbrainz_similar.assert_called_once_with(artist_id)
-        deezer_related.assert_called_once_with(artist_id)
+        deezer_related.assert_called_once_with(artist_id, priority="interactive")
 
     @patch("backend.routes.music.lidarr.cached_artist_availability")
-    @patch("backend.routes.music.lastfm.get_public")
+    @patch("backend.services.artist_discovery.lastfm.get_public")
     @patch(
-        "backend.routes.music.get_lastfm_api_key",
+        "backend.services.artist_discovery.get_lastfm_api_key",
         return_value="shared-lastfm-key",
     )
     def test_similar_artists_returns_navigable_deduplicated_matches(

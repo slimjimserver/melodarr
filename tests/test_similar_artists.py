@@ -112,9 +112,9 @@ class SimilarArtistPaginationTests(DatabaseTestCase):
     @patch("backend.routes.music.lidarr.cached_artist_availability", return_value={})
     @patch("backend.routes.music.similar_artist_worker.request_resolutions")
     @patch("backend.routes.music.similar_artist_worker.cached_resolution")
-    @patch("backend.routes.music.lastfm.get_public")
+    @patch("backend.services.artist_discovery.lastfm.get_public")
     @patch(
-        "backend.routes.music.get_lastfm_api_key",
+        "backend.services.artist_discovery.get_lastfm_api_key",
         return_value="shared-lastfm-key",
     )
     def test_pending_raw_slice_keeps_stable_offset_and_rank(
@@ -176,9 +176,9 @@ class SimilarArtistProviderTests(DatabaseTestCase):
     second_id = "33333333-3333-3333-3333-333333333333"
 
     @patch("backend.routes.music.deezer_artist.related_artists")
-    @patch("backend.routes.music.listenbrainz.similar_artists")
-    @patch("backend.routes.music.lastfm.get_public")
-    @patch("backend.routes.music.get_lastfm_api_key", return_value="shared-lastfm-key")
+    @patch("backend.services.artist_discovery.listenbrainz.similar_artists")
+    @patch("backend.services.artist_discovery.lastfm.get_public")
+    @patch("backend.services.artist_discovery.get_lastfm_api_key", return_value="shared-lastfm-key")
     def test_lastfm_forbidden_falls_back_to_listenbrainz_and_pins_pagination(
         self, get_key, lastfm_get, listenbrainz_similar, deezer_related,
     ):
@@ -210,7 +210,7 @@ class SimilarArtistProviderTests(DatabaseTestCase):
     @patch("backend.services.deezer_artist.musicbrainz.lookup_urls")
     @patch("backend.services.deezer_artist.deezer.related_artists")
     @patch("backend.services.deezer_artist.select", return_value={"deezer_artist_id": 42})
-    @patch("backend.routes.music.listenbrainz.similar_artists", return_value=[])
+    @patch("backend.services.artist_discovery.listenbrainz.similar_artists", return_value=[])
     def test_deezer_fallback_resolves_exact_links_in_one_batch_and_caches_them(
         self, listenbrainz_similar, select, deezer_related, lookup_urls,
     ):

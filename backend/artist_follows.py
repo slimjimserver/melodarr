@@ -4,7 +4,7 @@ import time
 from datetime import datetime, timedelta, timezone
 
 from .search.identity import normalize_text
-from .storage import db
+from .storage import _wake_recommendations, db
 
 FEED_DAYS = 90
 ALERT_GRACE_DAYS = 7
@@ -87,6 +87,7 @@ def follow_artist(user_id, mbid, name):
         _insert_follow(connection, user_id, mbid, name, time.time(), automatic=False)
     from .workers.followed_releases import wake_requested
     wake_requested.set()
+    _wake_recommendations()
     return True
 
 
@@ -131,6 +132,7 @@ def follow_plex_artists(user_id, candidates, now):
     if added:
         from .workers.followed_releases import wake_requested
         wake_requested.set()
+        _wake_recommendations()
     return added
 
 
@@ -142,9 +144,22 @@ def unfollow_artist(user_id, mbid):
             "INSERT OR IGNORE INTO artist_auto_follow_exclusions (user_id, artist_mbid) "
             "SELECT id, ? FROM users WHERE id = ?", (mbid, user_id),
         )
-        return bool(connection.execute(
+        removed = bool(connection.execute(
             "DELETE FROM artist_follows WHERE user_id = ? AND artist_mbid = ?", (user_id, mbid),
         ).rowcount)
+    if removed:
+        _wake_recommendations()
+    return removed
+
+
+def recommendation_artists(user_id):
+    """Snapshot every follow, independent of the paginated Following view."""
+    with db() as connection:
+        return dict(connection.execute("""
+            SELECT a.mbid, a.name FROM artist_follows f
+            JOIN followed_artists_catalog a ON a.mbid = f.artist_mbid
+            WHERE f.user_id = ? ORDER BY a.mbid
+        """, (user_id,)))
 
 
 def _register_search(connection, query):

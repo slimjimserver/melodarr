@@ -1,17 +1,11 @@
 """Discovery, recommendations, charts, and search routes."""
 
-import json
 import logging
 
 import requests
 from flask import Blueprint, jsonify, request
 
-from .. import (
-    discover_home,
-    recommendation_activity,
-    recommendation_feed,
-    recommendation_preferences,
-)
+from .. import discover_home, recommendation_feed
 from .. import recommendations as recommendation_engine
 from ..media_urls import artist_cover_art, release_group_cover_art
 from ..responses import api_error, request_json_object
@@ -19,7 +13,7 @@ from ..search import planning, service
 from ..search.identity import normalize_text
 from ..security import current_user, login_or_api_key_required, login_required
 from ..services import animethemes, charts, lastfm
-from ..storage import get_lastfm_api_key, get_recommendation_cache
+from ..storage import get_lastfm_api_key
 from ..workers import recommendations as recommendation_worker
 from ._safe_errors import public_exception_message
 
@@ -27,12 +21,6 @@ blueprint = Blueprint("discovery", __name__)
 logger = logging.getLogger(__name__)
 
 _MAX_ALBUM_SEARCH_CHARACTERS = 200
-_TASTE_VALIDATION_MESSAGES = (
-    "Choose familiar, balanced, or discovery recommendations.",
-    "Choose up to five favorite artists.",
-    "Choose an artist from the search results.",
-    "Choose up to five different artists from the search results.",
-)
 _ANIME_SEARCH_VALIDATION_MESSAGES = (
     "Anime search query must be text.",
     "Enter at least two characters.",
@@ -215,127 +203,27 @@ def lastfm_tag_albums():
 
 
 def _personal_snapshot(user_id):
-    row = get_recommendation_cache(user_id)
-    preferences = recommendation_preferences.preferences_for(user_id)
-    payload = json.loads(row["value"]) if row else {}
-    # A worker may finish an older build after a taste setting was saved. Never
-    # display that build as if it reflects the user's new inputs.
-    pending = row is None or payload.get("tasteRevision", 0) != preferences["revision"]
-    if pending:
-        payload = {"feedVersion": recommendation_feed.FEED_VERSION, "candidates": [], "sections": []}
-    outdated = payload.get("feedVersion") != recommendation_feed.FEED_VERSION
-    if (pending or outdated) and not recommendation_worker.running.is_set():
+    payload = recommendation_feed.personal_snapshot(user_id)
+    if payload["pending"] and not recommendation_worker.running.is_set():
         recommendation_worker.request_refresh()
-    return row, preferences, payload, pending
+    return payload
 
 
 @blueprint.get("/api/discover")
 @login_required
 def cached_discover():
     user_id = current_user()["id"]
-    row, preferences, payload, pending = _personal_snapshot(user_id)
-    payload = charts.with_cached_charts(payload)
-    payload = recommendation_feed.current_feed(user_id, payload)
-    return jsonify({**payload, "pending": pending, "tastePreferences": preferences,
-                    "refreshedAt": row["refreshed_at"] if row else 0})
+    payload = charts.with_cached_charts(_personal_snapshot(user_id))
+    return jsonify(recommendation_feed.current_feed(user_id, payload))
 
 
 @blueprint.get("/api/discover/charts")
 @login_required
 def cached_discover_charts():
     user_id = current_user()["id"]
-    _, _, payload, _ = _personal_snapshot(user_id)
-    result = recommendation_feed.current_feed(user_id, charts.with_cached_charts(payload))
+    result = recommendation_feed.current_feed(user_id, charts.with_cached_charts(_personal_snapshot(user_id)))
     return jsonify({key: result[key] for key in
                     ("popularChart", "popularCharts", "popularAlbums", "popularAlbumsByCountry")})
-
-
-@blueprint.get("/api/discover/preferences")
-@login_required
-def discover_preferences():
-    return jsonify(recommendation_preferences.preferences_for(current_user()["id"]))
-
-
-@blueprint.post("/api/discover/preferences")
-@login_required
-def save_discover_preferences():
-    try:
-        result = recommendation_preferences.save_preferences(current_user()["id"], request.get_json(silent=True))
-        return jsonify({**result, "message": "Taste preferences saved. Your picks are being refreshed."})
-    except ValueError as exc:
-        return api_error(public_exception_message(
-            exc, _TASTE_VALIDATION_MESSAGES, "Could not save taste preferences.",
-            context="Discovery taste preferences",
-        ))
-
-
-@blueprint.post("/api/discover/request-influence")
-@login_required
-def request_influence():
-    body = request.get_json(silent=True)
-    if not isinstance(body, dict):
-        return api_error("A request preference is required.")
-    try:
-        found = recommendation_preferences.set_request_influence(
-            current_user()["id"], body.get("requestId"), body.get("useForRecommendations"))
-    except ValueError as exc:
-        return api_error(public_exception_message(
-            exc,
-            ("A request ID and a boolean recommendation preference are required.",),
-            "Could not save request preference.",
-            context="Discovery request preference",
-        ))
-    if not found:
-        return api_error("Request not found.", 404)
-    return jsonify({"message": "Request preference saved. Your picks are being refreshed."})
-
-
-@blueprint.post("/api/discover/refresh")
-@login_required
-def refresh_discover():
-    recommendation_worker.request_refresh()
-    return jsonify({"message": "Refreshing your picks. New suggestions will appear when ready."}), 202
-
-
-@blueprint.post("/api/discover/activity")
-@login_required
-def discover_activity():
-    body = request.get_json(silent=True)
-    events = body.get("events") if isinstance(body, dict) else None
-    if not isinstance(events, list) or not 1 <= len(events) <= 24:
-        return api_error("Send between 1 and 24 recommendation events.")
-    user_id = current_user()["id"]
-    row = get_recommendation_cache(user_id)
-    payload = charts.with_cached_charts(json.loads(row["value"]) if row else {})
-    candidates = {(item["kind"], item["id"]): item for item in [
-        *payload.get("candidates", []), *payload.get("popularCandidates", []),
-    ]}
-    resolved = []
-    for event in events:
-        if not isinstance(event, dict):
-            return api_error("Invalid recommendation event.")
-        action, kind, mbid = event.get("action"), event.get("kind"), event.get("id")
-        if (not isinstance(action, str) or action not in {"impression", "open", "listen", "dismiss", "more", "undo"}
-                or not isinstance(kind, str) or kind not in {"artist", "release-group"}
-                or not isinstance(mbid, str) or not 1 <= len(mbid) <= 100):
-            return api_error("Invalid recommendation event.")
-        item = candidates.get((kind, mbid))
-        if item is None and action == "undo":
-            item = recommendation_activity.prior_item(user_id, kind, mbid)
-        if item is None:
-            return api_error("This suggestion has expired. Refresh your recommendations.", 409)
-        resolved.append((item, action))
-    for item, action in resolved:
-        recommendation_activity.record_activity(user_id, item, action)
-    if any(action in {"dismiss", "more", "undo"} for _, action in resolved):
-        recommendation_worker.request_refresh()
-    return jsonify({"ok": True})
-
-
-@blueprint.get("/api/discover/metrics")
-@login_required
-def discover_metrics():
-    return jsonify(recommendation_activity.metrics_for(current_user()["id"]))
 
 
 @blueprint.get("/api/search")
