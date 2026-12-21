@@ -6,31 +6,21 @@ from threading import Event, Lock
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..services import plex_history
-    from ..storage import (
-        db,
-        get_service,
-        insert_plex_listens,
-        plex_listen_stats,
-        prune_plex_listens,
-    )
-    from . import recommendations as recommendation_worker
-else:  # Support the existing `python backend/worker.py` entry point.
-    from services import plex_history
-    from storage import (
-        db,
-        get_service,
-        insert_plex_listens,
-        plex_listen_stats,
-        prune_plex_listens,
-    )
-    from workers import recommendations as recommendation_worker
-
+from ..plex_auto_follow import sync_auto_follows
+from ..services import plex_history
+from ..storage import (
+    db,
+    get_service,
+    insert_plex_listens,
+    plex_listen_stats,
+    prune_plex_listens,
+)
+from . import recommendations as recommendation_worker
 
 logger = logging.getLogger(__name__)
 HISTORY_RETENTION = 365 * 24 * 60 * 60
 SYNC_INTERVAL = 24 * 60 * 60
+RETRY_INTERVAL = 15 * 60
 CURSOR_OVERLAP = 60 * 60
 
 wake_requested = Event()
@@ -54,6 +44,7 @@ job_state = {
     "fetched": 0,
     "mapped": 0,
     "inserted": 0,
+    "autoFollowed": 0,
     "pruned": 0,
     "stored": 0,
     "users": 0,
@@ -208,11 +199,15 @@ def synchronize(config, *, full=False, now=None):
     inserted = insert_plex_listens(listens) if listens else 0
     pruned = prune_plex_listens(retention_cutoff)
     stats = plex_listen_stats(server_id=server_id)
+    # Use the whole rolling window, including already imported plays, so an
+    # upgrade or newly resolved artist needn't wait for another listen.
+    auto_followed = sync_auto_follows(config, server_id, account_users.values(), now)
     return {
         **diagnostics,
         "fetched": fetched,
         "mapped": mapped,
         "inserted": inserted,
+        "autoFollowed": auto_followed,
         "pruned": pruned,
         "stored": stats.get("count", 0),
         "users": stats.get("users", 0),
@@ -222,7 +217,6 @@ def synchronize(config, *, full=False, now=None):
 
 
 def _run_sync(*, full=False):
-    config = get_service("plex")
     job_state.update(
         running=True,
         lastError=None,
@@ -237,10 +231,12 @@ def _run_sync(*, full=False):
         fetched=0,
         mapped=0,
         inserted=0,
+        autoFollowed=0,
         pruned=0,
     )
     succeeded = False
     try:
+        config = get_service("plex")
         if not config:
             return
         result = synchronize(config, full=full)
@@ -248,18 +244,18 @@ def _run_sync(*, full=False):
         succeeded = True
         if result["inserted"] or result["pruned"]:
             recommendation_worker.request_refresh()
-    except (ValueError, requests.RequestException) as exc:
-        job_state["lastError"] = str(exc)
-        logger.warning("Plex listening-history synchronization failed: %s", exc)
+    except (OSError, RuntimeError, ValueError, requests.RequestException) as exc:
+        job_state["lastError"] = type(exc).__name__
+        logger.warning("Plex listening-history synchronization failed (%s)", type(exc).__name__)
     except Exception as exc:
-        job_state["lastError"] = str(exc)
+        job_state["lastError"] = type(exc).__name__
         logger.exception("Plex listening-history synchronization failed")
     finally:
         completed_at = time.time()
         job_state.update(
             running=False,
             lastCompletedAt=completed_at,
-            nextExecutionAt=completed_at + SYNC_INTERVAL,
+            nextExecutionAt=completed_at + (RETRY_INTERVAL if job_state["lastError"] else SYNC_INTERVAL),
         )
         if succeeded:
             job_state["lastSuccessfulAt"] = completed_at
@@ -269,18 +265,22 @@ def run(initial_delay=0):
     """Run after its startup offset, then service daily and manual requests."""
     global sync_requested, full_sync_requested
     startup_sync_pending = True
+    retry_full = False
     job_state["nextExecutionAt"] = time.time() + initial_delay
     while True:
         now = time.time()
         with request_lock:
             requested = sync_requested
-            full = full_sync_requested
+            full = full_sync_requested or retry_full
             sync_requested = False
             full_sync_requested = False
         due = now >= (job_state["nextExecutionAt"] or now)
         if requested or due:
             try:
                 _run_sync(full=full)
+                # A newly linked account needs its entire window even if
+                # another account already advanced the shared server cursor.
+                retry_full = full and job_state["lastError"] is not None
             finally:
                 if startup_sync_pending:
                     # Coalesce this with any refresh requested for imported rows.

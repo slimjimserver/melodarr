@@ -275,7 +275,7 @@ export async function runJourney(
       requestControl = page.locator(
         "#detail-results .detail-actions button.detail-availability-action",
       );
-      await assert(requestControl).toHaveText("Request release group");
+      await assert(requestControl).toHaveText(/^Request (album|release group)$/);
     }
     await ready(requestControl);
     await markUsable(page, "requestControlUsable");

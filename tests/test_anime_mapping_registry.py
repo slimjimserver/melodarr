@@ -1,9 +1,8 @@
 """Durability and invariants for curated AnimeThemes song mappings."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:  # Support direct execution: python tests/test_anime_mapping_registry.py
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import os
 import sqlite3
@@ -14,7 +13,6 @@ from unittest.mock import patch
 from backend import storage
 from backend.services import anime_mapping_registry as registry
 from backend.services import anime_theme_links
-
 
 SHAYOU_GROUP = "6259b4f8-39b2-4b46-98e0-5dd433630abc"
 ALTERNATE_GROUP = "11111111-2222-4333-8444-555555555555"
@@ -390,6 +388,7 @@ class AnimeMappingRegistryTests(unittest.TestCase):
 
     def test_init_db_migrates_v1_registry_rows_and_rejection_constraint(self):
         with storage.db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("DROP TABLE anime_song_mapping_targets")
             connection.execute("DROP TABLE anime_song_mappings")
             connection.execute("""

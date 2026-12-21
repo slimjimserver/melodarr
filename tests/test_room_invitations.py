@@ -1,13 +1,14 @@
 """Room bootstrap secrets, short-code reuse and migration boundaries."""
 
 # isort: skip_file
-from ._test_environment import TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
 from .test_rooms import RoomTestCase
 
 import json
 import logging
 import runpy
 import sqlite3
+from contextlib import closing
 from hashlib import sha256
 from pathlib import Path
 from unittest.mock import patch
@@ -323,7 +324,7 @@ class RoomCodeMigrationTests(RoomTestCase):
                     raise sqlite3.OperationalError("simulated migration interruption")
                 return super().execute(sql, *args)
 
-        with sqlite3.connect(":memory:", factory=FailingConnection) as connection:
+        with closing(sqlite3.connect(":memory:", factory=FailingConnection)) as connection:
             connection.execute("PRAGMA foreign_keys=ON")
             connection.execute(
                 "CREATE TABLE rooms(id TEXT PRIMARY KEY,code TEXT NOT NULL UNIQUE,status TEXT)"
@@ -359,7 +360,7 @@ class RoomCodeMigrationTests(RoomTestCase):
         with storage.db() as connection:
             # Recreate the old parent definition in an isolated copy, never the
             # application's DB: simulate the real pre-upgrade global constraint.
-            legacy = sqlite3.connect(":memory:")
+            legacy = self.enterContext(closing(sqlite3.connect(":memory:")))
             connection.backup(legacy)
         legacy.execute("DROP INDEX rooms_active_code")
         legacy.execute("PRAGMA foreign_keys=OFF")
@@ -398,7 +399,6 @@ class RoomCodeMigrationTests(RoomTestCase):
                 "SELECT sql FROM sqlite_master WHERE name='rooms_active_code'"
             ).fetchone()[0],
         )
-        legacy.close()
 
     def test_http_logs_redact_invite_and_production_logs_exclude_queries(self):
         token = "secret-invite"

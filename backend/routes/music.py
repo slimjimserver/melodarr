@@ -8,64 +8,38 @@ from uuid import UUID
 import requests
 from flask import Blueprint, current_app, jsonify, request
 
-if __package__ == "backend.routes":
-    from .. import detail_cache, track_search_index
-    from ..media_urls import (
-        artist_cover_art,
-        artist_large_cover_art,
-        release_group_cover_art,
-    )
-    from ..responses import api_error
-    from ..security import api_key_authenticated, current_user, login_or_api_key_required, login_required
-    from ..services import (
-        anime_artist_links,
-        anime_theme_links,
-        deezer_artist,
-        lastfm,
-        lidarr,
-        musicbrainz,
-        plex,
-        recording_acquisition,
-        recording_requests,
-    )
-    from ..storage import (
-        get_lastfm_api_key,
-        get_service,
-        pending_lidarr_search_mbids,
-    )
-    from ..workers import artist_metadata as artist_metadata_worker
-    from ..workers import similar_artists as similar_artist_worker
-    from ..workers import artist_summary as artist_summary_worker
-else:
-    import detail_cache
-    import track_search_index
-    from media_urls import (
-        artist_cover_art,
-        artist_large_cover_art,
-        release_group_cover_art,
-    )
-    from responses import api_error
-    from security import api_key_authenticated, current_user, login_or_api_key_required, login_required
-    from services import (
-        anime_artist_links,
-        anime_theme_links,
-        deezer_artist,
-        lastfm,
-        lidarr,
-        musicbrainz,
-        plex,
-        recording_acquisition,
-        recording_requests,
-    )
-    from storage import (
-        get_lastfm_api_key,
-        get_service,
-        pending_lidarr_search_mbids,
-    )
-    from workers import artist_metadata as artist_metadata_worker
-    from workers import similar_artists as similar_artist_worker
-    from workers import artist_summary as artist_summary_worker
-
+from .. import artist_follows, detail_cache, track_search_index
+from ..media_urls import (
+    artist_cover_art,
+    artist_large_cover_art,
+    release_group_cover_art,
+)
+from ..responses import api_error
+from ..search.identity import valid_mbid
+from ..security import (
+    api_key_authenticated,
+    current_user,
+    login_or_api_key_required,
+    login_required,
+)
+from ..services import (
+    anime_artist_links,
+    anime_theme_links,
+    artist_discovery,
+    deezer_artist,
+    lidarr,
+    musicbrainz,
+    plex,
+    recording_acquisition,
+    recording_requests,
+)
+from ..storage import (
+    get_service,
+    pending_lidarr_search_mbids,
+)
+from ..workers import artist_metadata as artist_metadata_worker
+from ..workers import artist_summary as artist_summary_worker
+from ..workers import similar_artists as similar_artist_worker
 
 blueprint = Blueprint("music", __name__)
 RELEASE_TRACK_INCLUDES = musicbrainz.RELEASE_TRACK_INCLUDES
@@ -167,43 +141,7 @@ def _download_snapshot():
         return {}
 
 
-SIMILAR_ARTIST_CANDIDATE_LIMIT = 50
 SIMILAR_ARTIST_PAGE_LIMIT = 12
-
-
-def _similar_artist_candidates(items, current_artist_id):
-    """Normalize and deduplicate the shared Last.fm candidate set."""
-    candidates = []
-    seen_ids = {current_artist_id.casefold()}
-    seen_names = set()
-    for item in items:
-        name = " ".join(str(item.get("name") or "").strip().split())
-        normalized_name = name.casefold()
-        if not name or normalized_name in seen_names:
-            continue
-        try:
-            artist_id = str(UUID(str(item.get("mbid") or "")))
-        except (TypeError, ValueError, AttributeError):
-            artist_id = ""
-        normalized_id = artist_id.casefold()
-        if normalized_id and normalized_id in seen_ids:
-            continue
-        seen_names.add(normalized_name)
-        if normalized_id:
-            seen_ids.add(normalized_id)
-        try:
-            match = max(0.0, min(1.0, float(item.get("match") or 0)))
-        except (TypeError, ValueError):
-            match = 0.0
-        candidates.append(
-            {
-                "id": artist_id,
-                "name": name,
-                "url": str(item.get("url") or "").strip()[:500],
-                "match": round(match, 4),
-            }
-        )
-    return candidates
 
 
 def _similar_artist_payload(
@@ -212,6 +150,7 @@ def _similar_artist_payload(
     offset,
     end,
     available_artist_ids,
+    provider,
 ):
     """Resolve one stable raw slice and deduplicate identities across pages."""
     artists = []
@@ -247,7 +186,7 @@ def _similar_artist_payload(
                 "match": match,
                 "coverArt": artist_cover_art(artist_id),
                 "availableInLidarr": normalized_id in available_artist_ids,
-                "recommendationSource": "Similar on Last.fm",
+                "recommendationSource": f"Similar on {artist_discovery.SIMILAR_ARTIST_PROVIDERS[provider]}",
             }
         )
     return artists, pending
@@ -256,25 +195,14 @@ def _similar_artist_payload(
 @blueprint.get("/api/music/artist/<mbid>/similar")
 @login_required
 def artist_similar(mbid):
-    """Return cached Last.fm neighbors without delaying artist detail."""
+    """Return similar artists from the first available provider."""
     try:
         artist_id = str(UUID(mbid))
     except ValueError:
         return api_error("Invalid MusicBrainz artist ID.")
-    api_key = get_lastfm_api_key()
-    if not api_key:
-        return jsonify(
-            {
-                "artists": [],
-                "configured": False,
-                "offset": 0,
-                "limit": SIMILAR_ARTIST_PAGE_LIMIT,
-                "total": 0,
-                "nextOffset": None,
-                "hasMore": False,
-                "pending": 0,
-            }
-        )
+    requested_provider = request.args.get("provider") or None
+    if requested_provider and requested_provider not in artist_discovery.SIMILAR_ARTIST_PROVIDERS:
+        return api_error("Unknown similar-artist provider.")
     offset = max(0, request.args.get("offset", 0, type=int) or 0)
     page_limit = max(
         1,
@@ -285,25 +213,15 @@ def artist_similar(mbid):
         ),
     )
     try:
-        items = (
-            lastfm.get_public(
-                "artist.getsimilar",
-                api_key,
-                mbid=artist_id,
-                limit=SIMILAR_ARTIST_CANDIDATE_LIMIT,
-                autocorrect=1,
-            )
-            .get("similarartists", {})
-            .get("artist", [])
-        )
-        candidates = _similar_artist_candidates(items, artist_id)
-    except (ValueError, requests.RequestException, TypeError, AttributeError):
-        return api_error("Last.fm could not load similar artists.", 502)
+        provider, candidates = artist_discovery.similar_artists(artist_id, requested_provider)
+    except requests.RequestException:
+        return api_error("Similar artists could not be loaded. Try again shortly.", 502)
     unresolved = [item for item in candidates if not item["id"]]
-    try:
-        similar_artist_worker.request_resolutions(unresolved)
-    except sqlite3.Error:
-        pass
+    if unresolved:
+        try:
+            similar_artist_worker.request_resolutions(unresolved)
+        except sqlite3.Error:
+            pass
     try:
         available_artist_ids = {
             str(value).casefold() for value in lidarr.cached_artist_availability()
@@ -317,6 +235,7 @@ def artist_similar(mbid):
         offset,
         end,
         available_artist_ids,
+        provider,
     )
     has_more = end < len(candidates)
     next_offset = end if has_more and not pending else None
@@ -324,6 +243,7 @@ def artist_similar(mbid):
         {
             "artists": artists,
             "configured": True,
+            "provider": provider,
             "offset": offset,
             "limit": page_limit,
             "total": len(candidates),
@@ -334,6 +254,26 @@ def artist_similar(mbid):
     )
     response.headers["Cache-Control"] = "no-store" if pending else "private, max-age=60"
     return response
+
+
+def _deezer_album_fan_counts(artist_id):
+    return artist_discovery.album_fan_counts(artist_id, track_search_index.artist_discography_albums(artist_id))
+
+
+@blueprint.get("/api/music/artist/<mbid>/release-popularity")
+@login_required
+def artist_release_popularity(mbid):
+    """Load Deezer album fan counts on demand for discography sorting."""
+    try:
+        artist_id = str(UUID(mbid))
+    except ValueError:
+        return api_error("Invalid MusicBrainz artist ID.")
+    if musicbrainz.is_library_only_artist(artist_id):
+        return jsonify({"fanCounts": {}})
+    try:
+        return jsonify({"fanCounts": _deezer_album_fan_counts(artist_id)})
+    except (requests.RequestException, ValueError, sqlite3.Error):
+        return api_error("Deezer album rankings are unavailable.", 502)
 
 
 @blueprint.get("/api/music/artist/<mbid>/availability")
@@ -367,13 +307,12 @@ def _requested_release_group_ids():
     ))[:50]
 
 
-def _release_group_availability(release_group_ids, *, include_plex_releases=False):
+def _release_group_availability(release_group_ids, *, include_plex_releases=False, lidarr_groups=None):
     plex_groups = (
         _plex_release_group_inventory() if release_group_ids else {}
     )
-    lidarr_groups = (
-        lidarr.cached_library_availability() if release_group_ids else {}
-    )
+    if lidarr_groups is None:
+        lidarr_groups = lidarr.cached_library_availability() if release_group_ids else {}
     downloads = _download_snapshot() if release_group_ids else {}
     pending = pending_lidarr_search_mbids(release_group_ids)
     result = {}
@@ -401,15 +340,54 @@ def _release_group_availability(release_group_ids, *, include_plex_releases=Fals
     return result
 
 
+def _followed_availability(state, album, requested):
+    if state["availableInPlex"] or state["fullyAvailableInLidarr"]:
+        return "available"
+    if state["requestStatus"] in ("downloading", "queued"):
+        return state["requestStatus"]
+    if album.get("trackFileCount"):
+        return "partial"
+    if requested or album.get("monitored"):
+        return "requested"
+    return "missing"
+
+
+def followed_release_availability(mbids):
+    """Use the same card state for the initial feed and incremental updates."""
+    if not mbids:
+        return {}
+    albums = lidarr.cached_library_availability()
+    states = _release_group_availability(mbids, include_plex_releases=True, lidarr_groups=albums)
+    # Ordinary polling of active downloads needs no request-history lookup.
+    # The detail lifecycle uses "requested" as a fallback even for missing
+    # albums, so check for evidence only when that fallback is returned.
+    requested = artist_follows.requested_release_ids([
+        mbid for mbid, state in states.items() if state["requestStatus"] == "requested"
+    ])
+    for mbid, state in states.items():
+        availability = _followed_availability(state, albums.get(mbid) or {}, mbid in requested)
+        if state["requestStatus"] == "requested" and mbid not in requested and availability != "requested":
+            state["requestStatus"] = None
+        copy = next((release for release in state["plexReleases"] if release.get("url")), {})
+        state.update(
+            availability=availability,
+            plexUrl=copy.get("url") or "",
+            plexampUrl=copy.get("plexampUrl") or "",
+        )
+    return states
+
+
 @blueprint.get("/api/music/release-groups/availability")
 @login_required
 def release_groups_availability():
-    """Return cached live status for release cards on an anime page."""
-    return _availability_response({
-        "releaseGroups": _release_group_availability(
-            _requested_release_group_ids(), include_plex_releases=True,
-        ),
-    })
+    """Return live cached status without reloading release metadata."""
+    ids = _requested_release_group_ids()
+    if request.args.get("followed") == "1":
+        eligible = artist_follows.feed_release_ids(current_user()["id"], ids)
+        states = followed_release_availability(eligible)
+    else:
+        states = _release_group_availability(ids, include_plex_releases=True)
+    return _availability_response({"releaseGroups": states})
 
 
 @blueprint.get("/api/music/artist/<mbid>/tracks")
@@ -550,7 +528,7 @@ def recording_request_status(mbid):
 @blueprint.post("/api/music/recording/<mbid>/request")
 @login_required
 def request_recording(mbid):
-    return _recording_request_response(mbid, initiate=True)
+    return _recording_request_response(mbid, initiate=True, include_album_link=True)
 
 
 @blueprint.get("/api/v1/music/recordings/<mbid>/request")
@@ -565,7 +543,7 @@ def machine_request_recording(mbid):
     return _recording_request_response(mbid, initiate=True, automation=api_key_authenticated())
 
 
-def _recording_request_response(mbid, *, initiate, automation=False):
+def _recording_request_response(mbid, *, initiate, automation=False, include_album_link=False):
     try:
         recording_id = str(UUID(mbid))
     except ValueError:
@@ -578,6 +556,10 @@ def _recording_request_response(mbid, *, initiate, automation=False):
                 payload, status_code = recording_requests.request_for_automation(recording_id)
             else:
                 payload, status_code = recording_requests.request_for_user(recording_id, current_user())
+                if include_album_link and payload.get("available") and payload.get("tracks"):
+                    link = plex.album_link(_plex_index(), tracks=payload["tracks"])
+                    if link:
+                        payload["plex"] = link
         else:
             payload, status_code = recording_requests.status(recording_id), 200
     except TimeoutError:
@@ -1062,6 +1044,20 @@ def artist_revalidation_status(mbid):
     return response
 
 
+def _release_group_artist_credits(data):
+    """Keep the credited spelling and ID together, in MusicBrainz order."""
+    credits = []
+    for credit in data.get("artist-credit") or []:
+        if not isinstance(credit, dict):
+            continue
+        artist = credit.get("artist") or {}
+        name = (credit.get("name") or artist.get("name") or "").strip()
+        if name:
+            mbid = artist.get("id")
+            credits.append({"name": name, "id": mbid if valid_mbid(mbid) else ""})
+    return credits
+
+
 def _release_group_detail_payload(mbid, priority, *, cache_only=False):
     data = musicbrainz.get(
         f"/release-group/{quote(mbid)}",
@@ -1118,13 +1114,14 @@ def _release_group_detail_payload(mbid, priority, *, cache_only=False):
     ]
     releases.sort(key=lambda release: release["date"] or "9999")
     spotify = _spotify_relation_url(data.get("relations", []))
-    artist_credit = data.get("artist-credit", [])
-    primary_artist = artist_credit[0].get("artist", {}) if artist_credit else {}
+    artist_credits = _release_group_artist_credits(data)
     return {
         "id": data["id"], "title": data.get("title"),
         "romanizedTitle": musicbrainz.romanized_release_group_title(data),
-        "artist": " · ".join(credit.get("name", "") for credit in artist_credit),
-        "artistId": primary_artist.get("id", ""), "date": data.get("first-release-date", ""),
+        "artist": " · ".join(credit["name"] for credit in artist_credits),
+        "artistId": artist_credits[0]["id"] if artist_credits else "",
+        "artistCredits": artist_credits,
+        "date": data.get("first-release-date", ""),
         "type": data.get("primary-type", "Album"), "spotify": spotify,
         "coverArt": release_group_cover_art(data["id"]),
         "coverArtLarge": musicbrainz.cover_art_url(data["id"], size=500),
@@ -1168,6 +1165,8 @@ def _lidarr_release_group_detail_payload(mbid):
         mbid.casefold() in pending_lidarr_search_mbids([mbid]),
     )
     artist = album.get("artist") or {}
+    artist_name = artist.get("artistName") or ""
+    artist_id = artist.get("foreignArtistId") or ""
     plex_releases = _plex_release_group_inventory().get(mbid, [])
     owned_release_ids = {
         item.get("musicbrainzReleaseId") for item in plex_releases
@@ -1200,12 +1199,16 @@ def _lidarr_release_group_detail_payload(mbid):
             "title": album.get("title"),
         }),
         "artist": (
-            artist.get("artistName")
+            artist_name
             or album.get("artistTitle")
             or album.get("artistName")
             or ""
         ),
-        "artistId": artist.get("foreignArtistId") or "",
+        "artistId": artist_id,
+        # Album-level display text isn't a verified name/ID pair.
+        "artistCredits": [{
+            "name": artist_name, "id": artist_id if valid_mbid(artist_id) else "",
+        }] if artist_name else [],
         "date": str(album.get("releaseDate") or "")[:10],
         "type": album.get("albumType") or "Album",
         "spotify": "",

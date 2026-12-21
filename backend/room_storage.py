@@ -10,6 +10,23 @@ def prepare_code_migration(connection):
     original target. Foreign keys are disabled only for this atomic rebuild,
     checked before commit, and restored even when the migration fails.
     """
+    if connection.in_transaction:
+        raise RuntimeError("Room code migration must precede the startup transaction.")
+    connection.execute("PRAGMA foreign_keys=OFF")
+    try:
+        connection.execute("BEGIN IMMEDIATE")
+        # Inspect the schema only after obtaining the lock. A second process
+        # starting concurrently must see the first process's rebuilt parent.
+        _rebuild_legacy_codes(connection)
+        connection.commit()
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        connection.execute("PRAGMA foreign_keys=ON")
+
+
+def _rebuild_legacy_codes(connection):
     schema = connection.execute(
         "SELECT sql FROM sqlite_master WHERE type='table' AND name='rooms'"
     ).fetchone()
@@ -17,8 +34,6 @@ def prepare_code_migration(connection):
         r"code\s+TEXT\s+NOT\s+NULL\s+UNIQUE", schema[0], re.IGNORECASE
     ):
         return
-    if connection.in_transaction:
-        raise RuntimeError("Room code migration must precede the startup transaction.")
     dependent_sql = [
         row[0]
         for row in connection.execute(
@@ -39,26 +54,20 @@ def prepare_code_migration(connection):
         count=1,
         flags=re.IGNORECASE,
     )
-    connection.execute("PRAGMA foreign_keys=OFF")
-    try:
-        connection.execute("BEGIN IMMEDIATE")
-        connection.execute(replacement)
-        connection.execute("INSERT INTO rooms_code_migration SELECT * FROM rooms")
-        connection.execute("DROP TABLE rooms")
-        connection.execute("ALTER TABLE rooms_code_migration RENAME TO rooms")
-        for statement in dependent_sql:
-            connection.execute(statement)
-        connection.execute(
-            "CREATE UNIQUE INDEX rooms_active_code ON rooms(code) WHERE status='active'"
-        )
-        if connection.execute("PRAGMA foreign_key_check").fetchone():
+    connection.execute(replacement)
+    connection.execute("INSERT INTO rooms_code_migration SELECT * FROM rooms")
+    connection.execute("DROP TABLE rooms")
+    connection.execute("ALTER TABLE rooms_code_migration RENAME TO rooms")
+    for statement in dependent_sql:
+        connection.execute(statement)
+    connection.execute(
+        "CREATE UNIQUE INDEX rooms_active_code ON rooms(code) WHERE status='active'"
+    )
+    # This transaction only rebuilds the Rooms parent. The baseline upgrade
+    # removes known unrelated orphans before checking the entire database.
+    for child, _, parent, _ in connection.execute("PRAGMA foreign_key_check"):
+        if child.lower() == "rooms" or parent.lower() == "rooms":
             raise RuntimeError("Room code migration failed its foreign key check.")
-        connection.commit()
-    except Exception:
-        connection.rollback()
-        raise
-    finally:
-        connection.execute("PRAGMA foreign_keys=ON")
 
 
 def migrate(connection):
@@ -88,7 +97,7 @@ def migrate(connection):
         """CREATE TABLE IF NOT EXISTS room_choices (
             id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
             recording_mbid TEXT NOT NULL, title TEXT NOT NULL, artist TEXT NOT NULL,
-            release_group_mbid TEXT, expires_at REAL NOT NULL)""",
+            release_group_mbid TEXT, expires_at REAL NOT NULL, plex_choice_rating_key TEXT)""",
         "CREATE INDEX IF NOT EXISTS room_choices_room ON room_choices(room_id,expires_at)",
         """CREATE TABLE IF NOT EXISTS room_entries (
             id TEXT PRIMARY KEY, room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
@@ -98,7 +107,8 @@ def migrate(connection):
             created_at REAL NOT NULL, state TEXT NOT NULL DEFAULT 'requested',
             playback TEXT NOT NULL DEFAULT 'upcoming' CHECK(playback IN ('upcoming','playing','played')),
             rating_key TEXT, queue_item_id TEXT, add_before TEXT,
-            removed INTEGER NOT NULL DEFAULT 0, error TEXT, deferred_until TEXT)""",
+            removed INTEGER NOT NULL DEFAULT 0, error TEXT, deferred_until TEXT,
+            plex_choice_rating_key TEXT)""",
         "CREATE INDEX IF NOT EXISTS room_entries_order ON room_entries(room_id,position)",
         """CREATE TABLE IF NOT EXISTS room_rate_limits (
             identity TEXT NOT NULL, action TEXT NOT NULL, window INTEGER NOT NULL,
@@ -168,3 +178,7 @@ def migrate(connection):
         entry_columns["recording_mbid"][3] or entry_columns["requester"][3]
     ):
         connection.execute("ALTER TABLE room_entries ADD COLUMN deferred_until TEXT")
+    for table in ("room_choices", "room_entries"):
+        columns = {row[1] for row in connection.execute(f"PRAGMA table_info({table})")}
+        if "plex_choice_rating_key" not in columns:
+            connection.execute(f"ALTER TABLE {table} ADD COLUMN plex_choice_rating_key TEXT")

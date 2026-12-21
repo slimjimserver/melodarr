@@ -18,7 +18,7 @@ capture_output = True
 
 
 def post_worker_init(worker):
-    """Start exactly one recommendation loop after the web worker is ready."""
+    """Start the background jobs in the process that owns the request queues."""
     from backend.worker import start_background_thread
 
     # Service loggers otherwise fall back to WARNING and drop timing records.

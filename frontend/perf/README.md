@@ -153,7 +153,7 @@ not mistaken for a bound search form. There are no waits for every artwork load.
 | `searchMs`               | first artist search input event → intended artist result clickable                                        |
 | `artistDetailMs`         | intended artist click event → detail title, discography and a release detail link usable                  |
 | `selectionMs`            | usable discography → target Request control usable, or target release detail click                        |
-| `releaseGroupMs`         | optional release detail click → Request release group usable                                              |
+| `releaseGroupMs`         | optional release detail click → Request album or Request release group usable                             |
 | `requestMs`              | target Request click event → target UI shows Requested, Queued, Available or Downloading after submission |
 | `totalJourneyMs`         | first search input event → UI confirms acceptance (enabled runs only)                                     |
 | `timeToRequestControlMs` | first search input event → target Request control usable (always)                                         |

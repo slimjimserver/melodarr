@@ -10,37 +10,21 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import track_search_index
-    from ..api_cache import cached_json_get, get_cache_document, set_cache_document
-    from ..cache_memo import invalidate_document, memoized_document
-    from ..config import (
-        LIDARR_DOWNLOAD_CACHE_TTL,
-        LIDARR_LIBRARY_CACHE_TTL,
-        LIDARR_METADATA_CACHE_TTL,
-        LIDARR_METADATA_URL,
-        LIDARR_OPTIONS_CACHE_TTL,
-        USER_AGENT,
-    )
-    from ..detail_cache import invalidate_all as invalidate_detail_payloads
-    from ..http_security import request_without_redirects
-    from ..storage import get_service
-else:  # Support the existing `python backend/app.py` entry point.
-    import track_search_index
-    from api_cache import cached_json_get, get_cache_document, set_cache_document
-    from cache_memo import invalidate_document, memoized_document
-    from config import (
-        LIDARR_DOWNLOAD_CACHE_TTL,
-        LIDARR_LIBRARY_CACHE_TTL,
-        LIDARR_METADATA_CACHE_TTL,
-        LIDARR_METADATA_URL,
-        LIDARR_OPTIONS_CACHE_TTL,
-        USER_AGENT,
-    )
-    from detail_cache import invalidate_all as invalidate_detail_payloads
-    from http_security import request_without_redirects
-    from storage import get_service
-
+from .. import track_search_index
+from ..api_cache import cached_json_get, get_cache_document, set_cache_document
+from ..cache_memo import invalidate_document, memoized_document
+from ..config import (
+    LIDARR_DOWNLOAD_CACHE_TTL,
+    LIDARR_LIBRARY_CACHE_TTL,
+    LIDARR_METADATA_CACHE_TTL,
+    LIDARR_METADATA_URL,
+    LIDARR_OPTIONS_CACHE_TTL,
+    USER_AGENT,
+)
+from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..health import timed_request
+from ..http_security import request_without_redirects
+from ..storage import get_service
 
 LIBRARY_INDEX_KEY = "lidarr-library-index"
 DOWNLOAD_SNAPSHOT_NAMESPACE = "lidarr-downloads"
@@ -96,7 +80,8 @@ def url(path, config=None):
 
 def _request(method, path, *, config=None, timeout=15, **kwargs):
     config = config or get_service("lidarr")
-    return request_without_redirects(
+    return timed_request(
+        "Lidarr", request_without_redirects,
         requests.request,
         method,
         url(path, config),
@@ -152,6 +137,11 @@ def add_album(album, config=None):
     return _request("POST", "/album", config=config, json=album, timeout=20)
 
 
+def album_by_id(album_id, config=None):
+    """Check whether a local Lidarr album ID is still present."""
+    return _request("GET", f"/album/{int(album_id)}", config=config, timeout=5)
+
+
 def monitor_albums(album_ids, monitored=True, config=None):
     """Set Lidarr's monitored state for one or more local album records."""
     return _request(
@@ -166,24 +156,28 @@ def albums_by_release_group(mbid, config=None):
     return _request("GET", "/album", config=config, params={"foreignAlbumId": mbid})
 
 
-def library_artists(config=None):
-    """Return every artist already tracked by Lidarr."""
-    response = _request("GET", "/artist", config=config, timeout=20)
+def _library_records(response):
+    """Accept complete list responses without treating provider errors as empty libraries."""
     response.raise_for_status()
     data = response.json()
-    if isinstance(data, list):
-        return data
-    return data.get("records", []) if isinstance(data, dict) else []
+    records = data.get("records") if isinstance(data, dict) else data
+    if not isinstance(records, list) or not all(isinstance(row, dict) for row in records):
+        raise ValueError("Invalid Lidarr library response.")
+    if isinstance(data, dict) and "totalRecords" in data:
+        total = data["totalRecords"]
+        if type(total) is not int or total != len(records):
+            raise ValueError("Incomplete Lidarr library response.")
+    return records
+
+
+def library_artists(config=None):
+    """Return every artist already tracked by Lidarr."""
+    return _library_records(_request("GET", "/artist", config=config, timeout=20))
 
 
 def library_albums(config=None):
     """Return every album already tracked by Lidarr."""
-    response = _request("GET", "/album", config=config, timeout=20)
-    response.raise_for_status()
-    data = response.json()
-    if isinstance(data, list):
-        return data
-    return data.get("records", []) if isinstance(data, dict) else []
+    return _library_records(_request("GET", "/album", config=config, timeout=20))
 
 
 def queue_records(config=None):
@@ -463,10 +457,7 @@ def scan_library_availability(config=None):
     invalidate_document(LIBRARY_INDEX_KEY)
     invalidate_detail_payloads()
     # This receives only a complete successful scan; absent records remain unknown.
-    try:
-        from ..notifications import observe_availability
-    except ImportError:
-        from notifications import observe_availability
+    from ..notifications import observe_availability
     observe_availability(albums)
     return payload
 
@@ -507,11 +498,7 @@ def albums_by_artist(artist_id, config=None):
         params={"artistId": artist_id},
         timeout=20,
     )
-    response.raise_for_status()
-    data = response.json()
-    if isinstance(data, list):
-        return data
-    return data.get("records", []) if isinstance(data, dict) else []
+    return _library_records(response)
 
 
 def start_command(values, config=None):

@@ -5,21 +5,12 @@ from contextlib import contextmanager
 from hashlib import sha256
 from threading import Lock
 
-if __package__ == "backend.services":
-    from ..api_cache import (
-        cached_json_get,
-        delete_cache_namespace,
-        delete_legacy_cache_namespace,
-    )
-    from ..config import LASTFM_CACHE_TTL, LASTFM_URL, USER_AGENT
-else:  # Support the existing `python backend/app.py` entry point.
-    from api_cache import (
-        cached_json_get,
-        delete_cache_namespace,
-        delete_legacy_cache_namespace,
-    )
-    from config import LASTFM_CACHE_TTL, LASTFM_URL, USER_AGENT
-
+from ..api_cache import (
+    cached_json_get,
+    delete_cache_namespace,
+    delete_legacy_cache_namespace,
+)
+from ..config import LASTFM_CACHE_TTL, LASTFM_URL, USER_AGENT
 
 LASTFM_PUBLIC_CACHE_NAMESPACE = "lastfm:public"
 _request_locks_lock = Lock()

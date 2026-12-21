@@ -4,8 +4,9 @@ Matrix A–V from the action-layer request is defined here before implementation
 All writes use the test database and all providers are blocked unless mocked.
 """
 
-from ._test_environment import TEST_ROOT  # noqa: F401
-from .test_backend import DatabaseTestCase, Response
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import sqlite3
@@ -18,9 +19,17 @@ from unittest.mock import patch
 import requests
 
 from backend import api_cache, cache_memo, storage, track_search_index
-from backend.services import lidarr, musicbrainz, plex, recording_acquisition, recording_requests, release_requests
-from backend.workers import lidarr_searches, plex as plex_worker
-
+from backend.services import (
+    lidarr,
+    musicbrainz,
+    plex,
+    recording_acquisition,
+    recording_requests,
+    release_requests,
+)
+from backend.workers import lidarr_searches
+from backend.workers import plex as plex_worker
+from tests.helpers import DatabaseTestCase, Response
 
 RECORDING = "a1111111-1111-4111-8111-111111111111"
 OTHER_RECORDING = "11111111-1111-4111-8111-111111111112"
@@ -114,6 +123,19 @@ class RecordingRequestTests(DatabaseTestCase):
             call.assert_not_called()
         for table in ("recording_acquisitions", "recording_acquisition_requesters", "pending_lidarr_searches", "request_history"):
             self.assertEqual(self.rows(table), [])
+
+    @patch("backend.services.plex.cached_library_index")
+    def test_request_that_finds_an_existing_copy_returns_its_album_link(self, index):
+        album = {"url": "https://app.plex.tv/desktop/#!/album", "plexampUrl": "https://listen.plex.tv/album/one"}
+        index.return_value = {"releaseGroupsByRatingKey": {"22": album}}
+        track_search_index.index_plex_library({"serverId": "server", "tracks": [{
+            "ratingKey": "1", "key": "/library/metadata/1", "albumRatingKey": "22",
+            "musicbrainzRecordingId": RECORDING, "librarySectionId": "1",
+        }]})
+        payload = self.post().get_json()
+        self.assertEqual(payload["status"], "ready")
+        self.assertEqual(payload["plex"], album)
+        self.add.assert_not_called()
 
     def test_b_new_request_persists_intent_and_requester(self):
         payload = self.intent()
@@ -465,6 +487,7 @@ class RecordingRequestTests(DatabaseTestCase):
         storage.record_request(self.user_id, "release-group", ALBUM, "Legacy Album")
         before = self.rows("request_history")
         with storage.db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("DROP TABLE recording_acquisition_requesters")
             connection.execute("DROP TABLE recording_acquisitions")
         storage.init_db()

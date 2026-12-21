@@ -6,18 +6,16 @@ import os
 import sqlite3
 import time
 from contextlib import contextmanager, nullcontext
+from functools import partial
 from hashlib import sha256
 from threading import Lock
 
 import requests
 
-if __package__:
-    from .config import API_CACHE_CLEANUP_INTERVAL, CACHE_DATABASE, DATABASE
-    from .http_security import request_without_redirects
-else:  # Support the existing `python backend/app.py` entry point.
-    from config import API_CACHE_CLEANUP_INTERVAL, CACHE_DATABASE, DATABASE
-    from http_security import request_without_redirects
-
+from .config import API_CACHE_CLEANUP_INTERVAL, CACHE_DATABASE, DATABASE
+from .health import timed_request
+from .http_security import request_without_redirects
+from .storage.migrations import checked_version
 
 logger = logging.getLogger(__name__)
 CACHE_BUSY_TIMEOUT_MS = 5000
@@ -27,6 +25,14 @@ _cleanup_lock = Lock()
 _last_cleanup_at = None
 _request_locks_lock = Lock()
 _request_locks = {}
+_CACHED_PROVIDERS = {
+    "lastfm": "Last.fm",
+    "listenbrainz-similar-artists": "ListenBrainz",
+    "listenbrainz-metadata": "ListenBrainz",
+    "apple-album-chart": "Apple Music",
+    "lidarr-artist-metadata": "Lidarr",
+    "lidarr-options": "Lidarr",
+}
 
 
 def _safe_error_label(error):
@@ -73,10 +79,10 @@ def cache_db():
         CACHE_DATABASE,
         timeout=CACHE_BUSY_TIMEOUT_MS / 1000,
     )
-    connection.row_factory = sqlite3.Row
-    connection.execute(f"PRAGMA busy_timeout = {CACHE_BUSY_TIMEOUT_MS}")
-    connection.execute("PRAGMA synchronous = NORMAL")
     try:
+        connection.row_factory = sqlite3.Row
+        connection.execute(f"PRAGMA busy_timeout = {CACHE_BUSY_TIMEOUT_MS}")
+        connection.execute("PRAGMA synchronous = NORMAL")
         yield connection
         connection.commit()
     except Exception:
@@ -177,10 +183,15 @@ def migrate_legacy_cache():
     source = sqlite3.connect(DATABASE)
     source.row_factory = sqlite3.Row
     try:
-        exists = source.execute(
-            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'api_cache'"
-        ).fetchone()
-        if not exists:
+        legacy_table = "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'api_cache'"
+        if not source.execute(legacy_table).fetchone():
+            return
+        # This copy runs before the main schema upgrade. Check the durable
+        # version under the writer lock and let concurrent installers skip
+        # a copy that another process already finished.
+        source.execute("BEGIN IMMEDIATE")
+        checked_version(source)
+        if not source.execute(legacy_table).fetchone():
             return
         rows = source.execute(
             "SELECT cache_key, value, expires_at FROM api_cache"
@@ -518,6 +529,9 @@ def _fetch_json_response(
     attempts = max(1, int(max_attempts))
     retry_statuses = set(retry_statuses)
     request_get = request_get or requests.get
+    # Only time live attempts. Private namespace suffixes stay out of metrics.
+    if provider := _CACHED_PROVIDERS.get(_safe_namespace_label(namespace)):
+        request_get = partial(timed_request, provider, request_get)
     for attempt in range(attempts):
         if before_request:
             before_request()

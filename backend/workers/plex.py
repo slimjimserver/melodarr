@@ -6,22 +6,15 @@ from threading import Event, Lock
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..artwork_cache import (
-        plex_artist_artwork_key,
-        remove_stale_plex_artist_artwork,
-    )
-    from ..config import PLEX_FULL_SCAN_INTERVAL, PLEX_RECENT_SCAN_INTERVAL
-    from ..services import plex, room_artwork
-    from ..storage import get_service
-    from . import plex_metadata
-else:
-    from artwork_cache import plex_artist_artwork_key, remove_stale_plex_artist_artwork
-    from config import PLEX_FULL_SCAN_INTERVAL, PLEX_RECENT_SCAN_INTERVAL
-    from services import plex, room_artwork
-    from storage import get_service
-    from workers import plex_metadata
-
+from ..artwork_cache import (
+    plex_artist_artwork_key,
+    remove_stale_plex_artist_artwork,
+)
+from ..config import PLEX_FULL_SCAN_INTERVAL, PLEX_RECENT_SCAN_INTERVAL
+from ..health import job_result
+from ..services import plex, room_artwork
+from ..storage import get_service
+from . import plex_metadata
 
 logger = logging.getLogger(__name__)
 wake_requested = Event()
@@ -54,11 +47,18 @@ def status(kind):
 
 
 def _run_scan(kind):
-    config = get_service("plex")
     state = job_state[kind]
     state["running"] = True
+    config = None
+    failed = True
+    # Retry unreadable settings on the short interval, including at startup.
+    interval = PLEX_RECENT_SCAN_INTERVAL
     try:
+        config = get_service("plex")
+        if kind == "full":
+            interval = PLEX_FULL_SCAN_INTERVAL
         if not config:
+            failed = False
             return
         if kind == "full":
             result = plex.full_library_scan(config)
@@ -86,17 +86,18 @@ def _run_scan(kind):
                 ),
             )
         room_artwork.warm_album_artwork(config)
-    except (ValueError, requests.RequestException) as exc:
-        logger.warning("Plex %s music-library scan failed: %s", kind, exc)
+        failed = False
+    except (OSError, RuntimeError, ValueError, requests.RequestException) as exc:
+        logger.warning("Plex %s music-library scan failed (%s)", kind, type(exc).__name__)
     except Exception:
         logger.exception("Plex %s music-library scan failed", kind)
     finally:
         completed_at = time.time()
+        if config or failed:
+            job_result(f"plex-{kind}", failed=failed)
         state["running"] = False
         state["lastCompletedAt"] = completed_at
-        state["nextExecutionAt"] = completed_at + (
-            PLEX_FULL_SCAN_INTERVAL if kind == "full" else PLEX_RECENT_SCAN_INTERVAL
-        )
+        state["nextExecutionAt"] = completed_at + interval
 
 
 def run(initial_delay=0):

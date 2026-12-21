@@ -8,19 +8,11 @@ from threading import Lock
 
 from flask import current_app, request
 
-if __package__:
-    from .config import (
-        DETAIL_PAYLOAD_BROWSER_TTL,
-        DETAIL_PAYLOAD_CACHE_MAX_ENTRIES,
-        DETAIL_PAYLOAD_CACHE_TTL,
-    )
-else:
-    from config import (
-        DETAIL_PAYLOAD_BROWSER_TTL,
-        DETAIL_PAYLOAD_CACHE_MAX_ENTRIES,
-        DETAIL_PAYLOAD_CACHE_TTL,
-    )
-
+from .config import (
+    DETAIL_PAYLOAD_BROWSER_TTL,
+    DETAIL_PAYLOAD_CACHE_MAX_ENTRIES,
+    DETAIL_PAYLOAD_CACHE_TTL,
+)
 
 _lock = Lock()
 _entries = OrderedDict()

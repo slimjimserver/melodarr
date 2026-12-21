@@ -12,13 +12,8 @@ from uuid import UUID
 
 import requests
 
-if __package__ == "backend.services":
-    from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
-    from . import musicbrainz
-else:
-    from api_cache import cache_document_lock, get_cache_document, set_cache_document
-    from services import musicbrainz
-
+from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
+from . import musicbrainz
 
 CACHE_SCHEMA_VERSION = 1
 # A nested scope makes the existing MusicBrainz cache clear invalidate this too.

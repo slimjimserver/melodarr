@@ -1,21 +1,23 @@
 """Request history searches all authorized local data before pagination."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 from unittest.mock import patch
 
-if __package__:
-    from .test_backend import DatabaseTestCase
-else:
-    from test_backend import DatabaseTestCase
 from backend import request_history_search, track_search_index
 from backend.api_cache import cache_db, cache_key
 from backend.services import animethemes, musicbrainz
-from backend.storage import db, enqueue_lidarr_search, init_db, record_request, save_service
+from backend.storage import (
+    db,
+    enqueue_lidarr_search,
+    init_db,
+    record_request,
+    save_service,
+)
+from tests.helpers import DatabaseTestCase
 
 
 class RequestHistorySearchTests(DatabaseTestCase):
@@ -291,6 +293,7 @@ class RequestHistorySearchTests(DatabaseTestCase):
         self.cache_document("animethemes-detail:malformed", [])
         with db() as connection:
             # Simulate an installed pre-fix database with indistinguishable aliases.
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("DELETE FROM request_history_search_migrations")
             connection.executemany(
                 "INSERT OR IGNORE INTO request_history_search_aliases (entity_kind, entity_id, search_key) VALUES ('anime', ?, ?)",
@@ -358,6 +361,7 @@ class RequestHistorySearchTests(DatabaseTestCase):
         }}})
         self.cache_document("animethemes-detail:malformed-graphql", {"data": []})
         with db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("DELETE FROM request_history_search_migrations")
             connection.execute("DELETE FROM request_history_search_aliases WHERE entity_kind = 'anime'")
         init_db()
@@ -367,6 +371,7 @@ class RequestHistorySearchTests(DatabaseTestCase):
     def test_migration_backfills_only_local_names_and_is_idempotent(self):
         track_search_index.index_artist({"id": self.artist_id, "name": "羊文学", "aliases": [{"name": "Hitsuji Bungaku"}]})
         with db() as connection:
+            connection.execute("PRAGMA user_version = 0")
             connection.execute("DROP TABLE request_history_search_entities")
             connection.execute("DROP TABLE request_history_search_aliases")
             connection.execute("DROP TABLE request_history_search_migrations")
@@ -431,4 +436,4 @@ class RequestHistorySearchTests(DatabaseTestCase):
             payload = self.search("wrong")
         self.assertEqual(self.ids(payload), {self.album_id})
         self.assertIn("requestStatus", payload["requests"]["release-group"][0])
-        self.assertIn("use_for_recommendations", payload["requests"]["release-group"][0])
+        self.assertNotIn("use_for_recommendations", payload["requests"]["release-group"][0])

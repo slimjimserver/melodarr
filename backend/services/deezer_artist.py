@@ -5,16 +5,10 @@ from urllib.parse import quote
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import detail_cache
-    from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
-    from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
-    from . import deezer, musicbrainz
-else:
-    import detail_cache
-    from api_cache import cache_document_lock, get_cache_document, set_cache_document
-    from config import MUSICBRAINZ_METADATA_CACHE_TTL
-    from services import deezer, musicbrainz
+from .. import detail_cache
+from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
+from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
+from . import deezer, musicbrainz
 
 SELECTION_VERSION = 1
 SELECTION_TTL = MUSICBRAINZ_METADATA_CACHE_TTL
@@ -22,6 +16,9 @@ FAN_TTL = 7 * 24 * 60 * 60
 RETRY_TTL = 15 * 60
 SELECTION_NAMESPACE = "deezer-artist:selection-v1"
 FAN_NAMESPACE = "deezer-artist:fans-v1"
+RELATED_NAMESPACE = "deezer-artist:related-v1"
+RELATED_TTL = 60 * 60
+RELATED_LIMIT = 40  # One MusicBrainz URL lookup batch.
 ARTIST_INCLUDES = "aliases+url-rels+genres"
 
 
@@ -124,6 +121,56 @@ def select(artist_mbid, artist=None, *, loader=None):
                  "verified_at": now if selected else None, "expires_at": now + SELECTION_TTL if selected else 0,
                  "retry_at": 0 if selected else now + FAN_TTL}
         return _save(artist_mbid, value, previous, SELECTION_TTL if selected else FAN_TTL)
+
+
+def _related_musicbrainz_artists(deezer_artist_id, priority):
+    rows = deezer.related_artists(deezer_artist_id, RELATED_LIMIT)
+    resources = dict.fromkeys(
+        f"https://www.deezer.com/artist/{int(row['id'])}"
+        for row in rows if isinstance(row, dict) and deezer.valid_artist_id(row.get("id"))
+    )
+    if not resources:
+        return []
+
+    try:
+        response = musicbrainz.lookup_urls(resources, inc="artist-rels", priority=priority)
+    except requests.HTTPError as exc:
+        if len(resources) == 1 and exc.response is not None and exc.response.status_code == 404:
+            return []
+        raise
+    entities = response.get("urls", [response] if response.get("resource") else [])
+    matches = {}
+    for entity in entities:
+        resource = entity.get("resource")
+        if resource not in resources:
+            continue
+        artists = {}
+        for relation in entity.get("relations") or []:
+            artist = relation.get("artist")
+            if artist and artist.get("id"):
+                artists[artist["id"]] = artist.get("name")
+        if len(artists) == 1:
+            mbid, name = next(iter(artists.items()))
+            matches[resource] = {"mbid": mbid, "name": name}
+    return [matches[resource] for resource in resources if resource in matches]
+
+
+def related_artists(artist_mbid, *, priority="interactive"):
+    """Resolve the ranked Deezer profiles through exact MusicBrainz URL links."""
+    selection = select(artist_mbid)
+    deezer_artist_id = selection.get("deezer_artist_id")
+    if not deezer_artist_id:
+        if selection.get("provider_failure"):
+            raise requests.RequestException("Could not select a Deezer artist profile")
+        return None
+
+    with cache_document_lock(RELATED_NAMESPACE, deezer_artist_id):
+        cached = get_cache_document(RELATED_NAMESPACE, deezer_artist_id)
+        if cached is not None:
+            return cached
+        artists = _related_musicbrainz_artists(deezer_artist_id, priority)
+        set_cache_document(RELATED_NAMESPACE, deezer_artist_id, artists, RELATED_TTL)
+        return artists
 
 
 def invalidate(artist_mbid, artist_id):

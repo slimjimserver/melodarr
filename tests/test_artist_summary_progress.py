@@ -1,6 +1,8 @@
 """Cold Summary publication must not wait for the slowest identity."""
 
-from ._test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import io
 import logging
@@ -15,10 +17,11 @@ from unittest.mock import Mock, patch
 import requests
 
 from backend import api_cache
-from backend.services import artist_summary as summary, deezer, deezer_artist, musicbrainz, wikipedia
+from backend.services import artist_summary as summary
+from backend.services import deezer, deezer_artist, musicbrainz, wikipedia
 from backend.workers import artist_summary as worker
+from tests.helpers import DatabaseTestCase
 from tests.test_artist_summary import ARTIST, GROUP, SATIVA, release, track
-from tests.test_backend import DatabaseTestCase
 
 
 class ArtistSummaryProgressTests(DatabaseTestCase):

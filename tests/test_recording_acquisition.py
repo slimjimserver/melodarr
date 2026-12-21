@@ -1,6 +1,8 @@
 """Exact recording acquisition ranking, complete browsing, cache, and API."""
 
-from tests._test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import copy
 import json
@@ -12,10 +14,10 @@ from uuid import UUID
 
 import requests
 
-from tests.test_backend import DatabaseTestCase
 from backend import api_cache, cache_memo, track_search_index
 from backend.services import lidarr, musicbrainz, plex, recording_acquisition
 from backend.storage import save_service
+from tests.helpers import DatabaseTestCase
 
 
 def mbid(number):

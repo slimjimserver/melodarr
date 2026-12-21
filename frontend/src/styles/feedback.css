@@ -1,0 +1,29 @@
+/* Loading placeholders. A shimmering block communicates the shape of what is
+   coming, which reads better than a bare "Loading…" line on a phone. */
+.skeleton { position: relative; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: rgba(92, 72, 56, .07); }
+.skeleton::after { position: absolute; inset: 0; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, .62) 50%, transparent); animation: skeleton-sweep 1.4s infinite; content: ""; }
+@keyframes skeleton-sweep { from { transform: translateX(-100%); } to { transform: translateX(100%); } }
+.skeleton-card { height: 74px; }
+.skeleton-art { flex: 0 0 var(--recommendation-art-size, 154px); border-radius: 12px; }
+
+.empty-state {
+  display: grid;
+  justify-items: start;
+  max-width: var(--content-narrow);
+  gap: 8px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-card);
+  background: var(--surface-subtle);
+  padding: clamp(24px, 4vw, 36px);
+}
+.empty-state h2 { margin: 0; font-size: 21px; letter-spacing: -.03em; }
+.empty-state p { max-width: 540px; margin: 0; color: var(--foreground-muted); font-size: 14px; line-height: 1.55; }
+
+/* Toasts. Request results appear next to the thumb rather than at the top of a
+   page the reader may have scrolled hundreds of rows past. */
+.toasts { display: grid; position: fixed; right: 0; bottom: calc(18px + var(--bottom-ui-offset)); left: 0; z-index: 40; justify-items: center; gap: 8px; padding: 0 16px; pointer-events: none; }
+.toast { max-width: min(520px, 100%); border: 1px solid var(--border-hover); border-radius: var(--radius-card); background: var(--surface-solid); color: var(--foreground); padding: 13px 16px; box-shadow: var(--shadow-dialog); animation: toast-in .24s var(--ease-out); font-size: 13px; line-height: 1.45; }
+.toast.error { border-color: rgba(164, 52, 52, .4); color: var(--danger); }
+.toast.leaving { animation: toast-out .22s var(--ease-out) forwards; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
+@keyframes toast-out { to { opacity: 0; transform: translateY(8px); } }

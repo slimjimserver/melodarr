@@ -1,6 +1,8 @@
 """Deezer artist selection is derived from MB relationships and complete fan evidence."""
 
-from ._test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import time
 import unittest
@@ -12,9 +14,10 @@ from unittest.mock import call, patch
 import requests
 
 from backend import api_cache, detail_cache
-from backend.services import artist_summary as summary, deezer, deezer_artist, musicbrainz
+from backend.services import artist_summary as summary
+from backend.services import deezer, deezer_artist, musicbrainz
 from backend.workers import artist_summary as worker
-from tests.test_backend import DatabaseTestCase, Response
+from tests.helpers import DatabaseTestCase, Response
 
 KANYE = "164f0d73-1234-4e2c-8743-d77bf2191051"
 ED = "b8a7c51f-362c-4dcb-a259-bc6e0095f0a6"

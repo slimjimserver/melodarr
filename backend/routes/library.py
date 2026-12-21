@@ -3,17 +3,10 @@
 import requests
 from flask import Blueprint, jsonify, request
 
-if __package__ == "backend.routes":
-    from ..responses import api_error
-    from ..security import login_required
-    from ..services import plex
-    from ..storage import get_service
-else:  # Support the existing `python backend/app.py` entry point.
-    from responses import api_error
-    from security import login_required
-    from services import plex
-    from storage import get_service
-
+from ..responses import api_error
+from ..security import login_required
+from ..services import plex
+from ..storage import get_service
 
 blueprint = Blueprint("library", __name__)
 

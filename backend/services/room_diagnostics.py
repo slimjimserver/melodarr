@@ -2,12 +2,8 @@
 
 import json
 
-if __package__ == "backend.services":
-    from .. import storage
-    from . import plex_rooms, recording_requests, rooms
-else:
-    import storage
-    from services import plex_rooms, recording_requests, rooms
+from .. import storage
+from . import plex_rooms, recording_requests, rooms
 
 
 def _object(value, fallback):

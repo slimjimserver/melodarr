@@ -7,12 +7,9 @@ from queue import Queue
 from threading import Lock, Thread
 from uuid import uuid4
 
-if __package__ == "backend.workers":
-    from ..api_cache import _cache_operation, document_cache_key, get_cache_document, set_cache_document
-    from ..services import artist_summary as service
-else:
-    from api_cache import _cache_operation, document_cache_key, get_cache_document, set_cache_document
-    from services import artist_summary as service
+from ..api_cache import _cache_operation, document_cache_key, get_cache_document
+from ..health import job_result
+from ..services import artist_summary as service
 
 logger = logging.getLogger(__name__)
 jobs = Queue(maxsize=32)
@@ -114,6 +111,9 @@ def process_job(artist_mbid, source):
                                     artist_mbid, source, refresh_id)
     except Exception as exc:
         logger.warning("Artist Summary refresh state failed: %s", type(exc).__name__)
+        job_result("artist-summary", failed=True)
+    else:
+        job_result("artist-summary", failed=state["status"] == "failed")
 
 
 def run():

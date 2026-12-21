@@ -45,10 +45,7 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Type-check frontend
-        run: pnpm run check
-
-      - name: Build browser assets
+      - name: Type-check frontend and build browser assets
         run: pnpm run build
 
       - name: Install Chromium

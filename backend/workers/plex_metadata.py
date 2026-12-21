@@ -6,13 +6,9 @@ from threading import Event, Lock
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..services import musicbrainz, plex
-    from ..storage import get_service
-else:
-    from services import musicbrainz, plex
-    from storage import get_service
-
+from ..health import job_result
+from ..services import musicbrainz, plex
+from ..storage import get_service
 
 logger = logging.getLogger(__name__)
 wake_requested = Event()
@@ -22,6 +18,7 @@ queued_release_ids = set()
 queued_track_ids = set()
 MAX_FALLBACK_TRACKS_PER_PASS = 100
 MAX_DISCOGRAPHY_PAGES_PER_ARTIST = 10
+RETRY_INTERVAL = 60
 VARIOUS_ARTISTS_ID = musicbrainz.VARIOUS_ARTISTS_ID
 full_enrichment_requested = False
 job_state = {
@@ -205,22 +202,24 @@ def _resolve_tracks(config, track_ids=None):
         job_state["queued"] = len(queued_artist_ids) + len(queued_release_ids) + len(queued_track_ids)
 
 
-def _run_enrichment(artist_ids=None, release_ids=None, track_ids=None):
-    config = get_service("plex")
+def _run_enrichment(config, artist_ids=None, release_ids=None, track_ids=None):
     if not config:
         return
     job_state["running"] = True
+    failed = True
     try:
         # Finish owned release/track mappings before optional discography work.
         inferred_artist_ids = _resolve_release_groups(config, release_ids)
         _resolve_tracks(config, track_ids)
         warm_artist_ids = None if artist_ids is None else set(artist_ids) | inferred_artist_ids
         _warm_artist_discographies(config, warm_artist_ids)
+        failed = False
     except (ValueError, requests.RequestException) as exc:
         logger.warning("Plex MusicBrainz enrichment failed: %s", exc)
     except Exception:
         logger.exception("Plex MusicBrainz enrichment failed")
     finally:
+        job_result("plex-metadata", failed=failed)
         job_state.update(
             running=False,
             lastCompletedAt=time.time(),
@@ -233,9 +232,20 @@ def _run_enrichment(artist_ids=None, release_ids=None, track_ids=None):
 def run():
     """Enrich after scans or manual requests, yielding to interactive MB work."""
     global full_enrichment_requested
+    retry_settings = False
     while True:
-        wake_requested.wait(60 if queued_track_ids else None)
+        wake_requested.wait(RETRY_INTERVAL if retry_settings or queued_track_ids else None)
         wake_requested.clear()
+        # Read settings before consuming the queue. Unlike a disabled service,
+        # an unreadable file must leave both full and targeted work pending.
+        try:
+            config = get_service("plex")
+        except (OSError, RuntimeError, ValueError) as exc:
+            retry_settings = True
+            job_result("plex-metadata", failed=True, retry_after=RETRY_INTERVAL)
+            logger.warning("Could not load Plex enrichment settings (%s)", type(exc).__name__)
+            continue
+        retry_settings = False
         with queue_lock:
             full = full_enrichment_requested
             artist_ids = None if full else set(queued_artist_ids)
@@ -246,4 +256,4 @@ def run():
             queued_release_ids.clear()
             queued_track_ids.clear()
             job_state["queued"] = 0
-        _run_enrichment(artist_ids, release_ids, track_ids)
+        _run_enrichment(config, artist_ids, release_ids, track_ids)

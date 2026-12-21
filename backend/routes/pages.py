@@ -6,13 +6,8 @@ from hashlib import sha256
 
 from flask import Blueprint, Response, redirect, request, send_from_directory
 
-if __package__ == "backend.routes":
-    from ..config import FRONTEND_ROOT
-    from ..storage import db
-else:  # Support the existing `python backend/app.py` entry point.
-    from config import FRONTEND_ROOT
-    from storage import db
-
+from ..config import FRONTEND_ROOT
+from ..storage import db
 
 blueprint = Blueprint("pages", __name__)
 
@@ -71,6 +66,7 @@ blueprint.add_url_rule("/settings/jobs", view_func=frontend_index)
 blueprint.add_url_rule("/settings/requests", view_func=frontend_index)
 blueprint.add_url_rule("/settings/users", view_func=frontend_index)
 blueprint.add_url_rule("/library", view_func=frontend_index)
+blueprint.add_url_rule("/discover/following", view_func=frontend_index)
 blueprint.add_url_rule("/rooms", view_func=frontend_index)
 blueprint.add_url_rule("/<username>", view_func=frontend_index)
 blueprint.add_url_rule("/<username>/requests", view_func=frontend_index)

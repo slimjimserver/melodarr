@@ -31,7 +31,11 @@ RUN apt-get update \
         melodarr \
     && mkdir -p /app/data \
     && chown 1000:1000 /app/data
-COPY . .
+COPY backend ./backend
+COPY frontend/icons ./frontend/icons
+# The image regression suite checks the packaged deployment configuration.
+COPY tests ./tests
+COPY .dockerignore Dockerfile docker-compose.yml README.md LICENSE ./
 COPY --from=frontend-build /app/frontend/static /app/frontend/static
 ENV HOME=/app/data \
     MELODARR_VERSION=${MELODARR_VERSION} \

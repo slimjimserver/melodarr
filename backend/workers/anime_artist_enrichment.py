@@ -8,14 +8,15 @@ import logging
 import time
 from threading import Event
 
-if __package__ == "backend.workers":
-    from ..storage import db
-    from .. import detail_cache
-    from ..services import anime_artist_links, anime_musicbrainz, anime_theme_links, animethemes
-else:
-    from storage import db
-    import detail_cache
-    from services import anime_artist_links, anime_musicbrainz, anime_theme_links, animethemes
+from .. import detail_cache
+from ..health import job_result
+from ..services import (
+    anime_artist_links,
+    anime_musicbrainz,
+    anime_theme_links,
+    animethemes,
+)
+from ..storage import db
 
 logger = logging.getLogger(__name__)
 REFRESH_INTERVAL = 24 * 60 * 60
@@ -128,9 +129,11 @@ def tick():
             continue
         try:
             handler(job)
+            job_result("anime-artists")
         except Exception:
             logger.exception("Anime artist enrichment failed (%s, job %s)", table, job["job_id"])
             delay = min(REFRESH_INTERVAL, 300 * 2 ** min(job["failures"], 8))
+            job_result("anime-artists", failed=True, retry_after=delay)
             with db() as connection:
                 connection.execute(f"UPDATE {table} SET due_at=?, lease_until=0, failures=failures+1 "
                                    "WHERE rowid=?", (time.time() + delay, job["job_id"]))
@@ -144,6 +147,7 @@ def run():
         try:
             worked = tick()
         except Exception:
+            job_result("anime-artists", failed=True, retry_after=60)
             logger.exception("Could not poll anime artist enrichment jobs")
             worked = False
         pause.wait(5 if worked else 60)

@@ -4,20 +4,17 @@ from dataclasses import dataclass
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import notifications
-    from ..request_locks import request_lock
-    from ..storage import enqueue_lidarr_search, get_service, pending_lidarr_search, record_request
-    from ..workers import lidarr_searches as lidarr_search_worker
-    from ..workers import lidarr_library as lidarr_library_worker
-    from . import lidarr
-else:
-    import notifications
-    from request_locks import request_lock
-    from storage import enqueue_lidarr_search, get_service, pending_lidarr_search, record_request
-    from workers import lidarr_searches as lidarr_search_worker
-    from workers import lidarr_library as lidarr_library_worker
-    from services import lidarr
+from .. import notifications
+from ..request_locks import request_lock
+from ..storage import (
+    enqueue_lidarr_search,
+    get_service,
+    pending_lidarr_search,
+    record_request,
+)
+from ..workers import lidarr_library as lidarr_library_worker
+from ..workers import lidarr_searches as lidarr_search_worker
+from . import lidarr
 
 
 @dataclass(frozen=True)

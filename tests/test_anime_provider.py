@@ -1,9 +1,8 @@
 """Focused AnimeThemes provider and route tests."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:  # Support direct execution: python tests/test_anime_provider.py
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import unittest
 from unittest.mock import Mock, patch
@@ -13,7 +12,6 @@ from flask import Flask
 
 from backend.routes.anime import _release_group_mbid, blueprint
 from backend.services import anime_musicbrainz, animethemes
-
 
 ANIME_RESPONSE = {
     "anime": {

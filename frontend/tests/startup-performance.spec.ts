@@ -12,6 +12,43 @@ async function signIn(page: import("@playwright/test").Page) {
   await expect(page.locator("body")).toHaveClass(/authenticated/);
 }
 
+for (const [path, endpoint, title] of [
+  ["/artists/fixture-artist", "/api/music/artist/fixture-artist", "Fixture Artist"],
+  ["/albums/fixture-album", "/api/music/release-group/fixture-album", "Fixture Album"],
+  ["/releases/fixture-release", "/api/music/release/fixture-release", "Fixture Album"],
+  ["/anime/switching-anime", "/api/anime/switching-anime", "Switching Anime"],
+]) {
+  test(`bookmark ${path} starts exactly one detail request`, async ({ page, request }) => {
+    if (!path.startsWith("/albums/")) await request.post("/api/auth/login", { data: { username: "ada" } });
+    const reads: string[] = [];
+    // Count even requests aborted in the browser before the server sees them.
+    page.on("request", req => {
+      if (new URL(req.url()).pathname === endpoint) reads.push(req.url());
+    });
+    await page.goto(path);
+    if (path.startsWith("/albums/")) await signIn(page);
+    await expect(page.locator("#detail-title")).toHaveText(title);
+    await expect(page.locator("#detail-results")).not.toHaveAttribute("aria-busy", "true");
+    expect(reads).toHaveLength(1);
+  });
+}
+
+test("a history navigation can load its first detail from a lazy Library start", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await page.goto("/library");
+  await expect(page.locator("#library")).toHaveClass(/active/);
+  await page.evaluate(() => {
+    history.pushState({}, "", "/artists/fixture-artist");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
+  await expect(page.locator("#detail-title")).toHaveText("Fixture Artist");
+  await page.goBack();
+  await expect(page.locator("#library")).toHaveClass(/active/);
+  await page.goForward();
+  await expect(page.locator("#detail")).toHaveClass(/active/);
+  await expect(page.locator("#detail-title")).toHaveText("Fixture Artist");
+});
+
 test("Library startup defers discovery and full settings payloads", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
@@ -135,4 +172,37 @@ test("overlapping discovery navigations load and initialize the bundle once", as
     };
   })).toEqual({ initializations: 1, executions: 1 });
   expect(discoveryRequests).toBe(1);
+});
+
+test("a Library click waiting for Discover cannot open an artist for the next listener", async ({ page }) => {
+  await page.route("**/api/library", route => route.fulfill({ json: {
+    artists: [{ name: "Fixture Artist", sortName: "Fixture Artist", section: "Music", musicbrainzId: "fixture-artist" }],
+    artistCount: 1, releaseGroupCount: 0,
+  } }));
+  let resume!: () => void;
+  const gate = new Promise<void>(resolve => { resume = resolve; });
+  await page.route("**/static/discovery.js", async route => {
+    await gate;
+    await route.continue();
+  });
+  const details: string[] = [];
+  page.on("request", req => {
+    if (new URL(req.url()).pathname === "/api/music/artist/fixture-artist") details.push(req.url());
+  });
+  await page.goto("/library");
+  await signIn(page);
+  const pending = page.waitForRequest("**/static/discovery.js");
+  await page.getByRole("link", { name: /Fixture Artist/ }).click();
+  await pending;
+  await page.locator("#logout").click();
+  const login = page.locator("#login-form");
+  await login.getByLabel("Username").fill("bea");
+  await login.getByLabel("Password").fill("fixture-password");
+  await login.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.locator("#status")).toContainText("Signed in as bea");
+  resume();
+  await expect(page.locator("#followed-release-message")).toContainText("Find an artist");
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.locator("#discover")).toHaveClass(/active/);
+  expect(details).toEqual([]);
 });

@@ -15,29 +15,17 @@ from pykakasi import kakasi
 
 logger = logging.getLogger(__name__)
 
-if __package__ == "backend.services":
-    from ..api_cache import _fresh_cache_value, cache_key, cached_json_get
-    from ..config import (
-        COVER_ART_ARCHIVE_URL,
-        MUSICBRAINZ_METADATA_CACHE_TTL,
-        MUSICBRAINZ_REQUEST_INTERVAL_MS,
-        MUSICBRAINZ_SEARCH_CACHE_TTL,
-        MUSICBRAINZ_URL,
-        USER_AGENT,
-    )
-    from ..storage import get_service
-else:  # Support the existing `python backend/app.py` entry point.
-    from api_cache import _fresh_cache_value, cache_key, cached_json_get
-    from config import (
-        COVER_ART_ARCHIVE_URL,
-        MUSICBRAINZ_METADATA_CACHE_TTL,
-        MUSICBRAINZ_REQUEST_INTERVAL_MS,
-        MUSICBRAINZ_SEARCH_CACHE_TTL,
-        MUSICBRAINZ_URL,
-        USER_AGENT,
-    )
-    from storage import get_service
-
+from ..api_cache import _fresh_cache_value, cache_key, cached_json_get
+from ..config import (
+    COVER_ART_ARCHIVE_URL,
+    MUSICBRAINZ_METADATA_CACHE_TTL,
+    MUSICBRAINZ_REQUEST_INTERVAL_MS,
+    MUSICBRAINZ_SEARCH_CACHE_TTL,
+    MUSICBRAINZ_URL,
+    USER_AGENT,
+)
+from ..health import timed_request
+from ..storage import get_service
 
 TEST_RECORDING_ID = "5f396c8b-ae2e-48de-afbc-904f4f0d66fc"
 VARIOUS_ARTISTS_ID = "89ad4ac3-39f7-470e-963a-56509c546377"
@@ -189,7 +177,7 @@ def _http_get(*args, **kwargs):
     if session is None:
         session = requests.Session()
         _session_state.session = session
-    return session.get(*args, **kwargs)
+    return timed_request("MusicBrainz", session.get, *args, **kwargs)
 
 
 def _wait_for_background_circuit():
@@ -398,14 +386,17 @@ def search(
     )
 
 
-def lookup_urls(resources, *, priority="background", include_cache_status=False):
+def lookup_urls(
+    resources, *, inc="release-rels+release-group-rels",
+    priority="background", include_cache_status=False,
+):
     """Look up up to 40 exact URL resources in one paced, cached request."""
     resources = list(resources)
     if not 1 <= len(resources) <= 40:
         raise ValueError("URL lookup requires between 1 and 40 resources")
     config = configuration()
     params = [("resource", resource) for resource in resources]
-    params.extend((("inc", "release-rels+release-group-rels"), ("fmt", "json")))
+    params.extend((("inc", inc), ("fmt", "json")))
     return _cached_get(
         f"{config['baseUrl']}/url", params=params,
         headers={"User-Agent": config["userAgent"]},
@@ -503,10 +494,7 @@ def browse_releases_by_recording(
 
 def release_track_metadata(release_id, *, priority="background"):
     """Reuse release documents in the shared cache, upgrading old includes once."""
-    if __package__ == "backend.services":
-        from .. import track_search_index
-    else:
-        import track_search_index
+    from .. import track_search_index
     cached = track_search_index.cached_musicbrainz_release(release_id)
     if cached is not None:
         return cached

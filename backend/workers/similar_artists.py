@@ -7,15 +7,10 @@ from uuid import UUID
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..api_cache import get_cache_document, set_cache_document
-    from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
-    from ..services import musicbrainz
-else:  # Support `python backend/worker.py` for local development.
-    from api_cache import get_cache_document, set_cache_document
-    from config import MUSICBRAINZ_METADATA_CACHE_TTL
-    from services import musicbrainz
-
+from ..api_cache import get_cache_document, set_cache_document
+from ..config import MUSICBRAINZ_METADATA_CACHE_TTL
+from ..health import job_result
+from ..services import musicbrainz
 
 logger = logging.getLogger(__name__)
 RESOLUTION_NAMESPACE = "lastfm-similar-artist-resolution"
@@ -129,6 +124,20 @@ def _matching_artist(name):
     }
 
 
+def resolve(candidate):
+    """Resolve an uncached Last.fm match at background priority, preserving rank."""
+    return _resolve(_candidate_key(candidate), _candidate_name(candidate))
+
+
+def _resolve(key, name):
+    resolution = get_cache_document(RESOLUTION_NAMESPACE, key)
+    if resolution is None:
+        resolution = _matching_artist(name)
+        ttl = MUSICBRAINZ_METADATA_CACHE_TTL if resolution["id"] else MISSING_RESOLUTION_TTL
+        set_cache_document(RESOLUTION_NAMESPACE, key, resolution, ttl)
+    return resolution
+
+
 def process_one():
     """Resolve one queued name without delaying interactive MusicBrainz work."""
     with queue_lock:
@@ -142,16 +151,13 @@ def process_one():
         job_state["running"] = True
         job_state["queued"] = len(queued_candidates)
     try:
-        resolution = _matching_artist(name)
-        ttl = (
-            MUSICBRAINZ_METADATA_CACHE_TTL
-            if resolution["id"]
-            else MISSING_RESOLUTION_TTL
-        )
-        set_cache_document(RESOLUTION_NAMESPACE, key, resolution, ttl)
+        _resolve(key, name)
+        job_result("similar-artists")
     except (ValueError, requests.RequestException):
+        job_result("similar-artists", failed=True)
         logger.warning("Could not resolve a Last.fm similar-artist candidate")
     except Exception:
+        job_result("similar-artists", failed=True)
         logger.exception("Unexpected similar-artist resolution failure")
     finally:
         with queue_lock:

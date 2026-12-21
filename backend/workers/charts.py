@@ -2,10 +2,8 @@
 import logging
 from threading import Event
 
-if __package__ == "backend.workers":
-    from ..services import charts
-else:
-    from services import charts
+from ..health import job_result
+from ..services import charts
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +15,10 @@ def run(country, initial_delay=0):
     sleeper.wait(initial_delay)
     while True:
         try:
-            charts.popular_albums(country)
+            result = charts.popular_albums(country)
+            failed = result.get("status") != "ok"
         except Exception:
+            failed = True
             logger.exception("Country chart refresh failed for %s; retrying", country)
+        job_result(f"chart-{country}", failed=failed, retry_after=charts.RETRY_TTL)
         sleeper.wait(charts.RETRY_TTL)

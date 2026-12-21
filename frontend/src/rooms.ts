@@ -1,13 +1,12 @@
 import qrcode from "qrcode-generator";
+import { readRoomSearch, searchMediaType, type RoomChoice, type RoomTrack } from "./room-search";
 
-interface RoomTrack { title: string; artist: string; album?: string; artwork?: string; artworkFallback?: string }
 interface RoomEntry extends RoomTrack { id: string; recordingMbid?: string | null; requester?: string | null; state: string; locked?: boolean; error?: string }
 interface RoomState {
   code: string; status: string; version: number; joinPath: string;
   nowPlaying: RoomTrack; handoff: Partial<RoomTrack>; upNext?: Partial<RoomTrack>; queue: RoomEntry[];
   queueWarning: boolean; syncError?: string; playbackState: string; guestCount: number;
 }
-interface RoomChoice extends RoomTrack { id: string; state: string; artwork?: string }
 interface RoomSession extends RoomTrack { id: string; deviceName: string; product: string; platform: string; state: string }
 class RoomCallError extends Error {
   selectionRequired = false;
@@ -18,6 +17,7 @@ const root = document.querySelector<HTMLElement>("#room-root")!;
 const host = root?.dataset.host === "true";
 let csrf = "", guestCsrf = "", code = "", current: RoomState | undefined;
 let generation = 0, source: EventSource | undefined, reconnect: number | undefined, retryDelay = 2000;
+let searchAbort: AbortController | undefined;
 let message!: HTMLElement, connection!: HTMLElement, roomPanel!: HTMLElement, searchPanel!: HTMLElement;
 let player: ReturnType<typeof createPlayer> | undefined;
 const queueRows = new Map<string, ReturnType<typeof createQueueRow>>();
@@ -82,23 +82,30 @@ function button(text: string, action: () => Promise<void> | void) {
   });
   return node;
 }
-async function call<T>(url: string, method = "GET", payload?: unknown): Promise<T> {
-  const headers = new Headers({ "X-Room-Request": "1" });
-  if (payload !== undefined) headers.set("Content-Type", "application/json");
+async function roomRequest(url: string, options: RequestInit = {}) {
+  const headers = new Headers(options.headers);
+  headers.set("X-Room-Request", "1");
+  if (options.body !== undefined) headers.set("Content-Type", "application/json");
   if (host && csrf) headers.set("X-CSRF-Token", csrf);
   if (!host && guestCsrf) headers.set("X-Room-CSRF", guestCsrf);
-  const response = await fetch(url, { method, headers, body: payload === undefined ? undefined : JSON.stringify(payload) });
-  const result = await response.json().catch(() => { throw new Error("The Room returned an unexpected response. Retry shortly."); });
+  const response = await fetch(url, { ...options, headers });
   if (!response.ok) {
-    const error = new RoomCallError(result.error || "The Room could not be updated. Retry shortly.");
-    error.selectionRequired = result.selectionRequired === true;
-    error.sessions = Array.isArray(result.sessions) ? result.sessions : [];
+    const result = await response.json().catch(() => ({}));
+    const error = new RoomCallError(result?.error || "The Room could not be updated. Retry shortly.");
+    error.selectionRequired = result?.selectionRequired === true;
+    error.sessions = Array.isArray(result?.sessions) ? result.sessions : [];
     throw error;
   }
-  return result;
+  return response;
+}
+async function call<T>(url: string, method = "GET", payload?: unknown): Promise<T> {
+  const response = await roomRequest(url, { method, body: JSON.stringify(payload) });
+  return response.json().catch(() => { throw new Error("The Room returned an unexpected response. Retry shortly."); });
 }
 function stop() {
   generation++;
+  searchAbort?.abort();
+  searchAbort = undefined;
   root?.querySelector(".room-invite-dialog")?.remove();
   source?.close(); source = undefined;
   if (reconnect !== undefined) window.clearTimeout(reconnect);
@@ -330,34 +337,82 @@ function render(state: RoomState) {
   if (focused instanceof HTMLElement && focused.isConnected && document.activeElement === document.body) focused.focus({ preventScroll: true });
   searchPanel.hidden = false;
 }
+function searchResult(choice: RoomChoice) {
+  const row = element("div", "", "room-search-result");
+  const artwork = createArtwork();
+  artwork.update(choice);
+  const detail = element("div", "", "room-entry-detail");
+  const ready = choice.state === "ready";
+  const state = host || ready ? choice.state : "requested";
+  detail.append(element("strong", choice.title), element("p", choice.artist),
+    element("p", choice.album || ""), element("span", stateLabels[state] || "Request to acquire"));
+  const add = button(ready ? "Add to queue" : "Request track", async () => {
+    const requestGeneration = generation;
+    await mutate("entries", "POST", { choiceId: choice.id });
+    if (generation === requestGeneration) notify(`${choice.title} added to the Room.`, "success");
+  });
+  add.setAttribute("aria-label", ready ? `Add ${choice.title} to queue` : `Request ${choice.title}`);
+  row.append(artwork.frame, detail, add);
+  return row;
+}
+
 function setupSearch() {
   searchPanel.replaceChildren(element("h2", "Find a track"));
   const form = element("form", "", "room-search-form"), label = element("label", "Track or artist");
   const input = element("input"); input.type = "search"; input.required = true; input.minLength = 2; input.maxLength = 200; label.append(input);
   const submit = element("button", "Search"); submit.type = "submit"; form.append(label, submit);
-  const results = element("div", "", "room-search-results"); searchPanel.append(form, results);
+  const status = element("p", "", "room-search-status");
+  status.setAttribute("role", "status");
+  const results = element("div", "", "room-search-results");
+  searchPanel.append(form, status, results);
+
+  function reset() {
+    searchAbort?.abort();
+    searchAbort = undefined;
+    submit.disabled = false;
+    form.removeAttribute("aria-busy");
+    status.textContent = "";
+    results.replaceChildren();
+  }
+  input.addEventListener("input", reset);
   form.addEventListener("submit", async (event) => {
-    event.preventDefault(); submit.disabled = true; notify("");
-    const requestGeneration = generation; results.setAttribute("aria-busy", "true");
+    event.preventDefault();
+    reset();
+    const controller = new AbortController();
+    searchAbort = controller;
+    submit.disabled = true;
+    form.setAttribute("aria-busy", "true");
+    status.textContent = "Searching Plex…";
     try {
-      const response = await call<{results: RoomChoice[]}>(`/api/rooms/${code}/search?q=${encodeURIComponent(input.value)}`);
-      if (generation !== requestGeneration) return;
-      results.replaceChildren();
-      if (!response.results.length) results.append(element("p", "No requestable tracks found. Try a more specific title and artist."));
-      response.results.forEach((choice) => {
-        const row = element("div", "", "room-search-result");
-        const artwork = createArtwork(); artwork.update(choice); row.append(artwork.frame);
-        const detail = element("div", "", "room-entry-detail");
-        detail.append(element("strong", choice.title), element("p", choice.artist), element("p", choice.album || ""), element("span", stateLabels[choice.state] || "Request to acquire"));
-        const add = button("Request track", async () => {
-          const requestGeneration = generation;
-          await mutate("entries", "POST", { choiceId: choice.id });
-          if (generation === requestGeneration) notify(`${choice.title} added to the Room.`, "success");
-        });
-        add.setAttribute("aria-label", `Request ${choice.title}`); row.append(detail, add); results.append(row);
+      const response = await roomRequest(`/api/rooms/${code}/search?q=${encodeURIComponent(input.value)}`, {
+        headers: { Accept: searchMediaType },
+        signal: controller.signal,
       });
-    } catch (error) { if (generation === requestGeneration) notify(error.message, "error"); }
-    finally { submit.disabled = false; results.removeAttribute("aria-busy"); }
+      for await (const batch of readRoomSearch(response)) {
+        if (controller.signal.aborted) return;
+        // Append without replacing an already focused or busy Plex button.
+        results.append(...batch.results.map(searchResult));
+        const count = results.childElementCount;
+        const matches = `${count} ${count === 1 ? "track" : "tracks"}`;
+        if (batch.error) status.textContent = batch.error;
+        else if (batch.phase === "plex") {
+          status.textContent = count ? `${matches} ready in Plex. Searching the catalog…` : "Searching the catalog…";
+        } else {
+          status.textContent = count ? `${matches} found.` : "No requestable tracks found. Try a more specific title and artist.";
+        }
+      }
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      status.textContent = error instanceof RoomCallError ? error.message
+        : results.childElementCount ? "Catalog search was interrupted. You can still add the Plex tracks below."
+          : "Track search was interrupted. Please try again.";
+    } finally {
+      if (searchAbort === controller) {
+        searchAbort = undefined;
+        submit.disabled = false;
+        form.removeAttribute("aria-busy");
+      }
+    }
   });
 }
 export async function showHostRooms(token: string) {

@@ -9,7 +9,6 @@ import os
 import sys
 import tempfile
 
-
 peer_name = (
     "tests._test_environment"
     if __name__ == "_test_environment"
@@ -17,7 +16,7 @@ peer_name = (
 )
 peer = sys.modules.get(peer_name)
 if peer is not None and hasattr(peer, "TEST_ROOT"):
-    # A runner may mix ``test_backend`` and ``tests.test_backend`` imports in
+    # A runner may mix ``_test_environment`` and ``tests._test_environment`` imports in
     # one process.  Both module names must keep the first registered root.
     TEST_DATA = peer.TEST_DATA
     TEST_ROOT = peer.TEST_ROOT

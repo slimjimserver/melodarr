@@ -9,38 +9,22 @@ from threading import Event, Lock
 
 import requests
 
-if __package__ == "backend.workers":
-    from .. import detail_cache, track_search_index
-    from ..api_cache import (
-        commit_json_responses,
-        get_cache_document,
-        get_cache_expiry,
-        set_cache_document,
-    )
-    from ..config import (
-        MUSICBRAINZ_ARTIST_REVALIDATION_INTERVAL,
-        MUSICBRAINZ_ARTIST_REVALIDATION_RETRY_INTERVAL,
-        MUSICBRAINZ_ARTIST_TRACK_SNAPSHOT_MAX_AGE,
-        MUSICBRAINZ_METADATA_CACHE_TTL,
-    )
-    from ..services import musicbrainz
-else:
-    import detail_cache
-    import track_search_index
-    from api_cache import (
-        commit_json_responses,
-        get_cache_document,
-        get_cache_expiry,
-        set_cache_document,
-    )
-    from config import (
-        MUSICBRAINZ_ARTIST_REVALIDATION_INTERVAL,
-        MUSICBRAINZ_ARTIST_REVALIDATION_RETRY_INTERVAL,
-        MUSICBRAINZ_ARTIST_TRACK_SNAPSHOT_MAX_AGE,
-        MUSICBRAINZ_METADATA_CACHE_TTL,
-    )
-    from services import musicbrainz
-
+from .. import detail_cache, track_search_index
+from ..api_cache import (
+    commit_json_responses,
+    get_cache_document,
+    get_cache_expiry,
+    set_cache_document,
+)
+from ..config import (
+    MUSICBRAINZ_ARTIST_REVALIDATION_INTERVAL,
+    MUSICBRAINZ_ARTIST_REVALIDATION_RETRY_INTERVAL,
+    MUSICBRAINZ_ARTIST_TRACK_SNAPSHOT_MAX_AGE,
+    MUSICBRAINZ_METADATA_CACHE_TTL,
+)
+from ..health import job_result
+from ..search.identity import valid_mbid
+from ..services import musicbrainz
 
 logger = logging.getLogger(__name__)
 STATE_NAMESPACE = "musicbrainz-artist-revalidation"
@@ -534,7 +518,7 @@ def _refresh_artist_tracks(mbid, counts, priority="background"):
     if (
         len(releases) != expected_total
         or len(set(release_ids)) != expected_total
-        or any(not track_search_index._valid_mbid(release_id) for release_id in release_ids)
+        or any(not valid_mbid(release_id) for release_id in release_ids)
     ):
         raise requests.RequestException(
             "MusicBrainz returned an inconsistent artist release collection."
@@ -559,6 +543,7 @@ def _refresh_artist_tracks(mbid, counts, priority="background"):
 
 
 def _record_failure(mbid):
+    job_result("artist-metadata", failed=True, retry_after=MUSICBRAINZ_ARTIST_REVALIDATION_RETRY_INTERVAL)
     attempted_at = time.time()
     _write_state(
         mbid,
@@ -613,6 +598,7 @@ def _process_artist(mbid, *, force_tracks=False):
             cachedCount=cached_count,
             observedCount=observed_count,
         )
+        job_result("artist-metadata")
         return
 
     if observed_count != cached_count:
@@ -641,6 +627,7 @@ def _process_artist(mbid, *, force_tracks=False):
         cachedCount=observed_count,
         observedCount=observed_count,
     )
+    job_result("artist-metadata")
 
 
 def run():

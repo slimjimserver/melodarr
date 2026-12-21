@@ -91,6 +91,7 @@ function releaseGroupDetail() {
     title: "Fixture Album",
     artist: "Fixture Artist",
     artistId: "fixture-artist",
+    artistCredits: [{ id: "fixture-artist", name: "Fixture Artist" }],
     releases: [{
       id: "fixture-release",
       title: "Fixture Album",
@@ -128,7 +129,7 @@ function similarArtistPage(url) {
   const limit = Number(url.searchParams.get("limit") || 12);
   const artists = similarArtists.slice(offset, offset + limit);
   const nextOffset = offset + limit < similarArtists.length ? offset + limit : null;
-  return { artists, configured: true, offset, limit, total: similarArtists.length, nextOffset, hasMore: nextOffset !== null, pending: 0 };
+  return { artists, configured: true, provider: "lastfm", offset, limit, total: similarArtists.length, nextOffset, hasMore: nextOffset !== null, pending: 0 };
 }
 
 function accountSettings(username = signedInAs) {
@@ -165,6 +166,11 @@ const fixtureHandler = async (request, response, benchmarkHandler) => {
   const url = new URL(request.url || "/", "http://127.0.0.1:4173");
   if (benchmarkHandler?.(request, response, url)) return;
   if (url.pathname === "/health") return send(response, 200, { ok: true });
+  if (url.pathname === "/service-worker.js") {
+    response.writeHead(200, { "content-type": "application/javascript", "cache-control": "no-cache" });
+    response.end(await readFile(join(staticRoot, "service-worker.js")));
+    return;
+  }
   if (url.pathname === "/__request-history" && request.method === "POST") {
     let body = "";
     request.on("data", chunk => { body += chunk; });
@@ -210,6 +216,17 @@ const fixtureHandler = async (request, response, benchmarkHandler) => {
   if (url.pathname === "/api/auth/logout" && request.method === "POST") {
     signedInAs = "";
     return send(response, 200, { message: "Signed out" });
+  }
+  if (url.pathname === "/api/me/discover") return send(response, 200, {
+    layout: { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] },
+    pending: [], recent: [],
+  });
+  if (url.pathname === "/api/me/new-releases" || url.pathname === "/api/me/upcoming-releases" || url.pathname === "/api/me/followed-artists") {
+    return send(response, 200, { items: [], page: 1, limit: 6, total: 0, hasMore: false,
+      followedCount: 0, pendingCount: 0, retryingCount: 0 });
+  }
+  if (url.pathname.startsWith("/api/me/followed-artists/") && request.method === "GET") {
+    return send(response, 200, { following: false });
   }
   if (url.pathname === "/api/settings") {
     return send(response, 200, {

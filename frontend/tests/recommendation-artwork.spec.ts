@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Route } from "@playwright/test";
 
-const variants = ["personal albums", "popular albums", "legacy albums", "legacy artists"] as const;
+const variants = ["similar albums", "discovery albums", "popular albums"] as const;
 type Variant = typeof variants[number];
 
 const artworkSvg = '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="320"><rect width="640" height="320" fill="#746acb"/></svg>';
@@ -12,28 +12,22 @@ function artworkItems(kind = "release-group") {
     name: `Artwork ${index + 1}`,
     artist: "Fixture Artist",
     type: kind === "artist" ? "Artist" : "Album",
-    reason: "Because you requested a favorite album",
+    availability: "missing", date: "2024-01-02",
     recentRelease: true,
     coverArt: state === "missing" ? "" : `/api/artwork/${kind}/${state}`,
   }));
 }
 
 function feed(variant: Variant) {
-  const base = { feedVersion: 5, refreshedAt: 1788652800, sections: [] };
-  if (variant === "personal albums") {
-    return {
-      ...base,
-      sections: [{ id: "familiar", title: "More from artists you love", items: artworkItems() }],
-    };
-  }
+  const base = { feedVersion: 8, refreshedAt: 1788652800, sections: [] };
   if (variant === "popular albums") {
     return { ...base, popularChart: { status: "ok" }, popularAlbums: artworkItems() };
   }
-  return {
-    ...base,
-    feedVersion: 1,
-    ...(variant === "legacy artists" ? { artists: artworkItems("artist") } : { albums: artworkItems() }),
-  };
+  const [id, title] = {
+    "similar albums": ["requests", "Similar to artists you follow"],
+    "discovery albums": ["discovery", "Try something new"],
+  }[variant];
+  return { ...base, sections: [{ id, title, items: artworkItems() }] };
 }
 
 async function layout(cards: Locator) {
@@ -49,8 +43,8 @@ async function layout(cards: Locator) {
       radius: style.borderRadius,
       overflow: style.overflow,
       artworkTop: artwork.top - origin,
-      infoTop: card.querySelector(".recommendation-info")!.getBoundingClientRect().top - origin,
-      requestTop: card.querySelector(".recommendation-request")!.getBoundingClientRect().top - origin,
+      infoTop: card.querySelector(".recommendation-info, .followed-release-info")!.getBoundingClientRect().top - origin,
+      requestTop: card.querySelector(".recommendation-request, .followed-release-action")!.getBoundingClientRect().top - origin,
       cardHeight: rect.height,
     };
   }));
@@ -60,8 +54,8 @@ async function expectAligned(cards: Locator, size: number) {
   const boxes = await layout(cards);
   expect(boxes).toHaveLength(3);
   for (const box of boxes) {
-    expect(box.width).toBe(size);
-    expect(box.height).toBe(size);
+    expect(box.width).toBeCloseTo(size, 1);
+    expect(box.height).toBeCloseTo(size, 1);
     expect(box).toEqual(boxes[0]);
   }
   return boxes;
@@ -90,7 +84,6 @@ test.beforeEach(async ({ request, page }) => {
   await request.post("/__reset");
   await request.post("/api/auth/login", { data: { username: "ada", password: "fixture-password" } });
   await page.route("**/api/settings", route => route.fulfill({ json: { lidarr: {}, plex: {} } }));
-  await page.route("**/api/discover/activity", route => route.fulfill({ json: { ok: true } }));
   await page.emulateMedia({ reducedMotion: "reduce" });
 });
 
@@ -109,7 +102,8 @@ for (const width of [1280, 390]) {
         const skeleton = page.locator("#recommendation-results .skeleton-art");
         await expect(skeleton).toHaveCount(8);
         const skeletonBox = await skeleton.first().boundingBox();
-        expect(skeletonBox!.width).toBe(width > 700 ? 210 : 176);
+        const size = width * (width > 700 ? 0.16 : 0.41);
+        expect(skeletonBox!.width).toBeCloseTo(size, 1);
         expect(skeletonBox!.height).toBe(skeletonBox!.width);
         await discover!.fulfill({ json: feed(variant) });
 
@@ -118,10 +112,8 @@ for (const width of [1280, 390]) {
         await cards.last().scrollIntoViewIfNeeded();
         await cards.first().scrollIntoViewIfNeeded();
         await expect.poll(() => artwork.length).toBe(2);
-        const personal = variant === "personal albums" || variant === "popular albums";
-        const size = personal ? (width > 700 ? 210 : 176) : (width > 700 ? 154 : 132);
         const before = await expectAligned(cards, size);
-        if (personal) expect(before[0].width).toBe(skeletonBox!.width);
+        expect(before[0].width).toBe(skeletonBox!.width);
 
         await releaseArtwork(artwork);
         await expectSettled(cards);
@@ -133,7 +125,7 @@ for (const width of [1280, 390]) {
         await expect(cards.nth(0).locator(".recommendation-art > img")).toHaveCount(1);
         await expect(cards.nth(1).locator(".recommendation-art > .recommendation-fallback")).toHaveCount(1);
         await expect(cards.nth(2).locator(".recommendation-art > .recommendation-fallback")).toHaveCount(1);
-        if (variant === "personal albums") {
+        if (variant === "similar albums") {
           await cards.first().locator("..").screenshot({ path: test.info().outputPath("artwork-alignment.png") });
         }
       });
@@ -141,7 +133,7 @@ for (const width of [1280, 390]) {
 
     test("similar artists keep their compact artwork frame when images fail", async ({ page }) => {
       const artwork: Route[] = [];
-      await page.route("**/api/discover", route => route.fulfill({ json: feed("personal albums") }));
+      await page.route("**/api/discover", route => route.fulfill({ json: feed("similar albums") }));
       await page.route("**/api/music/artist/fixture-artist/similar?*", route => route.fulfill({ json: {
         artists: artworkItems("artist"), configured: true, hasMore: false, pending: 0,
       } }));
@@ -152,7 +144,11 @@ for (const width of [1280, 390]) {
       await expect(cards).toHaveCount(3);
       await cards.first().scrollIntoViewIfNeeded();
       await page.mouse.move(0, 0);
-      await expect(cards.first().locator(".recommendation-art")).toHaveCSS("transform", "none");
+      // Scrolling a new panel under the pointer can hover any of its cards.
+      // Compare resting geometry only once every hover transform has finished.
+      for (const frame of await cards.locator(".recommendation-art").all()) {
+        await expect(frame).toHaveCSS("transform", "none");
+      }
       await expect.poll(() => artwork.length).toBe(2);
       const before = await expectAligned(cards, 64);
       await releaseArtwork(artwork);

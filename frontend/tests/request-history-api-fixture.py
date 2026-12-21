@@ -23,7 +23,7 @@ def respond(app, payload):
     items = payload["items"]
     username = payload.get("username") or "ada"
     columns = ("id", "kind", "mbid", "name", "artist_name", "anime_name", "anime_slug",
-               "song_title", "theme_label", "theme_id", "created_at", "use_for_recommendations")
+               "song_title", "theme_label", "theme_id", "created_at")
     with db() as connection:
         connection.execute("DELETE FROM request_history")
         connection.execute("DELETE FROM request_history_search_aliases")
@@ -38,7 +38,7 @@ def respond(app, payload):
             connection.execute("INSERT INTO request_history_search_entities VALUES (?, ?, ?)", (item["id"], item["kind"], item["mbid"]))
             save_names(connection, item["kind"], item["mbid"], item.get("aliases", []))
     plex = {"artistsByMbid": {}, "releaseGroupsByMbid": {}}
-    albums, downloads, queued = {}, {}, set()
+    albums, downloads, queued = {}, {}, {}
     for item in items:
         if item.get("availableInPlex"):
             entry = {"url": item.get("plexUrl") or "", "plexampUrl": item.get("plexampUrl") or ""}
@@ -48,11 +48,11 @@ def respond(app, payload):
         elif item.get("requestStatus") == "downloading":
             downloads[item["mbid"]] = {"progress": 25, "status": "downloading"}
         elif item.get("requestStatus") == "queued":
-            queued.add(item["mbid"])
+            queued[item["mbid"]] = {"retrying": False, "refreshing": False, "searching": False}
     with patch("backend.routes.account._profile_plex_index", return_value=plex), \
          patch("backend.services.lidarr.cached_library_availability", return_value=albums), \
          patch("backend.services.lidarr.cached_download_availability", return_value=downloads), \
-         patch("backend.routes.account.pending_lidarr_search_mbids", return_value=queued):
+         patch("backend.request_progress._pending_jobs", return_value=queued):
         client = app.test_client()
         with client.session_transaction() as session:
             session["user_id"] = user_id

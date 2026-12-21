@@ -1,9 +1,8 @@
 """Regression tests for privacy-scoped Last.fm response retention."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:  # Support direct execution: python tests/test_lastfm_cache_privacy.py
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import time
@@ -12,7 +11,6 @@ from unittest.mock import patch
 
 import requests
 from werkzeug.security import generate_password_hash
-
 
 from backend.api_cache import cache_db, cache_key
 from backend.application import create_app

@@ -5,17 +5,14 @@ from urllib.parse import urlsplit
 
 import requests
 
-if __package__ == "backend.services":
-    from ..http_security import request_without_redirects
-    from . import plex
-else:  # Support the existing `python backend/app.py` entry point.
-    from http_security import request_without_redirects
-    from services import plex
-
+from ..health import timed_request
+from ..http_security import request_without_redirects
+from . import plex
 
 HISTORY_ENDPOINT = "/status/sessions/history/all"
 DEFAULT_PAGE_SIZE = 200
 TRACK_TYPES = frozenset({"track", "10"})
+HISTORY_COLLECTIONS = ("Metadata", "Track", "Audio", "Video", "_children")
 
 
 def _headers(config, *, start=None, size=None):
@@ -36,26 +33,6 @@ def _as_list(value):
     return value if isinstance(value, list) else [value]
 
 
-def _container(response):
-    try:
-        payload = response.json()
-    except (TypeError, ValueError) as exc:
-        raise ValueError("Plex returned an invalid JSON response") from exc
-    if not isinstance(payload, dict):
-        raise ValueError("Plex returned an invalid JSON document")
-    container = payload.get("MediaContainer", payload)
-    if not isinstance(container, dict):
-        raise ValueError("Plex returned an invalid MediaContainer")
-    return container
-
-
-def _integer(value, default=None):
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return default
-
-
 def _timestamp(value):
     try:
         return float(value)
@@ -67,7 +44,7 @@ def _metadata(container):
     """Return history records across the JSON collection names Plex has used."""
     items = []
     seen = set()
-    for collection in ("Metadata", "Track", "Audio", "Video", "_children"):
+    for collection in HISTORY_COLLECTIONS:
         values = _as_list(container.get(collection))
         for item in values:
             if not isinstance(item, dict) or id(item) in seen:
@@ -88,14 +65,15 @@ def selected_music_section_ids(config):
 
 def accounts(config):
     """Return server-local Plex account IDs and their username-like aliases."""
-    response = request_without_redirects(
+    response = timed_request(
+        "Plex", request_without_redirects,
         requests.get,
         f"{config['url']}/accounts",
         headers=_headers(config),
         timeout=12,
     )
     response.raise_for_status()
-    container = _container(response)
+    container = plex.collection_container(response, ("Account", "User"), allow_unwrapped=True)
     records = []
     for item in (
         _as_list(container.get("Account"))
@@ -238,6 +216,7 @@ def _server_history(
     selected_artists = {str(value) for value in artist_rating_keys}
     selected_albums = {str(value) for value in album_rating_keys}
     start = 0
+    total = None
     previous_page_identity = None
     while True:
         # Plex conventionally accepts these two X-Plex-Container values as
@@ -254,7 +233,8 @@ def _server_history(
             "sort": "viewedAt:desc",
             **pagination,
         }
-        response = request_without_redirects(
+        response = timed_request(
+            "Plex", request_without_redirects,
             requests.get,
             f"{config['url']}{HISTORY_ENDPOINT}",
             params=params,
@@ -262,8 +242,10 @@ def _server_history(
             timeout=30,
         )
         response.raise_for_status()
-        container = _container(response)
+        container = plex.collection_container(response, HISTORY_COLLECTIONS, allow_unwrapped=True)
         items = _metadata(container)
+        returned = len(items)
+        total = plex.page_total(container, start, returned, total)
         diagnostics["pages"] += 1
         diagnostics["scanned"] += len(items)
         page_identity = tuple(
@@ -311,11 +293,7 @@ def _server_history(
             if float(since) <= event["played_at"] <= float(until):
                 yield event
 
-        returned = len(items)
-        total = _integer(container.get("totalSize"))
-        response_offset = _integer(container.get("offset"), start)
-        response_size = _integer(container.get("size"), returned)
-        next_start = response_offset + returned
+        next_start = start + returned
         timestamps = [
             timestamp
             for item in items
@@ -329,11 +307,8 @@ def _server_history(
             or page_precedes_retention_window
             or (total is not None and next_start >= total)
             or (total is None and returned < page_size)
-            or (response_size is not None and response_size == 0)
         ):
             break
-        if next_start <= start:
-            raise ValueError("Plex history pagination returned an invalid offset")
         start = next_start
 
 

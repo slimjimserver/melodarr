@@ -6,13 +6,8 @@ from uuid import UUID
 
 import requests
 
-if __package__ == "backend.services":
-    from ..storage import db
-    from . import animethemes, musicbrainz
-else:
-    from storage import db
-    from services import animethemes, musicbrainz
-
+from ..storage import db
+from . import animethemes, musicbrainz
 
 _VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377"
 
@@ -201,10 +196,7 @@ def _backfill(mbid):
     if not sources:
         return
     # Import lazily: the release association service also calls sync().
-    if __package__ == "backend.services":
-        from . import anime_musicbrainz, anime_theme_links
-    else:
-        from services import anime_musicbrainz, anime_theme_links
+    from . import anime_musicbrainz, anime_theme_links
     for source in sources:
         anime = animethemes.detail(source["anime_slug"])
         if not anime:

@@ -1,0 +1,104 @@
+@media (max-width: 1366px) {
+  header { gap: 18px; padding-inline: 28px; }
+  .header-nav { gap: 0; }
+  .header-nav .nav-link { padding-inline: 8px; }
+}
+
+@media (max-width: 1200px) {
+  .status { display: none; }
+  /* The navigation takes up the space between the logo and account controls
+     when the service status and its auto margin are hidden. */
+  .header-nav { flex: 1; max-width: 560px; margin-inline: auto; }
+  .header-nav .nav-link { flex: auto; justify-content: center; }
+}
+
+@media (max-width: 1100px) {
+  .theme-label { display: none; }
+  .theme-toggle { width: 44px; min-width: 44px; height: 44px; flex: 0 0 44px; padding: 0; }
+}
+
+@media (min-width: 701px) and (max-width: 900px) {
+  /* Reduce the gutters when less than 688px would remain for the header. */
+  header { gap: 8px; padding-inline: clamp(12px, 50vw - 344px, 28px); }
+  .header-nav .nav-link { padding-inline: 2px; }
+  .logout { display: grid; flex: 0 0 44px; width: 44px; height: 44px; place-items: center; padding: 0; }
+  .logout-icon { display: block; }
+  .logout-label { position: absolute; width: 1px; height: 1px; overflow: hidden; margin: -1px; clip: rect(0 0 0 0); white-space: nowrap; }
+}
+
+@media (max-width: 700px) {
+  header { padding-right: 14px; padding-left: 14px; }
+
+  .maintenance-table-wrap { overflow: visible; border: 0; background: transparent; }
+  .maintenance-table, .maintenance-table tbody { display: block; }
+  .maintenance-table thead { display: none; }
+  .maintenance-table tbody { display: grid; gap: 11px; }
+  .maintenance-table tr { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); overflow: hidden; border: 1px solid var(--border); border-radius: 13px; background: var(--surface); }
+  .maintenance-table td { display: grid; min-width: 0; gap: 5px; border-bottom: 0; padding: 10px 13px; overflow-wrap: anywhere; text-align: left; white-space: normal; }
+  .maintenance-table td::before { color: var(--foreground-muted); font-size: 9px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+  .maintenance-table td:first-child { grid-column: 1 / -1; border-bottom: 1px solid var(--border); padding-top: 13px; padding-bottom: 13px; }
+  .maintenance-table td:last-child { grid-column: 1 / -1; border-top: 1px solid var(--border); padding-top: 10px; padding-bottom: 13px; text-align: left; }
+  .maintenance-table td:last-child button { width: 100%; min-height: 44px; }
+  .maintenance-table td[colspan] { display: block; grid-column: 1 / -1; border: 0; padding: 24px 16px; text-align: center; }
+  .maintenance-table td[colspan]::before { display: none; }
+  .maintenance-table .job-status { white-space: normal; }
+
+  #jobs-table td:nth-child(1)::before { content: "Job name"; }
+  #jobs-table td:nth-child(2)::before { content: "Type"; }
+  #jobs-table td:nth-child(3)::before { content: "Schedule"; }
+  #jobs-table td:nth-child(4) { grid-column: 1 / -1; }
+  #jobs-table td:nth-child(4)::before { content: "Status"; }
+  #jobs-table td:nth-child(5)::before { content: "Action"; }
+
+  #cache-table td:nth-child(1)::before { content: "Cache name"; }
+  #cache-table td:nth-child(2)::before { content: "Entries"; }
+  #cache-table td:nth-child(3)::before { content: "Expired / misses"; }
+  #cache-table td:nth-child(4)::before { content: "Size"; }
+  #cache-table td:nth-child(5)::before { content: "Latest expiry"; }
+  #cache-table td:nth-child(6)::before { content: "Action"; }
+}
+
+@media (max-width: 360px) {
+  header { gap: 8px; padding-right: 8px; padding-left: 8px; }
+  /* System font metrics vary by platform. Let the wordmark yield space while
+     keeping the logo and all three header controls at their existing sizes. */
+  .brand { flex-shrink: 1; gap: 6px; }
+  .brand img { flex: none; }
+  .brand > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}
+
+@media (max-width: 319px) {
+  header { gap: 6px; }
+}
+
+/* Keep the wordmark while at least 52px remains for its text. */
+@media (max-width: 259px) {
+  .brand > span { display: none; }
+}
+
+/* The logo, three controls, gaps and gutters need 36 + 3×44 + 3×6 + 16px. */
+@media (max-width: 201px) {
+  header { gap: 2px; padding-inline: 4px; }
+  .brand img { width: 28px; height: 28px; }
+}
+
+/* Narrow reflow viewports still need all the destinations at browser zoom. */
+@media (max-width: 299px) {
+  :root { --tab-bar-height: calc(100px + var(--safe-bottom)); }
+  .tab-bar { grid-auto-flow: row; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .tab-bar .nav-link { padding: 2px; gap: 1px; }
+  main { padding-inline: 10px; }
+  .auth-view { padding: 8px; }
+  .auth-card, .setup-card { padding: 12px; overflow-wrap: anywhere; }
+  .auth-card h1, .setup-panel h1 { font-size: 26px; }
+  .setup-brand { flex-wrap: wrap; font-size: 22px; }
+  .setup-steps { grid-auto-flow: row; gap: 2px; }
+  .setup-steps li { padding: 4px; justify-content: start; }
+  .setup-steps li span { display: inline; }
+  .plex-signin-box { padding: 8px; }
+  .auth-view .plex-button { padding-inline: 4px; flex-wrap: wrap; }
+  .auth-view .plex-button img { max-width: 100%; }
+  #request-dialog { width: calc(100% - 12px); max-width: none; }
+  #request-form select { padding-inline: 2px; font-size: 14px; }
+  #request-form .dialog-title h2 { font-size: 20px; }
+}

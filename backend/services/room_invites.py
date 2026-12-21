@@ -5,10 +5,7 @@ import hmac
 import secrets
 from hashlib import sha256
 
-if __package__ == "backend.services":
-    from ..config import load_session_secret
-else:
-    from config import load_session_secret
+from ..config import load_session_secret
 
 
 def _token(room_id, nonce):

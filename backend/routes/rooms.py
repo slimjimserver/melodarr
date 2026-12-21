@@ -1,6 +1,7 @@
 """Small Rooms HTTP boundary: opaque choices, scoped guests, host-only controls."""
 
 import json
+import logging
 import re
 import time
 from functools import wraps
@@ -16,27 +17,20 @@ from flask import (
     current_app,
     jsonify,
     request,
-    session,
     stream_with_context,
 )
 
-if __package__ == "backend.routes":
-    from .. import storage
-    from ..artwork_cache import cached_artwork, serve_cached_artwork
-    from ..responses import api_error
-    from ..security import current_user, login_required
-    from ..services import musicbrainz, plex_rooms, room_diagnostics, rooms
-    from .discovery import _search_response
-else:
-    import storage
-    from artwork_cache import cached_artwork, serve_cached_artwork
-    from responses import api_error
-    from routes.discovery import _search_response
-    from security import current_user, login_required
-    from services import musicbrainz, plex_rooms, room_diagnostics, rooms
-
+from .. import storage
+from ..artwork_cache import cached_artwork, serve_cached_artwork
+from ..responses import api_error
+from ..search import planning, service
+from ..security import current_user, login_required, valid_session_csrf
+from ..services import musicbrainz, plex_rooms, room_diagnostics, rooms
 
 blueprint = Blueprint("rooms", __name__)
+logger = logging.getLogger(__name__)
+_SEARCH_STREAM = "application/x-ndjson"
+_SEARCH_ERROR = "Track search could not be completed. Retry shortly."
 _streams = Semaphore(6)  # Reserve production request threads for ordinary APIs.
 _stream_lock = Lock()
 _stream_identities = set()
@@ -149,12 +143,8 @@ def participant(room, *, mutation=False):
         and room["host_user_id"] == user["id"]
         and not (mutation and request.headers.get("X-Room-CSRF"))
     ):
-        if mutation:
-            expected = session.get("csrf_token", "")
-            if not expected or not compare_digest(
-                expected.encode(), request.headers.get("X-CSRF-Token", "").encode()
-            ):
-                raise rooms.RoomError("Invalid or missing CSRF token.", 403)
+        if mutation and not valid_session_csrf():
+            raise rooms.RoomError("Invalid or missing CSRF token.", 403)
         return {"id": f"host:{user['id']}", "name": str(user["username"]), "host": True}
     guest = rooms.guest(room, request.cookies.get("room_guest"))
     if not guest:
@@ -185,6 +175,8 @@ def private_response(response):
         response.cache_control.private = True
     else:
         response.headers["Cache-Control"] = "no-store"
+    if request.endpoint == "rooms.search":
+        response.vary.add("Accept")
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["X-Content-Type-Options"] = "nosniff"
     if response.status_code == 429:
@@ -303,6 +295,39 @@ def state(code):
     )
 
 
+def _project_choices(choices, host):
+    if host:
+        return choices
+    return [
+        {**choice, "state": "ready" if choice["state"] == "ready" else "requested"}
+        for choice in choices
+    ]
+
+
+def _search_frames(room, query, plan, local, identities, *, host, force_musicbrainz):
+    # Use captured request values only. No Flask context or DB transaction
+    # needs to live across the yield while a guest queues the first results.
+    yield json.dumps({"phase": "plex", "results": _project_choices(local, host)}) + "\n"
+
+    frame = {"phase": "catalog", "results": []}
+    try:
+        if len(local) < rooms.SEARCH_RESULT_LIMIT:
+            payload = service.search_room_tracks(query, plan, force_musicbrainz=force_musicbrainz)
+            results = payload["results"]
+            extra = rooms.catalog_plex_tracks(
+                room, results, artist_search=payload.get("source") == "artist_tracks",
+                known_recordings=identities.recordings,
+            )
+            choices = rooms.save_choices(
+                room, results, plex_tracks=extra, local_identities=identities,
+            )
+            frame["results"] = _project_choices(choices, host)
+    except Exception as exc:  # noqa: BLE001 - headers and playable choices have already been sent
+        logger.warning("Room catalog search failed (%s)", type(exc).__name__)
+        frame["error"] = _SEARCH_ERROR
+    yield json.dumps(frame) + "\n"
+
+
 @blueprint.get("/api/rooms/<code>/search")
 @boundary
 def search(code):
@@ -313,22 +338,38 @@ def search(code):
     query = request.args.get("q", "").strip()
     if not 2 <= len(query) <= 200:
         raise rooms.RoomError("Search for tracks using 2 to 200 characters.")
-    # Same implementation as /api/v1/search?type=track, with an allowlist at
-    # the public boundary. Plex availability details never reach guests.
-    response = current_app.make_response(
-        _search_response(query=query, search_type="track")
-    )
-    if response.status_code != 200:
-        return api_error(
-            "Track search could not be completed. Retry shortly.", response.status_code
+    plan = planning.track_search_plan(query)
+    force_musicbrainz = request.args.get("musicbrainz") == "1"
+    if request.accept_mimetypes.best_match(["application/json", _SEARCH_STREAM]) == _SEARCH_STREAM:
+        # Handle a Room closing during the first lookup before sending headers.
+        identities = rooms.PlexChoices()
+        tracks = rooms.search_plex_tracks(room, plan, include_artist=True)
+        local = rooms.save_choices(room, [], plex_tracks=tracks, local_identities=identities)
+        return Response(
+            _search_frames(
+                room, query, plan, local, identities, host=person["host"], force_musicbrainz=force_musicbrainz,
+            ),
+            mimetype=_SEARCH_STREAM, headers={"X-Accel-Buffering": "no"},
         )
-    choices = rooms.save_choices(room, response.get_json().get("results", []))
-    if not person["host"]:
-        choices = [
-            {**choice, "state": "ready" if choice["state"] == "ready" else "requested"}
-            for choice in choices
-        ]
-    return jsonify({"results": choices})
+
+    # Existing JSON clients keep their original one-shot ordering and status.
+    try:
+        payload = service.search_room_tracks(query, plan, force_musicbrainz=force_musicbrainz)
+    except service.SearchUnavailable:
+        results = []
+        plex_tracks = rooms.search_plex_tracks(room, plan)
+        if not plex_tracks:
+            return api_error(_SEARCH_ERROR, 502)
+    else:
+        results = payload["results"]
+        artist_search = payload.get("source") == "artist_tracks"
+        plex_tracks = [] if artist_search else rooms.search_plex_tracks(room, plan)
+        plex_tracks.extend(rooms.catalog_plex_tracks(
+            room, results, artist_search=artist_search,
+            known_recordings={track["musicbrainzRecordingId"] for track in plex_tracks},
+        ))
+    choices = rooms.save_choices(room, results, plex_tracks=plex_tracks)
+    return jsonify({"results": _project_choices(choices, person["host"])})
 
 
 @blueprint.post("/api/rooms/<code>/entries")
@@ -460,9 +501,14 @@ def _has_artwork(state, path):
 def plex_artwork(code, cache_key):
     room = code_room(code)
     participant(room)
-    if not re.fullmatch(r"plex-album-[0-9a-f]{64}", cache_key) or not _has_artwork(
-        rooms.snapshot(room["code"], room_id=room["id"]), request.path
-    ):
+    if not re.fullmatch(r"plex-album-[0-9a-f]{64}", cache_key):
+        raise rooms.RoomError("Artwork unavailable.", 404)
+    choice_id = request.args.get("choice")
+    if choice_id is not None:
+        allowed = rooms.choice_has_artwork(room, choice_id, cache_key)
+    else:
+        allowed = _has_artwork(rooms.snapshot(room["code"], room_id=room["id"]), request.path)
+    if not allowed:
         raise rooms.RoomError("Artwork unavailable.", 404)
     return serve_cached_artwork(cache_key, size=request.args.get("size") or "thumb")
 

@@ -2,43 +2,30 @@
 
 import re
 import sqlite3
+import unicodedata
 
 from flask import Blueprint, jsonify, request
 from werkzeug.security import generate_password_hash
 
-if __package__ == "backend.routes":
-    from .account import (
-        _profile_history_item,
-        _profile_plex_index,
-        _requested_page,
-        apply_release_group_lifecycle,
-    )
-    from ..responses import api_error
-    from ..security import admin_required, current_user
-    from ..services import lastfm
-    from ..storage import (
-        db,
-        delete_recommendation_cache,
-        get_lastfm_api_key,
-    )
-    from ..workers import recommendations as recommendation_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from routes.account import (
-        _profile_history_item,
-        _profile_plex_index,
-        _requested_page,
-        apply_release_group_lifecycle,
-    )
-    from responses import api_error
-    from security import admin_required, current_user
-    from services import lastfm
-    from storage import (
-        db,
-        delete_recommendation_cache,
-        get_lastfm_api_key,
-    )
-    from workers import recommendations as recommendation_worker
-
+from ..request_progress import apply_request_progress, request_status_filter
+from ..responses import api_error
+from ..security import admin_required, current_user
+from ..services import lastfm
+from ..storage import (
+    db,
+    delete_recommendation_cache,
+    get_lastfm_api_key,
+)
+from ..workers import recommendations as recommendation_worker
+from .account import (
+    _apply_history_metadata,
+    _history_anime_links,
+    _history_metadata,
+    _needs_history_metadata,
+    _profile_history_item,
+    _profile_plex_index,
+    _requested_page,
+)
 
 blueprint = Blueprint("admin", __name__)
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]{3,32}")
@@ -129,22 +116,26 @@ def _get_user(connection, user_id):
     ).fetchone()
 
 
+def _requester_name(row):
+    if row["source"] == "automation":
+        return "Automation API"
+    if row["plex_id"] and row["plex_username"]:
+        return row["plex_username"]
+    return row["local_username"]
+
+
 def _requester_payload(row):
     """Describe a real account or the explicit automation origin."""
     if row["source"] == "automation":
         return {
             "id": None,
-            "username": "Automation API",
+            "username": _requester_name(row),
             "userType": "automation",
         }
     is_plex_user = bool(row["plex_id"])
     return {
         "id": row["user_id"],
-        "username": (
-            row["plex_username"] or row["local_username"]
-            if is_plex_user
-            else row["local_username"]
-        ),
+        "username": _requester_name(row),
         "localUsername": row["local_username"],
         "userType": "plex" if is_plex_user else "local",
         "role": row["role"],
@@ -168,6 +159,96 @@ def users():
     return jsonify({"users": [_user_payload(row) for row in rows]})
 
 
+def _admin_search_key(text):
+    """Preserve punctuation and match the admin UI's accent-insensitive search."""
+    return re.sub(r"[\u0300-\u036f]", "", unicodedata.normalize("NFKD", text)).lower().strip()
+
+
+def _matching_request_page(cursor, query, offset, plex_index):
+    """Search the same fields the cards display, retaining just one matching page.
+
+    Legacy rows can get their artist, type and date from the metadata cache or
+    Plex. Scan in bounded batches so those fields are searchable too, without
+    fetching lifecycle data or anime links for the entire history.
+    """
+    rows = []
+    total = 0
+    while batch := cursor.fetchmany(400):
+        metadata = _history_metadata(batch, allow_expired=False)
+        for row in batch:
+            if _needs_history_metadata(row):
+                row = dict(row)
+                _apply_history_metadata(row, plex_index, metadata_cache=metadata)
+            fields = (
+                row["name"], row["artist_name"], row["release_type"], row["release_date"],
+                _requester_name(row), row["local_username"], row["plex_email"],
+            )
+            if query not in _admin_search_key(" ".join(str(value) for value in fields if value)):
+                continue
+            if offset <= total < offset + REQUESTS_PAGE_SIZE:
+                rows.append(row)
+            total += 1
+    return rows, total
+
+
+def _request_page(page, query, kind, plex_index, status, availability):
+    offset = (page - 1) * REQUESTS_PAGE_SIZE
+    filters = []
+    parameters = {"kind": kind, "limit": REQUESTS_PAGE_SIZE, "offset": offset}
+    if kind != "all":
+        filters.append("kind = :kind")
+    if status != "all":
+        filters.append("request_history_available(kind, mbid) = :available")
+        parameters["available"] = int(status == "available")
+    where = " WHERE " + " AND ".join(filters) if filters else ""
+    sql = f"""
+        WITH request_events AS (
+            SELECT
+                id AS request_id, 'user' AS source, user_id,
+                kind, mbid, name, artist_name, release_type, release_date,
+                anime_slug, anime_name, theme_id, theme_label,
+                song_id, song_title, created_at
+            FROM request_history{where}
+            UNION ALL
+            SELECT
+                id AS request_id, source, user_id,
+                kind, mbid, name, artist_name, release_type, release_date,
+                NULL, NULL, NULL, NULL, NULL, NULL, created_at
+            FROM automation_request_history{where}
+        )
+        SELECT
+            request_events.*,
+            users.username AS local_username,
+            users.role,
+            users.plex_id,
+            users.plex_username,
+            users.plex_email,
+            users.plex_avatar
+        FROM request_events
+        LEFT JOIN users ON users.id = request_events.user_id
+        WHERE request_events.source = 'automation' OR users.id IS NOT NULL
+        ORDER BY request_events.created_at DESC,
+                 request_events.request_id DESC, request_events.source DESC
+    """
+
+    with db() as connection:
+        if status != "all":
+            connection.create_function("request_history_available", 2, availability, deterministic=True)
+        if query:
+            return _matching_request_page(connection.execute(sql, parameters), query, offset, plex_index)
+
+        # Keep ordinary browsing on the fast SQL pagination path. The count
+        # and page should see the same snapshot if another request arrives.
+        connection.execute("BEGIN")
+        total = connection.execute(
+            f"SELECT (SELECT COUNT(*) FROM request_history{where}) + "
+            f"(SELECT COUNT(*) FROM automation_request_history{where}) AS total",
+            parameters,
+        ).fetchone()["total"]
+        rows = connection.execute(sql + " LIMIT :limit OFFSET :offset", parameters).fetchall()
+        return rows, total
+
+
 @blueprint.get("/api/admin/requests")
 @admin_required
 def requests():
@@ -175,48 +256,20 @@ def requests():
     page = _requested_page()
     if page is None:
         return api_error("Page must be a positive integer.")
-
-    with db() as connection:
-        total = connection.execute(
-            "SELECT (SELECT COUNT(*) FROM request_history) + "
-            "(SELECT COUNT(*) FROM automation_request_history) AS total"
-        ).fetchone()["total"]
-        rows = connection.execute(
-            """
-            WITH request_events AS (
-                SELECT
-                    id AS request_id, 'user' AS source, user_id,
-                    kind, mbid, name, artist_name, release_type, release_date,
-                    anime_slug, anime_name, theme_id, theme_label,
-                    song_id, song_title, created_at
-                FROM request_history
-                UNION ALL
-                SELECT
-                    id AS request_id, source, user_id,
-                    kind, mbid, name, artist_name, release_type, release_date,
-                    NULL, NULL, NULL, NULL, NULL, NULL, created_at
-                FROM automation_request_history
-            )
-            SELECT
-                request_events.*,
-                users.username AS local_username,
-                users.role,
-                users.plex_id,
-                users.plex_username,
-                users.plex_email,
-                users.plex_avatar
-            FROM request_events
-            LEFT JOIN users ON users.id = request_events.user_id
-            WHERE request_events.source = 'automation' OR users.id IS NOT NULL
-            ORDER BY request_events.created_at DESC,
-                     request_events.request_id DESC, request_events.source DESC
-            LIMIT ? OFFSET ?
-            """,
-            (REQUESTS_PAGE_SIZE, (page - 1) * REQUESTS_PAGE_SIZE),
-        ).fetchall()
+    query = request.args.get("q", "").strip()
+    if len(query) > 500:
+        return api_error("Search must be 500 characters or fewer.")
+    query = _admin_search_key(query)
+    kind = request.args.get("kind", "all")
+    if kind not in {"all", "artist", "release-group"}:
+        return api_error("Kind must be all, artist, or release-group.")
+    status = request.args.get("status", "all")
+    if status not in {"all", "requested", "available"}:
+        return api_error("Status must be all, requested, or available.")
 
     plex_index = _profile_plex_index()
-    anime_link_cache = {}
+    availability, snapshots = request_status_filter(status, plex_index)
+    rows, total = _request_page(page, query, kind, plex_index, status, availability)
     lifecycle_rows = [
         {
             "id": (
@@ -228,17 +281,20 @@ def requests():
         }
         for row in rows
     ]
-    apply_release_group_lifecycle(lifecycle_rows)
+    apply_request_progress(lifecycle_rows, plex_index, snapshots=snapshots, admin=True)
+    anime_link_cache = _history_anime_links(lifecycle_rows)
+    metadata_cache = {} if query else _history_metadata(lifecycle_rows, allow_expired=False)
     payload = []
     for row, lifecycle_row in zip(rows, lifecycle_rows):
         history_item = _profile_history_item(
             lifecycle_row,
             plex_index,
             anime_link_cache,
+            metadata_cache=metadata_cache,
         )
         history_item["requester"] = _requester_payload(row)
         payload.append(history_item)
-    return jsonify({
+    response = jsonify({
         "requests": payload,
         "pagination": {
             "page": page,
@@ -249,6 +305,8 @@ def requests():
             ),
         },
     })
+    response.cache_control.no_store = True
+    return response
 
 
 @blueprint.patch("/api/admin/users/<int:user_id>")

@@ -4,8 +4,9 @@ Every fixture lives in the process-wide isolated test database. Search keeps
 its existing release-group cards; state describes the matched recording only.
 """
 
-from ._test_environment import TEST_ROOT  # noqa: F401
-from .test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import statistics
@@ -13,10 +14,22 @@ import time
 from contextlib import contextmanager
 from unittest.mock import patch
 
+import requests
+
 from backend import api_cache, cache_memo, storage, track_search_index
-from backend.routes import discovery
-from backend.services import lidarr, musicbrainz, plex, recording_acquisition, recording_requests, release_requests
-from backend.workers import lidarr_library, lidarr_searches, plex as plex_worker
+from backend.search import local, planning, providers
+from backend.services import (
+    deezer,
+    lidarr,
+    listenbrainz,
+    musicbrainz,
+    recording_acquisition,
+    recording_requests,
+    release_requests,
+)
+from backend.workers import lidarr_library, lidarr_searches
+from backend.workers import plex as plex_worker
+from tests.helpers import DatabaseTestCase
 
 
 def mbid(number):
@@ -40,8 +53,8 @@ class TrackSearchStateTests(DatabaseTestCase):
         with storage.db() as connection:
             self.user_id = connection.execute("SELECT id FROM users").fetchone()[0]
         storage.save_service("plex", {"machineIdentifier": "server", "librarySectionIds": ["1"]})
-        self.original_local_resolution = discovery._local_track_resolution
-        self.local = self.enterContext(patch.object(discovery, "_local_track_resolution", side_effect=lambda plan: {"plan": plan, "results": []}))
+        self.original_local_resolution = local.local_track_resolution
+        self.local = self.enterContext(patch.object(local, "local_track_resolution", side_effect=lambda plan: {"plan": plan, "results": []}))
         self.search_provider = self.enterContext(patch.object(musicbrainz, "search", side_effect=self.provider))
         self.enterContext(patch("requests.sessions.Session.request", side_effect=AssertionError("Live provider call")))
         self.enterContext(patch.object(recording_acquisition, "resolve", side_effect=AssertionError("Acquisition resolution")))
@@ -104,6 +117,43 @@ class TrackSearchStateTests(DatabaseTestCase):
         self.assertEqual(state["status"], "ready")
         self.assertTrue(state["available"])
         self.assertEqual(state["plexCopyCount"], 1)
+
+    @patch("backend.services.plex.cached_library_index")
+    def test_ready_track_opens_its_album_but_another_track_is_still_requestable(self, index):
+        album = {"url": "https://app.plex.tv/desktop/#!/album", "plexampUrl": "https://listen.plex.tv/album/one"}
+        index.return_value = {"releaseGroupsByMbid": {GROUP: [album]}}
+        self.copies()
+        result = self.search()[0]
+        self.assertEqual(result["plex"], album)
+        self.assertEqual(set(result["recordingState"]), COMPACT_FIELDS)
+        self.recordings = [self.recording(mbid(2), GROUP)]
+        missing = self.search()[0]
+        self.assertEqual(missing["recordingState"]["status"], "not_requested")
+        self.assertNotIn("plex", missing)
+        index.assert_called_once()
+
+    @patch("backend.services.plex.cached_library_index")
+    def test_fallback_uses_only_selected_plex_parents_in_one_batch(self, index):
+        index.return_value = {"releaseGroupsByRatingKey": {
+            "11": {"url": "https://app.plex.tv/desktop/#!/hidden"},
+            "22": {"url": "https://app.plex.tv/desktop/#!/owned"},
+        }}
+        track_search_index.index_plex_library({"serverId": "server", "tracks": [
+            {"ratingKey": key, "key": "/library/metadata/" + key, "albumRatingKey": parent,
+             "musicbrainzRecordingId": RECORDING, "librarySectionId": section}
+            for key, parent, section in [("1", "11", "2"), ("2", "22", "1")]
+        ]})
+        self.recordings[0]["releases"].append({
+            "id": mbid(3002), "title": "Album", "release-group": {"id": mbid(1002), "primary-type": "Album"},
+        })
+        with patch.object(track_search_index, "plex_recording_tracks_batch",
+                          wraps=track_search_index.plex_recording_tracks_batch) as batch:
+            results = self.search()
+        batch.assert_called_once_with("server", [RECORDING], section_ids=["1"])
+        self.assertEqual(len(results), 2)
+        for result in results:
+            self.assertEqual(result["plex"], {"url": "https://app.plex.tv/desktop/#!/owned", "plexampUrl": ""})
+            self.assertNotIn("tracks", result["recordingState"])
 
     def test_b_multiple_plex_copies_do_not_duplicate_cards_or_count_isrcs(self):
         self.copies(2)
@@ -198,7 +248,7 @@ class TrackSearchStateTests(DatabaseTestCase):
 
     def test_k_release_group_alias_fallback_does_not_invent_recording(self):
         self.recordings = []
-        with patch.object(discovery, "_track_release_group_alias_results", return_value=[{"id": GROUP, "name": "Song Single"}]):
+        with patch.object(providers, "track_release_group_alias_results", return_value=[{"id": GROUP, "name": "Song Single"}]):
             result = self.search()[0]
         self.assertNotIn("recordingMbid", result)
         self.assertNotIn("recordingState", result)
@@ -303,16 +353,130 @@ class TrackSearchStateTests(DatabaseTestCase):
 
     def test_o_ranking_and_card_fields_stay_unchanged(self):
         self.recordings = [self.recording(mbid(i), mbid(1000 + i), score=100 - i) for i in (3, 1, 2)]
-        baseline = discovery._recording_release_group_results({"recordings": self.recordings}, discovery._track_search_plan("Song"))
+        baseline = providers.recording_release_group_results({"recordings": self.recordings}, planning.track_search_plan("Song"))
         enriched = self.search()
         self.assertEqual([{k: v for k, v in r.items() if k != "recordingState"} for r in enriched], baseline)
+
+    def test_plain_title_finds_and_ranks_the_popular_recording_beyond_the_first_page(self):
+        self.enterContext(patch.object(deezer, "search_tracks", return_value=[]))
+        title = "Keep on Loving You"
+        obscure = self.recording(RECORDING, GROUP, title)
+        obscure["artist-credit"] = [{"name": "The Pinkees"}]
+        karaoke = self.recording(mbid(3), mbid(1003), title)
+        karaoke["artist-credit"] = [{"name": "[unknown]", "artist": {"aliases": [{"name": "You"}]}}]
+        popular = self.recording(mbid(2), mbid(1002), title, score=90)
+        popular["artist-credit"] = [{"name": "REO Speedwagon"}]
+        popular["releases"][0].update({"title": "Hi Infidelity", "date": "1980-11-21"})
+        popular["releases"][0]["release-group"]["primary-type"] = "Album"
+        popular["releases"].insert(0, {
+            "title": "Rock Hits",
+            "release-group": {"id": mbid(1004), "primary-type": "Album", "secondary-types": ["Compilation"]},
+        })
+        primary = {"recordings": [obscure, karaoke], "count": 120}
+        expanded = {"recordings": [obscure, popular]}
+        self.search_provider.side_effect = [primary, expanded, {"release-groups": []}] * 3
+
+        with patch.object(listenbrainz.requests, "post") as post:
+            post.return_value.status_code = 200
+            post.return_value.json.return_value = [
+                {"recording_mbid": RECORDING, "total_user_count": 10, "total_listen_count": 1000000},
+                {"recording_mbid": mbid(2), "total_user_count": 46000},
+                {"recording_mbid": mbid(3), "total_user_count": None},
+            ]
+            results = self.search(title)
+            self.assertEqual(results, self.search(title))
+        self.assertEqual([(r["matchedTrackArtist"], r["recordingMbid"]) for r in results[:2]],
+                         [("REO Speedwagon", mbid(2)), ("The Pinkees", RECORDING)])
+        self.assertEqual(results[0]["name"], "Hi Infidelity")
+        self.assertEqual([r["id"] for r in results].count(GROUP), 1)
+        self.assertEqual(self.search_provider.call_args_list[1].args, (f'recording:"{title}"', "track"))
+        self.assertEqual(self.search_provider.call_args_list[1].kwargs["limit"], 100)
+        post.assert_called_once()
+        self.assertEqual(post.call_args.kwargs["json"]["recording_mbids"], [RECORDING, mbid(2), mbid(3)])
+
+        with patch.object(listenbrainz, "recording_listener_counts", side_effect=requests.Timeout):
+            self.assertEqual(self.search(title)[0]["recordingMbid"], RECORDING)
+
+    def test_common_title_recovers_exact_musicbrainz_recordings_by_catalog_isrc(self):
+        obscure = self.recording(RECORDING, GROUP, "Hello, Hello, Hello")
+        popular = self.recording(mbid(2), mbid(1002), "Hello", score=90)
+        popular["artist-credit"] = [{"name": "Adele"}]
+        popular["isrcs"] = ["GBBKS1500214"]
+        other_title = self.recording(mbid(3), mbid(1003), "Hello Again")
+        other_artist = self.recording(mbid(4), mbid(1004), "Hello")
+        other_artist["artist-credit"] = [{"name": "Lionel Richie"}]
+        other_artist["isrcs"] = ["USMO18390012"]
+        self.search_provider.side_effect = [
+            {"recordings": [obscure], "count": 2000},
+            {"recordings": [popular, other_title, other_artist]},
+            {"release-groups": []},
+        ] * 2
+        with patch.object(deezer, "get", return_value={"data": [
+            {"title": "Hello", "isrc": "GBBKS1500214"},
+            {"title": "Hello", "isrc": "GBBKS1500214"},
+            {"title": "Hello", "isrc": "USMO18390012"},
+            {"title": "Hello Again", "isrc": "USRC17607839"},
+            {"title": "Hello", "isrc": "invalid"},
+        ]}), patch.object(listenbrainz, "recording_listener_counts") as listener_counts:
+            listener_counts.return_value = {mbid(4): 80000}
+            results = self.search("Hello")
+            self.assertEqual([r["recordingMbid"] for r in results], [mbid(4), mbid(2), RECORDING])
+            listener_counts.side_effect = requests.Timeout
+            results = self.search("Hello")
+            self.assertEqual([r["recordingMbid"] for r in results], [mbid(2), mbid(4), RECORDING])
+        self.assertEqual(self.search_provider.call_args_list[1].args,
+                         ("isrc:GBBKS1500214 OR isrc:USMO18390012", "track"))
+
+    def test_literal_title_recovers_recordings_after_an_empty_or_unusable_response(self):
+        title = "Janice STFU"
+        recording = self.recording(RECORDING, GROUP, title)
+        recording["artist-credit"] = [{"name": "Drake"}]
+        recording["releases"][0]["title"] = "ICEMAN"
+
+        for initial in ([], [{**recording, "releases": []}]):
+            with self.subTest(initial=initial):
+                self.search_provider.reset_mock()
+                self.search_provider.side_effect = [
+                    {"count": len(initial), "recordings": initial},
+                    {"count": 1, "recordings": [recording]},
+                    {"release-groups": []},
+                ]
+                result = self.search(title)[0]
+                self.assertEqual(result["recordingMbid"], RECORDING)
+                self.assertEqual(result["matchedTrackArtist"], "Drake")
+                self.assertEqual(result["name"], "ICEMAN")
+                self.assertEqual(self.search_provider.call_args_list[1].args, (f'recording:"{title}"', "track"))
+
+    def test_literal_title_survives_an_incorrect_cached_artist_split(self):
+        title = "Janice STFU"
+        other_artist = mbid(2002)
+        track_search_index.index_artist({"id": other_artist, "name": "STFU"})
+        self.local.side_effect = self.original_local_resolution
+        recording = self.recording(RECORDING, GROUP, title)
+        recording["artist-credit"] = [{"name": "Drake"}]
+        recording["releases"][0]["title"] = "ICEMAN"
+
+        for initial in ({"count": 0, "recordings": []}, requests.Timeout()):
+            with self.subTest(initial=initial):
+                self.search_provider.reset_mock()
+                self.search_provider.side_effect = [
+                    initial,
+                    {"count": 1, "recordings": [recording]},
+                    {"release-groups": []},
+                ]
+                result = self.search(title)[0]
+                self.assertEqual(result["recordingMbid"], RECORDING)
+                self.assertEqual(result["matchedTrackArtist"], "Drake")
+                self.assertEqual(result["name"], "ICEMAN")
+                self.assertIn(f"arid:{other_artist}", self.search_provider.call_args_list[0].args[0])
+                self.assertEqual(self.search_provider.call_args_list[1].args, (f'recording:"{title}"', "track"))
 
     def test_p_query_formats_preserve_provider_plan_and_state(self):
         for query in ("Song", "Song Artist", "US-RC1-76-07839", "Song live"):
             with self.subTest(query=query):
                 self.search_provider.reset_mock()
                 result = self.search(query)[0]
-                plan = discovery._track_search_plan(query)
+                plan = planning.track_search_plan(query)
                 call = self.search_provider.call_args_list[0]
                 self.assertEqual(call.args, (plan["query"], "track"))
                 self.assertEqual(call.kwargs["plain_search"], plan["plainSearch"])
@@ -373,14 +537,14 @@ class TrackSearchStateTests(DatabaseTestCase):
         for i in range(1, 26):
             self.intent(mbid(i), mbid(1000 + i))
         self.snapshots(downloads={mbid(1000 + i): {"progress": 63} for i in range(1, 26)})
-        response, plan = {"recordings": self.recordings}, discovery._track_search_plan("Song")
+        response, plan = {"recordings": self.recordings}, planning.track_search_plan("Song")
         def measure(enriched):
             timings = []
             for _ in range(30):
                 started = time.perf_counter()
-                results = discovery._recording_release_group_results(response, plan)
+                results = providers.recording_release_group_results(response, plan)
                 if enriched:
-                    discovery._enrich_track_recording_states(results)
+                    providers.enrich_track_recording_states(results)
                 timings.append((time.perf_counter() - started) * 1000)
                 self.assertEqual(len(results), 25)
             return statistics.median(timings)

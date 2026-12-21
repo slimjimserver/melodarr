@@ -1,9 +1,8 @@
 """Supplemental metadata must preserve canonical identity, ordering and availability."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import time
 from queue import Queue
@@ -12,9 +11,10 @@ from unittest.mock import patch
 import requests
 
 from backend import api_cache, track_search_index
-from backend.services import artist_summary as summary, deezer, musicbrainz, wikipedia
+from backend.services import artist_summary as summary
+from backend.services import deezer, musicbrainz, wikipedia
 from backend.workers import artist_summary as worker
-from tests.test_backend import DatabaseTestCase, Response
+from tests.helpers import DatabaseTestCase, Response
 
 ARTIST = "ceb3f5b7-9f1a-430f-afbe-976fdcf30482"
 SWAE = "26e09d6c-9c5e-49b1-aa1f-b4b547c40b44"

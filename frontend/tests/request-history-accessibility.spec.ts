@@ -2,10 +2,10 @@ import { expect as baseExpect, test, type Page, type Route } from "@playwright/t
 
 const expect = baseExpect.configure({ timeout: 10_000 });
 
-const artist = { id: 1, kind: "artist", mbid: "local-artist", name: "Local Artist", created_at: 1, use_for_recommendations: true };
+const artist = { id: 1, kind: "artist", mbid: "local-artist", name: "Local Artist", created_at: 1 };
 const available = { id: 2, kind: "release-group", mbid: "available-release", name: "Available release", artist_name: "Local Artist",
   anime_name: "Local Anime", anime_slug: "local-anime", theme_label: "Opening 1", theme_id: 3,
-  created_at: 3, use_for_recommendations: true, requestStatus: "available", availableInPlex: true, plexUrl: "https://app.plex.tv/album" };
+  created_at: 3, requestStatus: "available", availableInPlex: true, plexUrl: "https://app.plex.tv/album" };
 const requested = { ...available, id: 3, mbid: "requested-release", name: "Requested release", created_at: 2,
   requestStatus: "requested", availableInPlex: false };
 
@@ -40,7 +40,7 @@ async function history(page: Page, theme = "midnight", initial = [artist, availa
 const search = (page: Page) => page.getByRole("searchbox", { name: "Search request history" });
 const status = (page: Page) => page.getByRole("combobox", { name: "Request status" });
 const card = (page: Page) => page.locator(".history-item").filter({ has: page.getByRole("link", { name: "Available release", exact: true }) });
-const checkbox = (page: Page) => card(page).getByLabel("Use for recommendations", { exact: true });
+const removeButton = (page: Page) => card(page).locator(".request-delete");
 
 async function queueSearch(page: Page, state: { hold: boolean; reads: Route[] }, query = "Local") {
   const count = state.reads.length;
@@ -84,14 +84,14 @@ for (const theme of ["warm", "midnight"]) {
         await history(page, theme, Array.from({ length: 100 }, (_, i) => ({ ...available, id: 10 + i, mbid: `release-${i}`, name: `Local release ${i}`, created_at: 10 + i })));
         await page.evaluate(value => document.documentElement.style.setProperty("--safe-bottom", `${value}px`), safeBottom);
         await page.locator("#main-content").focus();
-        let links = 0; let checkboxes = 0;
+        let links = 0; let deletes = 0;
         for (let index = 0; index < 100; index++) {
           await page.keyboard.press("Tab");
           const bounds = await page.evaluate(() => {
             const focused = document.activeElement as HTMLElement;
             if (!focused.closest("#account")) return null;
             const rect = focused.getBoundingClientRect();
-            return { top: rect.top, bottom: rect.bottom, tag: focused.tagName,
+            return { top: rect.top, bottom: rect.bottom, tag: focused.tagName, isDelete: focused.matches(".request-delete"),
               headerBottom: document.querySelector("header")!.getBoundingClientRect().bottom,
               navTop: document.querySelector(".tab-bar")!.getBoundingClientRect().top };
           });
@@ -99,10 +99,10 @@ for (const theme of ["warm", "midnight"]) {
           expect(bounds.bottom).toBeGreaterThan(bounds.headerBottom);
           expect(bounds.top).toBeLessThan(bounds.navTop);
           if (bounds.tag === "A") links++;
-          if (bounds.tag === "INPUT") checkboxes++;
+          if (bounds.isDelete) deletes++;
         }
         expect(links).toBeGreaterThan(20);
-        expect(checkboxes).toBeGreaterThan(10);
+        expect(deletes).toBeGreaterThan(10);
         for (let index = 0; index < 30; index++) {
           await page.keyboard.press("Shift+Tab");
           const clear = await page.evaluate(() => {
@@ -139,7 +139,7 @@ for (const theme of ["warm", "midnight"]) {
   test(`retained card controls and summaries keep focus in ${theme}`, async ({ page }) => {
     const { state, respond } = await history(page, theme);
     for (const control of [card(page).getByRole("link", { name: "Available release", exact: true }),
-      card(page).getByRole("link", { name: "Local Anime · Opening 1" }), checkbox(page),
+      card(page).getByRole("link", { name: "Local Anime · Opening 1" }), removeButton(page),
       page.locator(".request-history-section").last().locator("summary")]) {
       const pending = await queueSearch(page, state);
       await control.focus();
@@ -175,12 +175,12 @@ for (const theme of ["warm", "midnight"]) {
   test(`delayed and stale responses do not steal newer focus in ${theme}`, async ({ page }) => {
     const { state, respond } = await history(page, theme);
     const first = await queueSearch(page, state);
-    await checkbox(page).focus();
+    await removeButton(page).focus();
     await status(page).focus();
     await respond(first);
     await expect(status(page)).toBeFocused();
     const older = await queueSearch(page, state, "Local");
-    await checkbox(page).focus();
+    await removeButton(page).focus();
     const newer = await queueSearch(page, state, "Requested release");
     await respond(newer);
     await expect(page.locator(".request-search-status")).toHaveText("1 matching requests.");
@@ -190,78 +190,11 @@ for (const theme of ["warm", "midnight"]) {
     await expect(card(page)).toHaveCount(0);
   });
 
-  for (const succeeds of [true, false]) {
-    test(`keyboard recommendation ${succeeds ? "success" : "rollback"} retains focus through a pending rerender in ${theme}`, async ({ page }) => {
-      const { state, respond, items } = await history(page, theme);
-      let mutation: Route | undefined;
-      let posts = 0;
-      await page.route("**/api/discover/request-influence", route => {
-        posts++; mutation = route;
-        expect(route.request().headers()["x-csrf-token"]).toBe("csrf-ada");
-        expect(route.request().postDataJSON()).toEqual({ requestId: 2, useForRecommendations: false });
-      });
-      const toggle = checkbox(page);
-      await toggle.focus();
-      await page.keyboard.press("Space");
-      await expect(toggle).toHaveAttribute("aria-disabled", "true");
-      await expect(toggle).toBeFocused();
-      await page.keyboard.press("Space");
-      await expect(toggle).not.toBeChecked();
-      expect(posts).toBe(1);
-      const pending = await queueSearch(page, state);
-      await toggle.focus();
-      await respond(pending);
-      await expect(page.locator(".request-history-results")).not.toHaveAttribute("aria-busy");
-      await expect(toggle).toBeFocused();
-      await expect(toggle).toHaveAttribute("aria-disabled", "true");
-      if (succeeds) items.find(item => item.id === 2)!.use_for_recommendations = false;
-      await mutation!.fulfill({ status: succeeds ? 200 : 500, json: succeeds ? { ok: true } : { error: "Private error" } });
-      await expect(toggle).toBeEnabled();
-      await expect(toggle).toBeChecked({ checked: !succeeds });
-      await expect(toggle).toBeFocused();
-      expect(posts).toBe(1);
-    });
-
-    test(`recommendation ${succeeds ? "success" : "failure"} leaves intentional Tab focus untouched in ${theme}`, async ({ page }) => {
-      const { state, respond } = await history(page, theme);
-      let mutation: Route | undefined;
-      await page.route("**/api/discover/request-influence", route => { mutation = route; });
-      await checkbox(page).focus();
-      await page.keyboard.press("Space");
-      await expect(checkbox(page)).toHaveAttribute("aria-disabled", "true");
-      await page.keyboard.press("Tab");
-      const key = await page.evaluate(() => (document.activeElement as HTMLElement).dataset.requestFocusKey);
-      expect(key).toBeTruthy();
-      await mutation!.fulfill({ status: succeeds ? 200 : 500, json: succeeds ? { ok: true } : { error: "Private error" } });
-      await expect(checkbox(page)).toBeEnabled();
-      expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.requestFocusKey)).toBe(key);
-      const pending = await queueSearch(page, state);
-      await status(page).focus();
-      await respond(pending);
-      await expect(status(page)).toBeFocused();
-    });
-  }
-
-  test(`pending mutation rerenders leave external focus untouched in ${theme}`, async ({ page }) => {
-    const { state, respond } = await history(page, theme);
-    let mutation: Route | undefined;
-    await page.route("**/api/discover/request-influence", route => { mutation = route; });
-    await checkbox(page).focus();
-    await page.keyboard.press("Space");
-    await expect(checkbox(page)).toHaveAttribute("aria-disabled", "true");
-    const pending = await queueSearch(page, state);
-    await status(page).focus();
-    await respond(pending);
-    await expect(page.locator(".request-history-results")).not.toHaveAttribute("aria-busy");
-    await expect(status(page)).toBeFocused();
-    await mutation!.fulfill({ json: { ok: true } });
-    await expect(checkbox(page)).toBeEnabled();
-    await expect(status(page)).toBeFocused();
-  });
-
   test(`Back to top is hidden from Tab when inactive and keyboard-operable with reduced motion in ${theme}`, async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 900 });
-    await history(page, theme);
+    await history(page, theme, [artist, ...Array.from({ length: 12 }, (_, i) => ({
+      ...available, id: 10 + i, mbid: "release-" + i, name: "Release " + i,
+    }))]);
     const top = page.getByRole("button", { name: "Back to top", includeHidden: true });
     await expect(top).toBeHidden();
     await page.locator(".tab-bar a").last().focus();

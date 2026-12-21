@@ -1,114 +1,55 @@
-"""Personal recommendations, privacy, availability and outcome regressions."""
+"""Follow ranking, privacy and availability regressions."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-    from .test_backend import DatabaseTestCase
-else:
-    from _test_environment import TEST_ROOT
-    from test_backend import DatabaseTestCase
+from tests._test_environment import TEST_ROOT  # noqa: F401
 
-import json
-import time
+# isort: split
+
 import unittest
 from unittest.mock import patch
+
 import requests
 
-from backend import recommendations as engine, recommendation_feed as feed
-from backend import recommendation_activity as activity
-from backend.storage import (db, record_request, save_recommendation_cache, get_recommendation_cache,
-                             save_service, init_db, enqueue_lidarr_search)
+from backend import artist_follows
+from backend import recommendation_feed as feed
+from backend import recommendations as engine
+from backend.storage import (
+    db,
+    enqueue_lidarr_search,
+    record_request,
+    save_recommendation_cache,
+    save_service,
+)
 from backend.workers import recommendations as worker
+from tests.helpers import DatabaseTestCase
 
 
 def album(mbid="new-album", artist="New Artist", **extra):
     return {"id": mbid, "name": "An Album", "artist": artist, "kind": "release-group",
-            "type": "Album", "score": 1, "reason": "Because you requested Favorite",
-            "recommendationSource": "Your requests", **extra}
+            "type": "Album", "lane": "requests", **extra}
 
 
 class RankingTests(unittest.TestCase):
-    def test_discography_requests_do_not_dominate_and_recent_requests_win(self):
-        now = time.time()
-        bulk = [{"kind": "release-group", "mbid": str(i), "name": str(i),
-                 "artist_name": "Bulk", "created_at": now - 180 * feed.DAY} for i in range(100)]
-        recent = {"kind": "artist", "mbid": "favorite", "name": "Favorite", "created_at": now}
-        seeds = feed.request_seeds(bulk + [recent], now=now)
-        self.assertEqual(len(seeds), 2)
-        self.assertEqual(seeds[0]["name"], "Favorite")
-        self.assertAlmostEqual(seeds[1]["score"], 0.625)
+    def test_rows_alternate_shared_albums_without_exhausting_discovery(self):
+        items = [album(f"{artist}-{fans}", artist=artist, artistId=artist, lane=lane, fans=fans)
+                 for lane in ("requests", "discovery")
+                 for artist in ("A", "B", "C") for fans in range(5)]
+        related, discovery = feed.select_sections(items, size=6)
+        self.assertEqual([item["fans"] for item in related["items"]], [4, 4, 4, 2, 2, 2])
+        self.assertEqual([item["fans"] for item in discovery["items"]], [3, 3, 3, 1, 1, 1])
+        self.assertEqual(len({item["id"] for row in (related, discovery) for item in row["items"]}), 12)
 
-    def test_positive_feedback_is_a_seed_without_claiming_it_was_requested(self):
-        rows = [{"action": "more", "item_json": json.dumps(album(artistId="artist-id"))}]
-        seeds = feed.request_seeds([], rows)
-        self.assertEqual(seeds[0]["id"], "artist-id")
-        self.assertEqual(seeds[0]["origin"], "feedback")
-
-    def test_provider_scales_are_normalized_and_agreement_is_rewarded(self):
-        items = [album("a", score=10000, recommendationSource="A"),
-                 album("b", score=1, recommendationSource="A"),
-                 album("b", score=0.9, recommendationSource="B")]
-        ranked = feed.rank_candidates(items)
-        self.assertEqual(ranked[0]["id"], "b")
-        self.assertEqual(set(ranked[0]["sources"]), {"A", "B"})
-
-    def test_merged_legacy_results_retain_independent_provider_ranks(self):
-        items = engine._deduplicate_recommendations([
-            album("a", score=20000, recommendationSource="A"),
-            album("b", score=1, recommendationSource="A"),
-            album("b", score=0.9, recommendationSource="B"),
-        ])
-        self.assertEqual(items[1]["providerRanks"], {"A": 1, "B": 0})
-        self.assertEqual(feed.rank_candidates(items)[0]["id"], "b")
-
-    def test_repeated_exposure_has_bounded_penalty_and_one_view_is_not_dislike(self):
-        item = album()
-        baseline = feed.rank_candidates([item])[0]["rankScore"]
-        key = ("release-group", "new-album")
-        self.assertEqual(feed.rank_candidates([item], exposures={key: 1})[0]["rankScore"], baseline)
-        self.assertAlmostEqual(feed.rank_candidates([item], exposures={key: 100})[0]["rankScore"], baseline * 0.7)
-        self.assertEqual(feed.rank_candidates([item], [{"kind": key[0], "mbid": key[1], "action": "dismiss"}]), [])
-
-    def test_rows_have_six_picks_with_global_artist_and_duplicate_limits(self):
-        items = [album(str(i), artist=f"Artist {i // 4}", lane="familiar" if i < 12 else "discovery")
-                 for i in range(30)]
-        sections = feed.select_sections(feed.rank_candidates(items))
-        picked = [item for row in sections for item in row["items"]]
-        self.assertTrue(all(len(row["items"]) <= 6 for row in sections))
-        self.assertEqual(len({item["id"] for item in picked}), len(picked))
-        for artist in {item["artist"] for item in picked}:
-            self.assertLessEqual(sum(item["artist"] == artist for item in picked), 2)
-
-    def test_unused_multi_anchor_request_picks_can_fill_discovery(self):
-        items = [album(str(i), artist=f"Artist {i}", lane="requests", seedNames=["A", "B"])
-                 for i in range(9)]
-        sections = feed.select_sections(feed.rank_candidates(items))
-        self.assertEqual([(row["id"], len(row["items"])) for row in sections], [("requests", 6), ("discovery", 3)])
-
-    @patch("backend.recommendation_feed.musicbrainz.get")
-    def test_familiar_albums_exclude_owned_live_and_future_but_keep_missing(self, get):
-        get.return_value = {"release-groups": [
-            {"id": "missing", "title": "Missing", "primary-type": "Album", "first-release-date": "2026-01-01"},
-            {"id": "owned", "title": "Owned", "primary-type": "Album", "first-release-date": "2024"},
-            {"id": "future", "title": "Future", "primary-type": "Album", "first-release-date": "2999"},
-            {"id": "live", "title": "Live", "primary-type": "Album", "first-release-date": "2024", "secondary-types": ["Live"]},
-        ]}
-        exclusions = engine._empty_exclusions()
-        exclusions["album_ids"].add("owned")
-        seeds = [{"id": "favorite", "name": "Favorite", "score": 2, "origin": "request", "requestedName": "Favorite album"}]
-        result = feed.familiar_albums(seeds, exclusions)
-        self.assertEqual([item["id"] for item in result], ["missing"])
-        self.assertIn("You requested Favorite album", result[0]["reason"])
-
-    @patch("backend.recommendation_feed.musicbrainz.search")
-    def test_ambiguous_artist_names_do_not_seed_unrelated_discographies(self, search):
-        search.return_value = {"artists": [{"id": "one", "name": "Common"}, {"id": "two", "name": "Common"}]}
-        self.assertFalse(feed.resolve_seed({"id": "", "name": "Common"})["id"])
+    def test_popularity_then_newest_with_stable_ties(self):
+        items = [album("second", artist="B", fans=2, date="2020"), album("first", artist="A", fans=3),
+                 album("third", artist="C", fans=2, date="2020"), album("fourth", artist="D", fans=2, date="2010")]
+        row = feed.select_sections(items)[0]
+        self.assertEqual(row, feed.select_sections(reversed(items))[0])
+        self.assertEqual([item["id"] for item in row["items"]], ["first", "third", "second", "fourth"])
 
 
 class PersonalFeedTests(DatabaseTestCase):
     def setUp(self):
         super().setUp()
-        self.csrf = self.register()
+        self.register()
         with self.client.session_transaction() as session:
             self.user_id = session["user_id"]
         self.user = {"id": self.user_id, "listenbrainz_username": None, "lastfm_username": None, "plex_id": None}
@@ -117,120 +58,163 @@ class PersonalFeedTests(DatabaseTestCase):
         self.addCleanup(network.stop)
         worker.refresh_requested.clear()
 
-
     def cache(self, *items):
-        payload = {"feedVersion": 3, "candidates": list(items), "sections": feed.select_sections(items)}
+        payload = {"feedVersion": feed.FEED_VERSION, "candidates": list(items),
+                   "followedIds": list(artist_follows.recommendation_artists(self.user_id))}
         save_recommendation_cache(self.user_id, payload)
         return payload
 
-    def event(self, action, mbid="new-album", **extra):
-        return self.client.post("/api/discover/activity", json={"events": [
-            {"action": action, "kind": "release-group", "id": mbid, **extra}
-        ]}, headers={"X-CSRF-Token": self.csrf})
+    def test_no_follows_no_personal_picks_despite_requests_and_linked_accounts(self):
+        record_request(self.user_id, "artist", "request", "Requested Artist")
+        with db() as connection:
+            connection.execute("UPDATE users SET listenbrainz_username='listener', lastfm_username='user' WHERE id=?",
+                               (self.user_id,))
+        save_service("lastfm", {"apiKey": "unused"})
+        self.assertFalse(engine.refresh_recommendation_cache())
+        data = self.client.get("/api/discover").get_json()
+        self.assertFalse(data["pending"])
+        self.assertEqual(data["sections"], [])
+        self.assertIn("popularCharts", data)
+        self.assertNotIn("tastePreferences", data)
 
-    @patch("backend.recommendation_feed.familiar_albums")
-    @patch("backend.recommendation_feed.engine.seeded_lastfm_recommendations")
-    def test_request_only_user_gets_personal_rows_without_linked_accounts(self, similar, familiar):
-        record_request(self.user_id, "artist", "favorite", "Favorite")
-        save_service("lastfm", {"apiKey": "test-key"})
-        similar.return_value = ([], [album(seedNames=["Favorite"])])
-        familiar.return_value = [album("missing", artist="Favorite", lane="familiar")]
-        payload = feed.build_personal_feed(self.user, {"artists": [], "albums": []}, engine._empty_exclusions())
-        self.assertEqual([row["id"] for row in payload["sections"]], ["familiar", "requests"])
-        self.assertEqual(similar.call_args.args[0][0]["name"], "Favorite")
-        self.assertEqual(payload["sections"][1]["items"][0]["reason"], "Because you requested Favorite")
+    @patch("backend.recommendation_feed._similar_picks", return_value=([], []))
+    @patch("backend.recommendation_feed._artist_albums")
+    def test_no_similar_matches_never_falls_back_to_the_followed_catalog(self, lookup, similar):
+        artist_follows.follow_artist(self.user_id, "artist", "Artist")
+        self.assertFalse(engine.refresh_recommendation_cache())
+        similar.assert_called_once()
+        lookup.assert_not_called()
+        data = self.client.get("/api/discover").get_json()
+        self.assertEqual(data["sections"], [])
+        self.assertFalse(data["pending"])
 
-    @patch("backend.recommendation_feed.familiar_albums", return_value=[])
-    @patch("backend.recommendation_feed.engine.seeded_lastfm_recommendations", side_effect=requests.Timeout())
-    def test_provider_failure_preserves_other_personal_picks(self, similar, familiar):
-        record_request(self.user_id, "artist", "favorite", "Favorite")
-        save_service("lastfm", {"apiKey": "test-key"})
-        payload = feed.build_personal_feed(self.user, {"albums": [album()]}, engine._empty_exclusions())
-        self.assertEqual(payload["requestStatus"], "unavailable")
-        self.assertEqual(payload["sections"][0]["items"][0]["id"], "new-album")
+    @patch("backend.services.deezer.artist_album_fans")
+    @patch("backend.services.deezer_artist.select")
+    @patch("backend.services.musicbrainz.get")
+    @patch("backend.services.listenbrainz.similar_artists")
+    @patch("backend.services.lidarr.cached_artist_availability")
+    def test_follow_to_popular_missing_albums_and_independent_similar_rows(
+        self, tracked, similar, get, select, fans
+    ):
+        ids = [f"11111111-1111-4111-8111-{index:012d}" for index in range(8)]
+        a, _, first, _, third, fourth, _, _ = ids
+        names = ["Alpha", "Beta", "First", "Second", "Third", "Fourth", "Fifth", "Sixth"]
+        for mbid, name in zip(ids[:2], names):
+            artist_follows.follow_artist(self.user_id, mbid, name)
+        # First and third are tracked. The discovery row needs to scan to
+        # fifth, and a shared match must not trigger a second album lookup.
+        tracked.return_value = {first.upper(): {}, third: {}}
+        similar.side_effect = lambda artist: [
+            {"artist_mbid": ids[i], "name": names[i]} for i in
+            ([0, 2, 2, 3, 4, 5, 6, 7] if artist == a else [2, 4, 3])
+        ]
+        ranks = [[100], [40], [60, 500, 75], [70, 15], [80], [50], [20], [5000]]
 
-    def test_feedback_requires_auth_csrf_and_server_owned_candidate(self):
-        self.cache(album())
-        response = self.client.post("/api/discover/activity", json={"events": [{"action": "dismiss", "kind": "release-group", "id": "new-album"}]})
-        self.assertEqual(response.status_code, 403)
-        self.assertEqual(self.event("dismiss", "someone-elses-album").status_code, 409)
-        self.assertEqual(self.event("dismiss", name="Injected title").status_code, 200)
-        stored = activity.feedback_for(self.user_id)[0]
-        self.assertEqual(json.loads(stored["item_json"])["name"], "An Album")
-        with self.client.session_transaction() as session:
-            session.clear()
-        self.assertEqual(self.client.get("/api/discover/metrics").status_code, 401)
+        def discography(path, inc, *, artist, offset, **params):
+            self.assertEqual((path, params["type"], params["priority"]), ("/release-group", "album", "background"))
+            i = ids.index(artist)
+            groups = [{"id": f"{i}-{j}", "title": f"Title {i}-{j}", "primary-type": "Album",
+                       "first-release-date": f"200{j}-01-01"} for j in range(len(ranks[i]))]
+            groups += [
+                {"id": f"{i}-future", "title": "Future", "primary-type": "Album", "first-release-date": "2999"},
+                {"id": f"{i}-ep", "title": "EP", "primary-type": "EP", "first-release-date": "2020"},
+                {"id": f"{i}-live", "title": "Live", "primary-type": "Album", "secondary-types": ["Live"],
+                 "first-release-date": "2020"},
+            ]
+            return {"release-groups": groups[offset:offset+4], "release-group-count": len(groups)}
 
-    def test_malformed_batch_does_not_partially_write(self):
-        self.cache(album())
-        result = self.client.post("/api/discover/activity", headers={"X-CSRF-Token": self.csrf}, json={"events": [
-            {"action": "dismiss", "kind": "release-group", "id": "new-album"},
-            {"action": [], "kind": "release-group", "id": "new-album"},
-        ]})
-        self.assertEqual(result.status_code, 400)
-        self.assertEqual(activity.feedback_for(self.user_id), [])
+        get.side_effect = discography
+        select.side_effect = lambda artist: {"deezer_artist_id": ids.index(artist) + 1}
+        fans.side_effect = lambda i: [{"title": f"Title {i-1}—{j}", "date": "", "fans": count}
+                                     for j, count in enumerate(ranks[i-1])]
+        record_request(self.user_id, "release-group", "2-2", "Requested")
+        self.assertFalse(engine.refresh_recommendation_cache())
+        self.assertEqual(similar.call_count, 2)
+        self.assertEqual(fans.call_count, 5)
+        self.assertEqual({call.kwargs["artist"] for call in get.call_args_list}, set(ids[2:7]))
+        self.assertIn(4, {call.kwargs["offset"] for call in get.call_args_list})
 
-    def test_feedback_is_immediate_private_persistent_and_reversible_after_refresh(self):
-        self.cache(album())
-        self.assertEqual(self.event("dismiss").status_code, 200)
+        with patch.object(feed.lidarr, "cached_library_availability", return_value={
+            "2-1": {"fullyAvailable": True}, "2-0": {"fullyAvailable": False, "trackFileCount": 3}
+        }):
+            data = self.client.get("/api/discover").get_json()
+        self.assertFalse(data["pending"])
+        self.assertNotIn("followedIds", data)
+        self.assertEqual([row["title"] for row in data["sections"]],
+                         ["Similar to artists you follow", "Try something new"])
+        related, discovery = [row["items"] for row in data["sections"]]
+        self.assertEqual([item["id"] for item in related], ["4-0", "3-0", "2-0"])
+        self.assertEqual(related[-1]["availability"], "partial")
+        self.assertEqual([item["id"] for item in discovery], ["5-0", "6-0", "3-1"])
+        self.assertEqual([item["similarTo"] for item in related], ["Beta", "Alpha", "Alpha"])
+        self.assertTrue(all("similarTo" not in item for item in discovery))
+        self.assertTrue(all("reason" not in item for item in related + discovery))
+        self.assertEqual(related[0]["availability"], "missing")
+        self.assertEqual(fans.call_count, 5)  # Reads are local, including a later Lidarr change.
+        tracked.return_value[fourth] = {}
+        updated = self.client.get("/api/discover").get_json()
+        self.assertNotIn(fourth, [item["artistId"] for item in updated["sections"][1]["items"]])
+
+    @patch("backend.recommendation_feed._similar_picks")
+    @patch("backend.recommendation_feed._artist_albums")
+    def test_slow_cold_refresh_publishes_a_preview_and_visits_every_follow(self, lookup, similar):
+        for index in range(26):
+            artist_follows.follow_artist(self.user_id, f"artist-{index:02}", f"Artist {index}")
+        with db() as connection:
+            other = connection.execute(
+                "INSERT INTO users(username,password_hash,role,created_at) VALUES ('other','x','user',0)"
+            ).lastrowid
+        artist_follows.follow_artist(other, "private", "Private")
+        similar.side_effect = lambda mbid, tracked: ([{"id": "match-" + mbid, "name": "Match"}], [])
+        previews = []
+
+        def catalog(mbid, name, today):
+            if mbid == "match-artist-01":
+                previews.append(self.client.get("/api/discover").get_json())
+            return [album(mbid, artist=name, artistId=mbid, fans=int(mbid[-2:]))], False
+
+        lookup.side_effect = catalog
+        for _ in range(2):
+            with patch.object(feed, "time") as clock:
+                clock.monotonic.side_effect = [0, 16]
+                payload = feed.build_personal_feed(self.user, shared_exclusions=engine._empty_exclusions())
+            save_recommendation_cache(self.user_id, payload)
+        self.assertTrue(previews[0]["pending"])
+        self.assertEqual(previews[0]["sections"][0]["items"][0]["id"], "match-artist-00")
+        self.assertFalse(previews[1]["pending"])
+        self.assertEqual(previews[1]["sections"][0]["items"][0]["id"], "match-artist-25")
+        self.assertEqual(len(payload["followedIds"]), 26)
+        self.assertNotIn("private", payload["followedIds"])
+        self.assertEqual(similar.call_count, 52)
+
+    def test_stale_cache_cannot_restore_removed_follows_or_request_based_picks(self):
+        save_recommendation_cache(self.user_id, {"feedVersion": 6, "candidates": [album()]})
+        self.assertTrue(self.client.get("/api/discover").get_json()["pending"])
+        worker.refresh_requested.clear()
+        artist_follows.follow_artist(self.user_id, "artist", "Artist")
         self.assertTrue(worker.refresh_requested.is_set())
-        self.assertEqual(self.client.get("/api/discover").get_json()["sections"], [])
-        self.assertEqual(activity.feedback_for(self.user_id + 999), [])
-        self.cache()  # Simulate the next refresh removing the dismissed item.
-        self.assertEqual(self.event("undo").status_code, 200)
-        self.assertEqual(activity.feedback_for(self.user_id), [])
+        old = self.cache(album())
+        worker.refresh_requested.clear()
+        artist_follows.unfollow_artist(self.user_id, "artist")
+        self.assertTrue(worker.refresh_requested.is_set())
+        save_recommendation_cache(self.user_id, old)
+        data = self.client.get("/api/discover").get_json()
+        self.assertTrue(data["pending"])
+        self.assertEqual(data["sections"], [])
 
-    def test_more_like_this_survives_reload_and_undo(self):
-        self.cache(album())
-        self.event("more")
-        item = self.client.get("/api/discover").get_json()["sections"][0]["items"][0]
-        self.assertEqual(item["feedback"], "more")
-        self.event("undo")
-        item = self.client.get("/api/discover").get_json()["sections"][0]["items"][0]
-        self.assertIsNone(item["feedback"])
-
-    def test_daily_impressions_deduplicate_and_metrics_do_not_count_links_as_plays(self):
-        self.cache(album())
-        for action in ("impression", "impression", "open", "listen"):
-            self.assertEqual(self.event(action).status_code, 200)
-        result = self.client.get("/api/discover/metrics").get_json()
-        self.assertEqual((result["shown"], result["opened"], result["listeningLinksOpened"]), (1, 1, 1))
-        self.assertEqual(result["requested"], 0)
-        self.assertIsNone(result["played"])
-        self.assertEqual(activity.metrics_for(self.user_id + 999)["shown"], 0)
-
-    def test_only_requests_after_exposure_within_seven_days_are_attributed(self):
-        now = time.time()
-        self.cache(album())
-        with patch("backend.storage.time.time", return_value=now - 1):
-            record_request(self.user_id, "release-group", "new-album", "An Album")
-        with patch("backend.recommendation_activity.time.time", return_value=now):
-            self.event("impression")
-        self.assertEqual(activity.metrics_for(self.user_id)["requested"], 0)
-        with patch("backend.storage.time.time", return_value=now + 8 * feed.DAY):
-            record_request(self.user_id, "release-group", "new-album", "An Album")
-        self.assertEqual(activity.metrics_for(self.user_id)["requested"], 0)
-        with patch("backend.storage.time.time", return_value=now + 10):
-            record_request(self.user_id, "release-group", "new-album", "An Album")
-        self.assertEqual(activity.metrics_for(self.user_id)["requested"], 1)
-
-    @patch("backend.recommendation_activity.get_plex_listens")
-    @patch("backend.recommendation_activity.plex.cached_library_index")
-    def test_playback_requires_matching_user_album_and_time_after_request(self, index, listens):
-        now = time.time()
-        self.cache(album())
-        with patch("backend.recommendation_activity.time.time", return_value=now - 20):
-            activity.record_activity(self.user_id, album(), "impression")
-        with patch("backend.storage.time.time", return_value=now - 10):
-            record_request(self.user_id, "release-group", "new-album", "An Album")
-        save_service("plex", {"machineIdentifier": "server-1"})
-        index.return_value = {"releaseGroupsByRatingKey": {"album-key": {"musicbrainzReleaseGroupId": "new-album"}}}
-        listens.return_value = [{"artist_rating_key": "artist-key", "album_rating_key": "album-key", "played_at": now - 30}]
-        self.assertEqual(activity.metrics_for(self.user_id)["played"], 0)
-        listens.return_value[0]["played_at"] = now
-        self.assertEqual(activity.metrics_for(self.user_id)["played"], 1)
-        self.assertEqual(listens.call_args.args[0], self.user_id)
-        self.assertEqual(listens.call_args.kwargs["server_id"], "server-1")
+    @patch("backend.recommendation_feed._similar_picks", return_value=([{"id": "match", "name": "Match"}], []))
+    @patch("backend.services.artist_discovery.album_fan_counts", side_effect=requests.Timeout())
+    @patch("backend.services.musicbrainz.get")
+    def test_deezer_outage_uses_newest_albums_and_schedules_retry(self, get, counts, similar):
+        artist_follows.follow_artist(self.user_id, "artist", "Artist")
+        get.return_value = {"release-groups": [
+            {"id": date, "title": date, "primary-type": "Album", "first-release-date": date}
+            for date in ("1990", "2020")
+        ]}
+        self.assertTrue(engine.refresh_recommendation_cache())
+        data = self.client.get("/api/discover").get_json()
+        self.assertEqual(data["catalogStatus"], "partial")
+        self.assertEqual([item["id"] for item in data["sections"][0]["items"]], ["2020", "1990"])
 
     @patch("backend.recommendation_feed.lidarr.cached_library_availability")
     def test_catalog_presence_is_requestable_but_downloaded_pending_and_requested_are_filtered(self, availability):
@@ -242,6 +226,22 @@ class PersonalFeedTests(DatabaseTestCase):
         self.assertEqual([item["id"] for row in data["sections"] for item in row["items"]], ["catalog"])
         self.assertNotIn("candidates", data)
 
+    def test_artist_requests_do_not_displace_old_album_exclusions(self):
+        self.cache(album("old"), album("other"))
+        record_request(self.user_id, "release-group", "old", "Old album")
+        with db() as connection:
+            connection.executemany(
+                "INSERT INTO request_history(user_id, kind, mbid, name, created_at) "
+                "VALUES (?, 'artist', ?, 'New Artist', 4000000000)",
+                [(self.user_id, str(idx)) for idx in range(501)],
+            )
+            other = connection.execute(
+                "INSERT INTO users(username,password_hash,role,created_at) VALUES ('other','x','user',0)"
+            ).lastrowid
+        record_request(other, "release-group", "other", "Someone else's album")
+        data = self.client.get("/api/discover").get_json()
+        self.assertEqual([item["id"] for item in data["sections"][0]["items"]], ["other"])
+
     @patch("backend.recommendation_feed.plex.cached_library_index")
     def test_newly_available_plex_album_is_removed_using_cached_snapshot(self, index):
         save_service("plex", {"machineIdentifier": "server-1"})
@@ -249,47 +249,18 @@ class PersonalFeedTests(DatabaseTestCase):
         self.cache(album())
         self.assertEqual(self.client.get("/api/discover").get_json()["sections"], [])
 
-    @patch("backend.recommendation_feed.familiar_albums", return_value=[])
-    def test_refresh_worker_enriches_and_saves_feed_for_user_without_linked_accounts(self, familiar):
-        engine.refresh_recommendation_cache()
-        payload = json.loads(get_recommendation_cache(self.user_id)["value"])
-        self.assertEqual(payload["feedVersion"], feed.FEED_VERSION)
-        self.assertEqual(payload["sections"], [])
-
     @patch("backend.recommendation_feed.lidarr.cached_download_availability")
     def test_another_users_active_download_is_not_recommended(self, downloads):
         downloads.return_value = {"new-album": {"progress": 25}}
         self.cache(album())
         self.assertEqual(self.client.get("/api/discover").get_json()["sections"], [])
 
-    def test_old_exposures_are_pruned_by_background_refresh_even_without_new_activity(self):
-        now = time.time()
-        with patch("backend.recommendation_activity.time.time", return_value=now - 91 * feed.DAY):
-            activity.record_activity(self.user_id, album(), "impression")
-        feed.build_personal_feed(self.user, {}, engine._empty_exclusions())
-        with db() as connection:
-            self.assertEqual(connection.execute("SELECT COUNT(*) FROM recommendation_exposures").fetchone()[0], 0)
-
-    @patch("backend.recommendation_feed.musicbrainz.get", side_effect=requests.Timeout())
-    def test_familiar_catalog_outage_is_visible_and_scheduled_for_retry(self, get):
-        record_request(self.user_id, "artist", "favorite", "Favorite")
-        payload = feed.build_personal_feed(self.user, {}, engine._empty_exclusions())
-        self.assertEqual(payload["catalogStatus"], "unavailable")
-        with patch.object(engine, "build_recommendation_cache", return_value={}), patch(
-            "backend.recommendation_feed.build_personal_feed", return_value=payload
-        ):
-            self.assertTrue(engine.refresh_recommendation_cache())
-
-    def test_feedback_schema_is_idempotent_and_cascades_on_user_deletion(self):
-        self.cache(album())
-        self.event("more")
-        self.event("impression")
-        init_db()
-        self.assertEqual(len(activity.feedback_for(self.user_id)), 1)
-        with db() as connection:
-            connection.execute("DELETE FROM users WHERE id = ?", (self.user_id,))
-        self.assertEqual(activity.feedback_for(self.user_id), [])
-        self.assertEqual(activity.metrics_for(self.user_id)["shown"], 0)
+    @patch("backend.recommendation_feed._similar_picks", return_value=([{"id": "match", "name": "Match"}], []))
+    @patch("backend.services.musicbrainz.get", side_effect=requests.Timeout())
+    def test_catalog_outage_is_scheduled_for_retry(self, get, similar):
+        artist_follows.follow_artist(self.user_id, "artist", "Artist")
+        self.assertTrue(engine.refresh_recommendation_cache())
+        self.assertEqual(self.client.get("/api/discover").get_json()["catalogStatus"], "unavailable")
 
 
 if __name__ == "__main__":

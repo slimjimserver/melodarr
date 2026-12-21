@@ -1,18 +1,20 @@
 """Durable artist enrichment, incremental discovery, and review precedence."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT as _TEST_ROOT  # noqa: F401
-else:  # Support unittest discovery with tests/ as the top-level directory.
-    from _test_environment import TEST_ROOT as _TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
 
-from . import test_anime_artist_links as fixtures
-from .test_anime_artist_links import ALI, ANIME, theme, mapping
+# isort: split
+
+import time
 import unittest
 from unittest.mock import patch
-import time
+
 from backend import storage
-from backend.services import anime_musicbrainz as resolver, anime_theme_links
+from backend.services import anime_musicbrainz as resolver
+from backend.services import anime_theme_links
 from backend.workers import anime_artist_enrichment as worker
+
+from . import test_anime_artist_links as fixtures
+from .test_anime_artist_links import ALI, ANIME, mapping, theme
 
 
 class EnrichmentTests(unittest.TestCase):

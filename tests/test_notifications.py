@@ -1,7 +1,6 @@
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
+
+# isort: split
 
 import json
 import os
@@ -135,7 +134,10 @@ class NotificationStorageTests(unittest.TestCase):
         with storage.db() as connection:
             self.assertEqual(connection.execute("SELECT fully_available FROM release_availability_state").fetchone()[0], 0)
 
-    def test_availability_notification_waits_for_configured_delay(self):
+    def queue_album(self, email="user@example.test"):
+        """Queue a real availability transition at t=1000, due at t=1002."""
+        channels = (True, True, True)
+        self.enterContext(patch.object(notification_worker, "global_channels", return_value=channels))
         album = {
             "fullyAvailable": False,
             "title": "Album",
@@ -145,12 +147,12 @@ class NotificationStorageTests(unittest.TestCase):
         with storage.db() as connection:
             connection.execute(
                 "UPDATE user_notification_preferences "
-                "SET notification_email='user@example.test' WHERE user_id=?",
-                (self.user_id,),
+                "SET notification_email=? WHERE user_id=?",
+                (email, self.user_id),
             )
         with patch(
             "backend.notifications.global_channels",
-            return_value=(True, True, False),
+            return_value=channels,
         ), patch(
             "backend.notifications.notification_config",
             return_value={"delaySeconds": 2},
@@ -163,33 +165,183 @@ class NotificationStorageTests(unittest.TestCase):
                 {"11111111-1111-1111-1111-111111111111": album}
             )
 
+    def test_availability_notification_waits_for_configured_delay(self):
+        self.queue_album()
         with storage.db() as connection:
             delivery = connection.execute(
                 "SELECT next_attempt_at FROM notification_deliveries"
             ).fetchone()
         self.assertEqual(delivery["next_attempt_at"], 1002)
-        with patch(
-            "backend.workers.notifications.global_channels",
-            return_value=(True, True, False),
-        ), patch("backend.workers.notifications.time.time", return_value=1001):
+        with patch("backend.workers.notifications.time.time", return_value=1001):
             self.assertIsNone(notification_worker.claim_due_delivery())
-        with patch(
-            "backend.workers.notifications.global_channels",
-            return_value=(True, True, False),
-        ), patch("backend.workers.notifications.time.time", return_value=1002):
-            self.assertIsNotNone(notification_worker.claim_due_delivery())
+        with patch("backend.workers.notifications.time.time", return_value=1002), patch.object(
+            notification_worker, "_email"
+        ) as send:
+            self.assertTrue(notification_worker.process_one())
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[0]["email_target"], "user@example.test")
+
+    def assert_delivery_cancelled(self, when=1002):
+        with (
+            patch("backend.workers.notifications.time.time", return_value=when),
+            patch.object(notification_worker, "_email") as email,
+            patch.object(notification_worker, "_push") as push,
+        ):
+            self.assertTrue(notification_worker.process_one())
+            self.assertFalse(notification_worker.process_one())
+            email.assert_not_called()
+            push.assert_not_called()
+        with storage.db() as connection:
+            self.assertIsNone(connection.execute("SELECT 1 FROM notification_deliveries").fetchone())
+
+    def test_delayed_availability_respects_opt_out_after_claim(self):
+        self.queue_album()
+        with patch("backend.workers.notifications.time.time", return_value=1002):
+            delivery = notification_worker.claim_due_delivery()
+        with storage.db() as connection:
+            connection.execute("UPDATE user_notification_preferences SET enabled=0")
+        with patch.object(notification_worker, "claim_due_delivery", side_effect=[delivery, None]):
+            self.assert_delivery_cancelled()
+
+    def test_stale_lease_cannot_send_or_cancel_reclaimed_delivery(self):
+        self.queue_album()
+        with patch("backend.workers.notifications.time.time", return_value=1002):
+            stale = notification_worker.claim_due_delivery()
+        with patch("backend.workers.notifications.time.time", return_value=stale["lease_until"] + 1):
+            current = notification_worker.claim_due_delivery()
+            with patch.object(notification_worker, "claim_due_delivery", return_value=stale), patch.object(
+                notification_worker, "_email"
+            ) as send:
+                self.assertTrue(notification_worker.process_one())
+                send.assert_not_called()
+        with storage.db() as connection:
+            row = connection.execute("SELECT status,lease_token FROM notification_deliveries").fetchone()
+            self.assertEqual(tuple(row), ("leased", current["lease_token"]))
+
+    def test_delayed_availability_does_not_follow_email_change(self):
+        self.queue_album()
+        with storage.db() as connection:
+            connection.execute("UPDATE user_notification_preferences SET notification_email='new@example.test'")
+        self.assert_delivery_cancelled()
+
+    def test_delayed_availability_rechecks_plex_email_fallback(self):
+        with storage.db() as connection:
+            connection.execute("UPDATE users SET plex_email='plex@example.test'")
+        self.queue_album(email=None)
+        with storage.db() as connection:
+            connection.execute("UPDATE users SET plex_email=NULL")
+        self.assert_delivery_cancelled()
+
+    def test_delayed_availability_respects_artist_mute_even_for_all_new_music(self):
+        self.queue_album()
+        with storage.db() as connection:
+            connection.execute("UPDATE user_notification_preferences SET all_new_music=1")
+            connection.execute("""
+                INSERT INTO notification_mutes(user_id,kind,mbid,created_at)
+                VALUES (?,'artist','22222222-2222-2222-2222-222222222222',1001)
+            """, (self.user_id,))
+        self.assert_delivery_cancelled()
+
+    def test_delayed_availability_respects_requested_music_opt_out(self):
+        self.queue_album()
+        with storage.db() as connection:
+            connection.execute("UPDATE user_notification_preferences SET requested_available=0")
+        self.assert_delivery_cancelled()
+
+    def test_admin_alerts_recheck_role_and_preference(self):
+        with storage.db() as connection:
+            for name in ("demoted", "opted-out", "active"):
+                admin_id = connection.execute("""
+                    INSERT INTO users(username,password_hash,role,plex_email,created_at)
+                    VALUES (?,'x','admin',?,0)
+                """, (name, f"{name}@example.test")).lastrowid
+                connection.execute("""
+                    INSERT INTO user_notification_preferences(user_id,enabled,email_enabled,updated_at)
+                    VALUES (?,1,1,0)
+                """, (admin_id,))
+        with patch.object(notifications, "global_channels", return_value=(True, True, False)), patch.object(
+            notification_worker.wake_requested, "set"
+        ):
+            queued = notifications.queue_admin_request(
+                self.user_id, "user", "11111111-1111-1111-1111-111111111111", "Album", "Artist"
+            )
+        self.assertEqual(queued, 3)
+        with storage.db() as connection:
+            connection.execute("UPDATE users SET role='user' WHERE username='demoted'")
+            connection.execute("""
+                UPDATE user_notification_preferences SET admin_request_notifications=0
+                WHERE user_id=(SELECT id FROM users WHERE username='opted-out')
+            """)
+        with patch.object(notification_worker, "global_channels", return_value=(True, True, False)), patch.object(
+            notification_worker, "_email"
+        ) as send:
+            for _ in range(3):
+                self.assertTrue(notification_worker.process_one())
+            self.assertFalse(notification_worker.process_one())
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[0]["email_target"], "active@example.test")
+
+    def test_delayed_push_only_sends_to_unchanged_owned_devices(self):
+        with storage.db() as connection:
+            connection.execute("UPDATE user_notification_preferences SET web_push_enabled=1")
+            connection.executemany("""
+                INSERT INTO web_push_subscriptions(user_id,endpoint,p256dh,auth,created_at,updated_at)
+                VALUES (?,?,'key','auth',0,0)
+            """, [(self.user_id, f"https://push.example/{i}") for i in range(5)])
+        self.queue_album(email=None)
+        with storage.db() as connection:
+            other = connection.execute("""
+                INSERT INTO users(username,password_hash,role,created_at) VALUES ('other','x','user',0)
+            """).lastrowid
+            connection.execute("DELETE FROM web_push_subscriptions WHERE endpoint='https://push.example/0'")
+            connection.execute("UPDATE web_push_subscriptions SET user_id=? WHERE endpoint='https://push.example/1'", (other,))
+            connection.execute("UPDATE web_push_subscriptions SET p256dh='new' WHERE endpoint='https://push.example/2'")
+            connection.execute("UPDATE web_push_subscriptions SET auth='new' WHERE endpoint='https://push.example/3'")
+        with patch.object(notification_worker, "_push") as send:
+            for _ in range(5):
+                self.assertTrue(notification_worker.process_one())
+            self.assertFalse(notification_worker.process_one())
+            send.assert_called_once()
+            self.assertEqual(send.call_args.args[0]["push_endpoint"], "https://push.example/4")
+
+    def test_expired_push_response_keeps_keys_renewed_during_delivery(self):
+        with storage.db() as connection:
+            connection.execute("UPDATE user_notification_preferences SET web_push_enabled=1")
+            connection.execute("""
+                INSERT INTO web_push_subscriptions(user_id,endpoint,p256dh,auth,created_at,updated_at)
+                VALUES (?,'https://push.example/device','key','auth',0,0)
+            """, (self.user_id,))
+        self.queue_album(email=None)
+
+        def renew_then_expire(_delivery):
+            with storage.db() as connection:
+                connection.execute("UPDATE web_push_subscriptions SET auth='renewed'")
+            error = RuntimeError("expired")
+            error.expired_subscription = True
+            raise error
+
+        with patch.object(notification_worker, "_push", side_effect=renew_then_expire) as send:
+            self.assertTrue(notification_worker.process_one())
+            send.assert_called_once()
+        with storage.db() as connection:
+            self.assertEqual(connection.execute("SELECT auth FROM web_push_subscriptions").fetchone()[0], "renewed")
+            self.assertEqual(connection.execute("SELECT status FROM notification_deliveries").fetchone()[0], "dead")
 
     def test_lease_is_claimed_before_sender_and_retries(self):
-        with storage.db() as connection:
-            event = connection.execute("INSERT INTO notification_events (release_mbid,generation,artist_mbid,artist_name,release_title,created_at) VALUES ('11111111-1111-1111-1111-111111111111',1,'','Artist','Album',0)")
-            connection.execute("INSERT INTO notification_deliveries (event_id,user_id,channel,email_target,status,attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'email','u@example.test','pending',0,0,0,0)", (event.lastrowid, self.user_id))
-        with patch.object(notification_worker, "_email", side_effect=RuntimeError("nope")):
+        self.queue_album()
+        with patch("backend.workers.notifications.time.time", return_value=1002), patch.object(
+            notification_worker, "_email", side_effect=RuntimeError("nope")
+        ) as send:
             self.assertTrue(notification_worker.process_one())
+            send.assert_called_once()
         with storage.db() as connection:
             row = connection.execute("SELECT status,attempts,lease_token FROM notification_deliveries").fetchone()
         self.assertEqual(row["status"], "pending")
         self.assertEqual(row["attempts"], 1)
         self.assertIsNone(row["lease_token"])
+        with storage.db() as connection:
+            connection.execute("UPDATE user_notification_preferences SET email_enabled=0")
+        self.assert_delivery_cancelled(when=1032)
 
     def test_disabled_channels_pause_due_work_without_attempts(self):
         with storage.db() as connection:
@@ -239,9 +391,7 @@ class NotificationStorageTests(unittest.TestCase):
         self.assertNotIn("claim secret", logs.output[0])
 
     def test_run_survives_completion_persistence_failure_and_leaves_lease_reclaimable(self):
-        with storage.db() as connection:
-            event = connection.execute("INSERT INTO notification_events (release_mbid,generation,artist_mbid,artist_name,release_title,created_at) VALUES ('11111111-1111-1111-1111-111111111111',1,'','Artist','Album',0)")
-            connection.execute("INSERT INTO notification_deliveries (event_id,user_id,channel,email_target,status,attempts,next_attempt_at,created_at,updated_at) VALUES (?,?,'email','u@example.test','pending',0,0,0,0)", (event.lastrowid, self.user_id))
+        self.queue_album()
         with patch.object(notification_worker, "_email") as email, patch.object(
             notification_worker,
             "complete_delivery",
@@ -261,89 +411,6 @@ class NotificationStorageTests(unittest.TestCase):
             row = connection.execute("SELECT status, attempts, lease_token FROM notification_deliveries").fetchone()
         self.assertEqual((row["status"], row["attempts"]), ("leased", 1))
         self.assertIsNotNone(row["lease_token"])
-
-    def test_provider_and_enable_device_contracts_are_explicit(self):
-        root = Path(__file__).parents[1]
-        worker = (root / "backend" / "workers" / "notifications.py").read_text(encoding="utf-8")
-        app = (root / "frontend" / "src" / "app.ts").read_text(encoding="utf-8")
-        self.assertIn("ttl=WEB_PUSH_TTL_SECONDS", worker)
-        self.assertIn("requests_session=session", worker)
-        self.assertIn("allow_redirects", worker)
-        self.assertIn("ssl.create_default_context", worker)
-        self.assertIn("pushManager.getSubscription", app)
-        self.assertIn("webPushEnabled: true", app)
-
-    def test_notification_frontend_has_standalone_settings_and_preference_contracts(self):
-        root = Path(__file__).parents[1]
-        html = (root / "frontend" / "static" / "index.html").read_text(encoding="utf-8")
-        app = (root / "frontend" / "src" / "app.ts").read_text(encoding="utf-8")
-        discovery = (root / "frontend" / "src" / "discovery.ts").read_text(encoding="utf-8")
-        style = (root / "frontend" / "src" / "style.css").read_text(encoding="utf-8")
-
-        self.assertIn('data-settings-page="notifications">Notifications', html)
-        self.assertIn('id="settings-notifications"', html)
-        services = html[html.index('id="settings-services"'):html.index('id="settings-notifications"')]
-        self.assertNotIn('id="notification-settings"', services)
-        self.assertIn('"/settings/notifications"', app)
-        self.assertIn('"settings/notifications"', app)
-
-        notification_panel = html[html.index('id="settings-notifications"'):html.index('id="settings-requests"')]
-        expected_admin_order = [
-            "Notification Delay (seconds)",
-            "Enable Notifications Globally",
-            "Enable Email Delivery",
-            "SMTP Host",
-            "SMTP Port",
-            "Encryption",
-            "Username",
-            "Sender Name",
-            "Sender Address",
-            "Password",
-            "Enable Web Push Delivery",
-            "VAPID Contact",
-        ]
-        self.assertEqual(sorted(expected_admin_order, key=notification_panel.index), expected_admin_order)
-        self.assertNotIn("Application URL", notification_panel)
-        self.assertLess(
-            services.index("Application URL"),
-            services.index('id="plex-settings"'),
-        )
-        self.assertIn('/icons/email.svg', notification_panel)
-        self.assertIn('/icons/web-push.svg', notification_panel)
-        self.assertIn('id="notification-global-settings"', notification_panel)
-        self.assertIn('id="notification-email-settings"', notification_panel)
-        self.assertIn('id="notification-web-push-settings"', notification_panel)
-        self.assertIn("Save Global Settings", notification_panel)
-        self.assertIn("Save Email Settings", notification_panel)
-        self.assertIn("Save Web Push Settings", notification_panel)
-        self.assertEqual(notification_panel.count('class="notification-save"'), 3)
-        self.assertIn(".notification-settings-form .notification-save", style)
-        self.assertIn('service-intro notification-intro', notification_panel)
-        self.assertIn('.notification-intro { grid-template-columns: minmax(0, 1fr) auto; }', style)
-        self.assertIn('.notification-intro { grid-template-columns: minmax(0, 1fr); }', style)
-
-        self.assertIn('name="musicNotifications"', app)
-        self.assertIn('Requested Music', app)
-        self.assertIn('All Music', app)
-        self.assertIn('prefs.allNewMusic ? "all" : "requested"', app)
-        self.assertEqual(app.count('requestedAvailable: false, allNewMusic: true'), 1)
-        self.assertEqual(app.count('requestedAvailable: true, allNewMusic: false'), 1)
-        self.assertEqual(app.count('...musicPreferencePayload()'), 2)
-        self.assertIn('name="adminRequestNotifications"', app)
-        self.assertIn('user.role === "admin" ? `<fieldset', app)
-        self.assertEqual(app.count('...adminRequestPreferencePayload()'), 2)
-        self.assertNotIn('Requested music when available', app)
-        self.assertNotIn('All newly available music', app)
-        self.assertNotIn('Choose how Melodarr contacts you.', app)
-
-        self.assertIn('/icons/bell-alert.svg', discovery)
-        self.assertIn('/icons/bell-snooze.svg', discovery)
-        self.assertIn('bell.setAttribute("aria-pressed", String(muted))', discovery)
-        self.assertIn('addMuteButton(requiredDescendant<HTMLElement>(meta, ".external-icons")', discovery)
-        self.assertNotIn('addMuteButton(actions', discovery)
-        self.assertIn(':is(.notification-card legend img, .external-icons .notification-mute img) { filter:', style)
-        self.assertIn("pushDeviceMetadata", app)
-        self.assertIn("Manage Devices", app)
 
     def test_smtp_uses_verified_context_for_tls_and_starttls(self):
         delivery = {"release_title": "Album", "artist_name": "Artist", "release_mbid": "11111111-1111-1111-1111-111111111111", "email_target": "u@example.test"}
@@ -477,6 +544,16 @@ class NotificationStorageTests(unittest.TestCase):
                 },
             ),
             (
+                "followed-release",
+                {"event_type": "followed-release"},
+                False,
+                {
+                    "title": "Album by Artist",
+                    "body": "New music from an artist you follow",
+                    "url": "/albums/11111111-1111-1111-1111-111111111111",
+                },
+            ),
+            (
                 "test",
                 {},
                 True,
@@ -539,17 +616,6 @@ class NotificationStorageTests(unittest.TestCase):
         self.assertEqual(original["push_p256dh"], "key-one")
         self.assertEqual(original["user_id"], self.user_id)
 
-    def test_service_worker_is_a_tracked_build_entry(self):
-        root = Path(__file__).parents[1]
-        source = root / "frontend" / "src" / "service-worker.ts"
-        build = (root / "frontend" / "scripts" / "build.mjs").read_text(encoding="utf-8")
-        self.assertTrue(source.is_file())
-        self.assertIn('"src/service-worker.ts"', build)
-        worker = source.read_text(encoding="utf-8")
-        self.assertIn("new URL(raw, self.location.origin)", worker)
-        self.assertIn("parsed.origin === self.location.origin", worker)
-        self.assertIn("//", worker)
-
     def test_vapid_and_docker_build_context_exclude_private_key(self):
         root = Path(__file__).parents[1]
         self.assertIn("vapid-private.pem", (root / ".dockerignore").read_text(encoding="utf-8"))
@@ -562,6 +628,16 @@ class NotificationStorageTests(unittest.TestCase):
             self.assertIsNone(notification_worker.claim_due_delivery())
         with storage.db() as connection:
             self.assertEqual(connection.execute("SELECT status FROM notification_deliveries").fetchone()["status"], "dead")
+
+    def test_failed_vapid_write_removes_private_key_and_allows_retry(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            notifications, "VAPID_PRIVATE_KEY_FILE", os.path.join(directory, "vapid-private.pem")
+        ):
+            with patch.object(os, "fsync", side_effect=OSError("disk full")), self.assertRaises(OSError):
+                notifications.ensure_vapid_key()
+            self.assertEqual(os.listdir(directory), [])
+            self.assertTrue(notifications.ensure_vapid_key())
+            self.assertEqual(os.listdir(directory), ["vapid-private.pem"])
 
     def test_concurrent_vapid_initialization_keeps_one_identity(self):
         try:
@@ -734,6 +810,16 @@ class NotificationRouteTests(unittest.TestCase):
             with self.subTest(endpoint=endpoint):
                 body = {**valid, "endpoint": endpoint}
                 self.assertEqual(self.client.post("/api/account/notifications/subscriptions", json=body, headers=headers).status_code, 400)
+
+    def test_malformed_push_url_returns_a_validation_error(self):
+        self._login_as(self.user_id)
+        response = self.client.post(
+            "/api/account/notifications/subscriptions",
+            json={"endpoint": "https://[invalid", "keys": {"p256dh": "key", "auth": "auth"}},
+            headers={"X-CSRF-Token": "csrf"},
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json(), {"error": "Push subscription is invalid."})
 
     def test_partial_notification_routes_reject_sibling_fields_without_clobbering(self):
         self._login_as(self.admin_id)

@@ -36,13 +36,16 @@ vapid-private.pem
 !.env.example
 
 # Local tools
+AGENTS.md
 .agents/
 .codex/
 docs/*
 !docs/api.md
+!docs/development.md
 !docs/openapi.yaml
 !docs/request-history-search.md
 !docs/rooms.md
+!docs/screenshots/
 
 # Editors / OS
 .idea/

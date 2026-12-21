@@ -12,49 +12,39 @@ import requests
 from flask import Blueprint, current_app, jsonify, request
 from werkzeug.security import generate_password_hash
 
-if __package__ == "backend.routes":
-    from ..request_history_search import local_release_group_metadata, local_release_group_metadata_batch
-    from ..responses import api_error, request_json_object
-    from ..security import (
-        admin_required,
-        current_user,
-        login_required,
-        resolve_account_user,
-    )
-    from ..services import anime_theme_links, lastfm, listenbrainz, lidarr, musicbrainz, plex
-    from ..storage import (
-        db,
-        count_request_history,
-        count_request_history_groups,
-        delete_recommendation_cache,
-        get_lastfm_api_key,
-        get_request_history,
-        get_service,
-        pending_lidarr_search_mbids,
-    )
-    from ..workers import recommendations as recommendation_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from request_history_search import local_release_group_metadata, local_release_group_metadata_batch
-    from responses import api_error, request_json_object
-    from security import (
-        admin_required,
-        current_user,
-        login_required,
-        resolve_account_user,
-    )
-    from services import anime_theme_links, lastfm, listenbrainz, lidarr, musicbrainz, plex
-    from storage import (
-        db,
-        count_request_history,
-        count_request_history_groups,
-        delete_recommendation_cache,
-        get_lastfm_api_key,
-        get_request_history,
-        get_service,
-        pending_lidarr_search_mbids,
-    )
-    from workers import recommendations as recommendation_worker
-
+from ..request_history_search import (
+    local_release_group_metadata,
+    local_release_group_metadata_batch,
+)
+from ..request_progress import (
+    apply_request_progress,
+    request_plex_item,
+    request_status_filter,
+)
+from ..responses import api_error, request_json_object
+from ..security import (
+    admin_required,
+    current_user,
+    login_required,
+    resolve_account_user,
+)
+from ..services import (
+    anime_theme_links,
+    lastfm,
+    listenbrainz,
+    musicbrainz,
+    plex,
+)
+from ..storage import (
+    count_request_history,
+    count_request_history_groups,
+    db,
+    delete_recommendation_cache,
+    get_lastfm_api_key,
+    get_request_history,
+    get_service,
+)
+from ..workers import recommendations as recommendation_worker
 
 blueprint = Blueprint("account", __name__)
 REQUESTS_PAGE_SIZE = 100
@@ -92,12 +82,18 @@ def _recommendation_inputs_changed(user_id):
 def _profile_plex_index():
     """Read current Plex availability without triggering a library scan."""
     config = get_service("plex")
-    if not config:
-        return {"artistsByMbid": {}, "releaseGroupsByMbid": {}}
-    try:
-        return plex.cached_library_index(config)
-    except (KeyError, TypeError, ValueError, requests.RequestException):
-        return {"artistsByMbid": {}, "releaseGroupsByMbid": {}}
+    index = {}
+    if config:
+        try:
+            index = plex.cached_library_index(config)
+        except (KeyError, TypeError, ValueError, requests.RequestException):
+            # Keep the distinction between an unavailable cache and no Plex.
+            index = {}
+    return {
+        "configured": bool(config),
+        "artistsByMbid": index.get("artistsByMbid", {}),
+        "releaseGroupsByMbid": index.get("releaseGroupsByMbid", {}),
+    }
 
 
 def _cached_release_group_metadata(mbid):
@@ -141,6 +137,55 @@ def _explicit_anime_history_link(item):
     }
 
 
+def _history_anime_links(rows):
+    """Load inferred AnimeThemes links only for the current page."""
+    mbids = {
+        row["mbid"] for row in rows
+        if row["kind"] == "release-group" and not _explicit_anime_history_link(row)
+    }
+    links = anime_theme_links.links_for_release_groups(mbids)
+    return {mbid: links.get(str(mbid).casefold(), []) for mbid in mbids}
+
+
+def _needs_history_metadata(row):
+    return row["kind"] == "release-group" and not (
+        row["artist_name"] and row["release_type"] and row["release_date"]
+    )
+
+
+def _history_metadata(rows, *, allow_expired):
+    """Batch only the legacy release cards with incomplete snapshots."""
+    mbids = {row["mbid"] for row in rows if _needs_history_metadata(row)}
+    return local_release_group_metadata_batch(mbids, allow_expired=allow_expired) if mbids else {}
+
+
+def _apply_history_metadata(item, plex_index, *, local_only=False, metadata_cache=None):
+    """Fill missing display fields and return the associated Plex copy."""
+    plex_item = request_plex_item(plex_index, item["kind"], item["mbid"])
+    if _needs_history_metadata(item):
+        cached = metadata_cache.get(item["mbid"], {}) if metadata_cache is not None else (
+            local_release_group_metadata(item["mbid"]) if local_only else _cached_release_group_metadata(item["mbid"])
+        )
+        item["artist_name"] = (
+            item.get("artist_name")
+            or cached.get("artist_name")
+            or (plex_item or {}).get("artistName")
+            or ""
+        )
+        item["release_type"] = (
+            item.get("release_type")
+            or cached.get("release_type")
+            or (plex_item or {}).get("releaseType")
+            or ""
+        )
+        item["release_date"] = (
+            item.get("release_date")
+            or cached.get("release_date")
+            or str((plex_item or {}).get("year") or "")
+        )
+    return plex_item
+
+
 def _profile_history_item(row, plex_index, anime_link_cache=None, *, local_only=False, metadata_cache=None):
     item = dict(row)
     explicit_anime_link = _explicit_anime_history_link(item)
@@ -157,86 +202,13 @@ def _profile_history_item(row, plex_index, anime_link_cache=None, *, local_only=
         anime_links = []
     item["animeThemes"] = anime_links
     item["animePath"] = anime_links[0]["animePath"] if anime_links else ""
-    plex_item = None
-    if item["kind"] == "artist":
-        plex_item = plex_index.get("artistsByMbid", {}).get(item["mbid"])
-    else:
-        plex_items = plex_index.get("releaseGroupsByMbid", {}).get(
-            item["mbid"], []
-        )
-        plex_item = next(
-            (entry for entry in plex_items if entry.get("url")),
-            plex_items[0] if plex_items else None,
-        )
-        if not all(
-            item.get(field)
-            for field in ("artist_name", "release_type", "release_date")
-        ):
-            cached = metadata_cache.get(item["mbid"], {}) if metadata_cache is not None else (
-                local_release_group_metadata(item["mbid"]) if local_only else _cached_release_group_metadata(item["mbid"])
-            )
-            item["artist_name"] = (
-                item.get("artist_name")
-                or cached.get("artist_name")
-                or (plex_item or {}).get("artistName")
-                or ""
-            )
-            item["release_type"] = (
-                item.get("release_type")
-                or cached.get("release_type")
-                or (plex_item or {}).get("releaseType")
-                or ""
-            )
-            item["release_date"] = (
-                item.get("release_date")
-                or cached.get("release_date")
-                or str((plex_item or {}).get("year") or "")
-            )
+    plex_item = _apply_history_metadata(item, plex_index, local_only=local_only, metadata_cache=metadata_cache)
     item.update({
         "availableInPlex": bool(plex_item),
         "plexUrl": (plex_item or {}).get("url") or "",
         "plexampUrl": (plex_item or {}).get("plexampUrl") or "",
     })
     return item
-
-
-def _release_group_snapshots():
-    """Read the local snapshots shared by lifecycle badges and history filters."""
-    try:
-        albums = lidarr.cached_library_availability()
-    except Exception:
-        # Request history remains available when the short-lived worker cache is not.
-        albums = {}
-    try:
-        downloads = lidarr.cached_download_availability()
-    except Exception:
-        downloads = {}
-    return albums, downloads
-
-
-def _release_group_available(mbid, albums):
-    album = albums.get(str(mbid).casefold())
-    return bool(album and album.get("fullyAvailable"))
-
-
-def apply_release_group_lifecycle(items, *, snapshots=None):
-    """Decorate request rows from shared snapshots without per-row database reads."""
-    release_ids = [item["mbid"] for item in items if item["kind"] == "release-group"]
-    if not release_ids:
-        return items
-    albums, downloads = snapshots if snapshots is not None else _release_group_snapshots()
-    pending = pending_lidarr_search_mbids(release_ids)
-    for item in items:
-        if item["kind"] != "release-group":
-            continue
-        mbid = str(item["mbid"])
-        status, download = lidarr.release_group_lifecycle(
-            albums.get(mbid.casefold()), downloads.get(mbid.casefold()),
-            mbid.casefold() in pending,
-        )
-        item["requestStatus"] = status
-        item["downloadStatus"] = download
-    return items
 
 
 def _profile_user_payload(user):
@@ -325,12 +297,7 @@ def account_profile():
     if status not in {"all", "requested", "available"}:
         return api_error("Status must be all, requested, or available.")
     plex_index = _profile_plex_index()
-    snapshots = _release_group_snapshots() if status != "all" else None
-
-    def available(kind, mbid):
-        if kind == "artist":
-            return bool(plex_index.get("artistsByMbid", {}).get(mbid))
-        return _release_group_available(mbid, snapshots[0])
+    available, snapshots = request_status_filter(status, plex_index)
 
     group_counts = count_request_history_groups(
         user["id"], query=query, status=status, availability=available,
@@ -345,18 +312,15 @@ def account_profile():
         status=status,
         availability=available,
     )]
-    apply_release_group_lifecycle(rows, snapshots=snapshots)
-    link_mbids = {row["mbid"] for row in rows if row["kind"] == "release-group" and not _explicit_anime_history_link(row)}
-    links = anime_theme_links.links_for_release_groups(link_mbids)
-    anime_link_cache = {mbid: links.get(str(mbid).casefold(), []) for mbid in link_mbids}
-    metadata_mbids = {row["mbid"] for row in rows if row["kind"] == "release-group" and not all(row.get(field) for field in ("artist_name", "release_type", "release_date"))}
+    apply_request_progress(rows, plex_index, snapshots=snapshots, admin=signed_in_user["role"] == "admin")
+    anime_link_cache = _history_anime_links(rows)
     local_only = bool(query) or "status" in request.args
-    metadata_cache = local_release_group_metadata_batch(metadata_mbids, allow_expired=local_only)
+    metadata_cache = _history_metadata(rows, allow_expired=local_only)
     for row in rows:
         history[row["kind"]].append(
             _profile_history_item(row, plex_index, anime_link_cache, local_only=local_only, metadata_cache=metadata_cache)
         )
-    return jsonify({
+    response = jsonify({
         "username": user["username"],
         "user": _profile_user_payload(user),
         "requests": history,
@@ -370,6 +334,8 @@ def account_profile():
             ),
         },
     })
+    response.cache_control.no_store = True
+    return response
 
 
 @blueprint.post("/api/account/general")

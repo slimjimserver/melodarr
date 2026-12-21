@@ -10,7 +10,6 @@ from threading import Lock
 
 from flask import g, has_app_context
 
-
 DEFAULT_TTL_SECONDS = 30
 _REQUEST_STORE = "_melodarr_memoized_documents"
 _MISSING = object()
@@ -20,7 +19,7 @@ _generations = {}
 
 
 def memoized_document(key, build, ttl=DEFAULT_TTL_SECONDS):
-    """Return `build()`'s result, reusing a recent one for the same key."""
+    """Reuse a recent result, returning None on a miss if no builder is supplied."""
     request_store = None
     if has_app_context():
         request_store = g.setdefault(_REQUEST_STORE, {})
@@ -36,6 +35,8 @@ def memoized_document(key, build, ttl=DEFAULT_TTL_SECONDS):
         else:
             value = _MISSING
     if value is _MISSING:
+        if build is None:
+            return None
         value = build()
         expires_at = time.monotonic() + ttl
         with _lock:

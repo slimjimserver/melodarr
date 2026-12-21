@@ -1,0 +1,63 @@
+.following-back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-bottom: 12px;
+  color: var(--accent-bright);
+  font-size: 14px;
+  font-weight: 650;
+  text-decoration: none;
+}
+.following-back:hover { text-decoration: underline; text-underline-offset: 4px; }
+.following-heading, .following-tabs, .following-filters, .following-pages {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.following-heading { justify-content: space-between; }
+.following-heading h1 { font-size: clamp(36px, 5vw, 58px); }
+#following .outline { min-height: var(--control-height); }
+.following-tabs { margin: 28px 0 20px; gap: clamp(10px, 3vw, 28px); border-bottom: 1px solid var(--border); }
+.following-tabs button {
+  min-height: var(--control-height);
+  padding: 0 2px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--foreground-muted);
+  background: none;
+  font-size: 14px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.following-tabs button[aria-pressed="true"] { border-color: var(--accent); color: var(--foreground); }
+.following-filters input { flex: 1 1 220px; min-width: 0; }
+.following-filters select { flex: 0 1 150px; }
+.following-summary, .following-pages { color: var(--foreground-muted); font-size: 14px; line-height: 1.5; }
+.following-summary { margin: 16px 0 20px; scroll-margin-block: 16px; }
+.following-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(168px, 100%), 1fr));
+  gap: 28px 20px;
+}
+.following-grid .recommendation-art { width: 100%; height: auto; }
+.following-grid .followed-release-info :is(h3, span) { white-space: normal; overflow-wrap: anywhere; }
+.following-artists {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(280px, 100%), 1fr));
+  gap: 8px 24px;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.following-artists li { min-width: 0; padding-block: 8px; border-bottom: 1px solid var(--border); }
+.following-artists small { display: block; color: var(--foreground-muted); }
+.following-artists a { display: flex; align-items: center; min-height: 44px; overflow-wrap: anywhere; }
+.following-pages { justify-content: center; margin-top: 28px; }
+.following-pages button:disabled { opacity: .5; cursor: default; }
+@media (max-width: 540px) {
+  .following-filters select { flex-grow: 1; }
+  .following-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 14px; }
+  .following-tabs button { font-size: 13px; }
+  .following-pages { font-size: 13px; gap: 8px; }
+}

@@ -9,7 +9,7 @@ test.beforeEach(async ({ request, page }) => {
   await page.route("**/api/account/profile?*", async route => {
     const params = new URL(route.request().url()).searchParams;
     const response = await page.request.post("/__request-history", { data: {
-      items: Array.from({ length: 201 }, (_, i) => ({ id: i + 1, kind: "artist", mbid: `nav-${i}`, name: "Reo Another", created_at: i + 1, use_for_recommendations: true, availableInPlex: i % 2 === 0 })),
+      items: Array.from({ length: 201 }, (_, i) => ({ id: i + 1, kind: "artist", mbid: `nav-${i}`, name: "Reo Another", created_at: i + 1, availableInPlex: i % 2 === 0 })),
       username: params.get("username"), query: params.get("q") || "", status: params.get("status") || "all", page: params.get("page") || "1",
     } });
     const result = await response.json();
@@ -23,6 +23,40 @@ async function expectRequestsActive(page: Page) {
     await expect(page.locator(`${bar} [data-primary-account="requests"]`)).toHaveAttribute("aria-current", "page");
   }
 }
+
+test("iPad mini keeps navigation between the logo and right-aligned account controls after rotation", async ({ page }) => {
+  await page.route("**/api/health", route => route.fulfill({ json: { lidarr: true, plex: true } }));
+  await page.setViewportSize({ width: 744, height: 1133 });
+  await page.goto("/");
+  await expect(page.locator("#status")).toContainText("Plex configured");
+  const header = page.locator("header");
+  for (const [width, height] of [[744, 1133], [1133, 744], [768, 1024], [1024, 768]]) {
+    await page.setViewportSize({ width, height });
+    await expect(page.locator("#status")).toBeHidden();
+    await expect(header.locator(".nav-link:visible")).toHaveCount(5);
+    const layout = await header.evaluate(bar => {
+      const box = (selector: string) => bar.querySelector(selector)!.getBoundingClientRect();
+      const logo = box(".brand"), nav = box(".header-nav"), theme = box("#theme-toggle");
+      const labels = [...bar.querySelectorAll(".nav-link, .logout-label")];
+      return {
+        left: logo.left, right: bar.getBoundingClientRect().right - box("#logout").right,
+        beforeNav: nav.left - logo.right, afterNav: theme.left - nav.right,
+        wrapped: labels.filter(label => {
+          if (label.getBoundingClientRect().width <= 1) return false;
+          const range = document.createRange();
+          range.selectNodeContents(label);
+          return range.getClientRects().length > 1;
+        }).map(label => label.textContent),
+      };
+    });
+    expect(layout.right, `account controls at ${width}px`).toBeCloseTo(layout.left, 0);
+    expect(layout.beforeNav).toBeGreaterThanOrEqual(8);
+    expect(Math.abs(layout.beforeNav - layout.afterNav)).toBeLessThan(1);
+    expect(layout.wrapped).toEqual([]);
+  }
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.locator("#status")).toBeVisible();
+});
 
 for (const theme of ["midnight", "warm"]) {
   for (const width of [1440, 900, 768, 701, 390, 320]) {

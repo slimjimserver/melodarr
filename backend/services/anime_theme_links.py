@@ -6,15 +6,9 @@ from uuid import UUID
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import detail_cache
-    from ..storage import db
-    from . import anime_artist_links, animethemes, musicbrainz
-else:  # Support the existing `python backend/app.py` entry point.
-    import detail_cache
-    from services import anime_artist_links, animethemes, musicbrainz
-    from storage import db
-
+from .. import detail_cache
+from ..storage import db
+from . import anime_artist_links, animethemes, musicbrainz
 
 _RESOLVED_STATES = frozenset({"confirmed", "matched", "mapped", "resolved"})
 _NON_CONFIRMED_REGISTRY_STATES = frozenset({"proposed", "rejected"})

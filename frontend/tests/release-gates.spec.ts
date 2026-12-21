@@ -18,6 +18,83 @@ async function openProposalReview(page: import("@playwright/test").Page) {
   await summary.click();
 }
 
+for (const pending of [false, true]) {
+  test(`account switching clears a ${pending ? "pending" : "completed"} Discover search`, async ({ page }) => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    await page.route("**/api/search?*", async route => {
+      if (pending) await gate;
+      await route.fulfill({ json: { type: "track", source: "local", results: [{
+        id: "fixture-album", name: "Fixture Album", matchedTrack: "First listener's song",
+      }] } });
+    });
+    await page.goto("/");
+    await signIn(page, "ada");
+    await expect(page.locator("#followed-release-message")).toContainText("Find an artist");
+    await page.locator("#search-type").selectOption("track");
+    const input = page.locator("#search-input");
+    const search = page.waitForRequest("**/api/search?*");
+    await input.fill("First listener's song");
+    await input.press("Enter");
+    await search;
+    if (pending) {
+      await expect(page.locator("#results")).toHaveAttribute("aria-busy", "true");
+    } else {
+      await expect(page.locator("#search-message")).toHaveText("1 match found");
+      await expect(page.locator("#search-musicbrainz")).toBeVisible();
+    }
+    await page.locator("#logout").click();
+    await signIn(page, "bea");
+    release();
+    await expect(input).toBeVisible();
+    await expect(input).toHaveValue("");
+    await expect(input).toHaveAccessibleName("Search artists");
+    await expect(page.locator("#search-type")).toHaveValue("artist");
+    await expect(page.locator("#search-submit")).toBeDisabled();
+    await expect(page.locator("#search-form")).not.toHaveClass(/searching/);
+    await expect(page.locator("#search-message")).toBeEmpty();
+    await expect(page.locator("#search-musicbrainz")).toBeHidden();
+    await expect(page.locator("#results")).not.toHaveAttribute("aria-busy", "true");
+    await expect(page.locator("#results")).toBeEmpty();
+  });
+}
+
+test("a late settings 401 from Discovery cannot sign out the next listener", async ({ page }) => {
+  // Simulate a response that has already arrived when logout aborts the fetch.
+  await page.addInitScript(() => {
+    const fetch = window.fetch.bind(window);
+    window.fetch = async (resource, options) => {
+      if (resource !== "/api/settings") return fetch(resource, options);
+      const response = new Response('{"error":"Expired"}', { status: 401 });
+      document.body.dataset.settingsRequest = "pending";
+      options?.signal?.addEventListener("abort", () => { document.body.dataset.settingsRequest = "aborted"; });
+      await new Promise<void>(resolve => window.addEventListener("release-settings", () => resolve(), { once: true }));
+      return response;
+    };
+  });
+  await page.goto("/artists/fixture-artist");
+  await signIn(page, "ada");
+  const body = page.locator("body");
+  await expect(body).toHaveAttribute("data-settings-request", "pending");
+  await page.locator("#logout").click();
+  await expect(body).toHaveAttribute("data-settings-request", "aborted");
+  await signIn(page, "bea");
+  await expect(page.locator("#followed-release-message")).toContainText("Find an artist");
+  await page.evaluate(() => window.dispatchEvent(new Event("release-settings")));
+  await expect(page.locator("#status")).toContainText("Signed in as bea");
+  await expect(page.locator("#search-input")).toBeVisible();
+});
+
+test("a 401 for the active Discovery session returns the listener to sign-in", async ({ page }) => {
+  await page.route("**/api/search?*", route => route.fulfill({ status: 401, json: { error: "Expired" } }));
+  await page.goto("/");
+  await signIn(page, "ada");
+  await page.locator("#search-input").fill("Test Artist");
+  await page.locator("#search-input").press("Enter");
+  await expect(page.locator("#login-form")).toBeVisible();
+  await expect(page.locator("body")).not.toHaveClass(/authenticated/);
+});
+
 test("account switching refetches anime detail without leaking prior proposals", async ({ page }) => {
   await page.goto("/anime/switching-anime");
   await signIn(page, "ada");
@@ -346,7 +423,7 @@ for (const viewport of [
     ))).toBe(true);
 
     const secondPage = page.waitForRequest((request) => (
-      request.url().includes("/api/music/artist/fixture-artist/similar?offset=12&limit=12")
+      request.url().includes("/api/music/artist/fixture-artist/similar?offset=12&limit=12&provider=lastfm")
     ));
     await page.getByRole("button", { name: "Show more similar artists" }).click();
     await secondPage;

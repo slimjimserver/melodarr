@@ -7,16 +7,10 @@ from datetime import date, timedelta
 
 import requests
 
-if __package__ == "backend.services":
-    from ..api_cache import cached_json_get, get_cache_document, set_cache_document
-    from ..config import USER_AGENT
-    from ..media_urls import release_group_cover_art
-    from . import chart_evidence, chart_fallback, musicbrainz
-else:
-    from api_cache import cached_json_get, get_cache_document, set_cache_document
-    from config import USER_AGENT
-    from media_urls import release_group_cover_art
-    from services import chart_evidence, chart_fallback, musicbrainz
+from ..api_cache import cached_json_get, get_cache_document, set_cache_document
+from ..config import USER_AGENT
+from ..media_urls import release_group_cover_art
+from . import chart_evidence, chart_fallback, musicbrainz
 
 logger = logging.getLogger(__name__)
 CHART_URL = "https://rss.marketingtools.apple.com/api/v2/us/music/most-played/100/albums.json"

@@ -2,9 +2,9 @@
 
 # isort: skip_file
 # Storage isolation must precede every backend import.
-from ._test_environment import TEST_ROOT  # noqa: F401
+from tests._test_environment import TEST_ROOT  # noqa: F401
 from .test_rooms import CONFIG, OTHER, RELEASE, RoomTestCase, item
-from .test_backend import Response
+from tests.helpers import Response
 
 import json
 import os

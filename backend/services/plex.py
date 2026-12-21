@@ -8,33 +8,19 @@ from uuid import UUID
 
 import requests
 
-if __package__ == "backend.services":
-    from .. import track_search_index
-    from ..api_cache import (
-        get_cache_document,
-        replace_cache_documents,
-        set_cache_document,
-        upsert_cache_documents,
-    )
-    from ..cache_memo import invalidate_document, memoized_document
-    from ..config import PLEX_LIBRARY_CACHE_TTL
-    from ..detail_cache import invalidate_all as invalidate_detail_payloads
-    from ..http_security import request_without_redirects
-    from ..media_urls import plex_artist_artwork
-else:  # Support the existing `python backend/app.py` entry point.
-    import track_search_index
-    from api_cache import (
-        get_cache_document,
-        replace_cache_documents,
-        set_cache_document,
-        upsert_cache_documents,
-    )
-    from cache_memo import invalidate_document, memoized_document
-    from config import PLEX_LIBRARY_CACHE_TTL
-    from detail_cache import invalidate_all as invalidate_detail_payloads
-    from http_security import request_without_redirects
-    from media_urls import plex_artist_artwork
-
+from .. import track_search_index
+from ..api_cache import (
+    get_cache_document,
+    replace_cache_documents,
+    set_cache_document,
+    upsert_cache_documents,
+)
+from ..cache_memo import invalidate_document, memoized_document
+from ..config import PLEX_LIBRARY_CACHE_TTL
+from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..health import timed_request
+from ..http_security import request_without_redirects
+from ..media_urls import plex_artist_artwork
 
 scan_lock = RLock()
 SNAPSHOT_VERSION = 7
@@ -62,7 +48,8 @@ def _headers(config, accept_json=False):
 
 def machine_identifier(config):
     """Validate a Plex connection and return its server identifier."""
-    response = request_without_redirects(
+    response = timed_request(
+        "Plex", request_without_redirects,
         requests.get,
         f"{config['url']}/identity",
         headers=_headers(config),
@@ -76,18 +63,43 @@ def machine_identifier(config):
     return identity.attrib.get("machineIdentifier", "")
 
 
+def collection_container(response, collections, *, allow_unwrapped=False):
+    """Recognize a collection or an explicit empty result, even with HTTP 200 errors."""
+    try:
+        payload = response.json()
+    except (TypeError, ValueError) as exc:
+        raise ValueError("Plex returned an invalid JSON response") from exc
+    if not isinstance(payload, dict):
+        raise ValueError("Plex returned an invalid JSON document")
+    container = payload.get("MediaContainer", payload if allow_unwrapped else None)
+    if not isinstance(container, dict):
+        raise ValueError("Plex returned an invalid MediaContainer")
+    if not any(name in container for name in collections) and _integer(
+        container.get("size", container.get("totalSize"))
+    ) != 0:
+        raise ValueError("Plex response is missing its collection")
+    return container
+
+
 def music_sections(config):
     """Return the selectable music-library sections on a Plex server."""
     base = config["url"]
     headers = _headers(config, accept_json=True)
-    sections_response = request_without_redirects(
+    sections_response = timed_request(
+        "Plex", request_without_redirects,
         requests.get,
         f"{base}/library/sections",
         headers=headers,
         timeout=12,
     )
     sections_response.raise_for_status()
-    directories = sections_response.json().get("MediaContainer", {}).get("Directory", [])
+    container = collection_container(sections_response, ("Directory",))
+    directories = container.get("Directory", [])
+    if not isinstance(directories, list) or not all(isinstance(row, dict) for row in directories):
+        raise ValueError("Plex returned an invalid section list")
+    total = page_total(container, 0, len(directories), None)
+    if total is not None and total != len(directories):
+        raise ValueError("Plex returned an incomplete section list")
     return [
         {"id": str(section["key"]), "title": section.get("title") or f"Library {section['key']}"}
         for section in directories
@@ -271,6 +283,7 @@ def _normalize_release_group(config, section, item):
             "artist",
         ),
         "year": item.get("year"),
+        "addedAt": _integer(item.get("addedAt")),
         "releaseType": item.get("subtype") or "album",
         "thumb": item.get("thumb"),
         "section": section.get("title"),
@@ -325,23 +338,46 @@ def _normalize_track(config, section, item):
     }
 
 
+def page_total(container, start, returned, previous_total):
+    """Reject partial scans before replacing a snapshot or advancing history."""
+    if _integer(container.get("offset", start)) != start:
+        raise ValueError("Plex returned an unexpected page offset")
+    if _integer(container.get("size", returned)) != returned:
+        raise ValueError("Plex returned an inconsistent page size")
+    total = _integer(container.get("totalSize", previous_total))
+    if total is None and "totalSize" in container:
+        raise ValueError("Plex returned an invalid collection size")
+    if previous_total is not None and total < previous_total:
+        raise ValueError("Plex collection shrank during pagination")
+    if total is not None and (start + returned > total or (not returned and start < total)):
+        raise ValueError("Plex returned an incomplete collection")
+    return total
+
+
 def _metadata_pages(config, path, headers, **params):
     """Bound response sizes while retaining all items in large libraries."""
     start = 0
+    page_size = 500
+    total = None
+    previous_page = None
     while True:
-        response = request_without_redirects(
+        response = timed_request(
+            "Plex", request_without_redirects,
             requests.get, f"{config['url']}{path}",
             params={**params, "includeGuids": 1,
-                    "X-Plex-Container-Start": start, "X-Plex-Container-Size": 500},
+                    "X-Plex-Container-Start": start, "X-Plex-Container-Size": page_size},
             headers=headers, timeout=20,
         )
         response.raise_for_status()
-        container = response.json().get("MediaContainer", {})
+        container = collection_container(response, ("Metadata",))
         items = container.get("Metadata", [])
+        if not isinstance(items, list) or (items and items == previous_page):
+            raise ValueError("Plex returned an invalid or repeated metadata page")
+        total = page_total(container, start, len(items), total)
+        previous_page = items
         yield from items
         start += len(items)
-        total = _integer(container.get("totalSize"))
-        if not items or total is None or start >= total:
+        if (total is None and len(items) < page_size) or (total is not None and start >= total):
             break
 
 
@@ -350,7 +386,8 @@ def _parent_artist(config, section, release_group, headers):
     key = release_group.get("artistKey") or ""
     if key:
         try:
-            response = request_without_redirects(
+            response = timed_request(
+                "Plex", request_without_redirects,
                 requests.get,
                 f"{config['url']}{key.removesuffix('/children')}",
                 params={"includeGuids": 1},
@@ -653,6 +690,23 @@ def full_library_scan(config):
         )
 
 
+def _retain_recent_album_fields(album, previous):
+    """Keep known values omitted from a partial recently-added response."""
+    if not album.get("addedAt") and previous.get("addedAt"):
+        album["addedAt"] = previous["addedAt"]
+    # A Plex library entry can be rematched. Only reuse the link when the
+    # same entry still identifies the same MusicBrainz release.
+    if album.get("plexampUrl") or not previous.get("plexampUrl") or not previous.get("url"):
+        return
+    release_id = album.get("musicbrainzReleaseId")
+    if not album.get("ratingKey") or not release_id or release_id != previous.get("musicbrainzReleaseId"):
+        return
+    for field in ("key", "plexGuid"):
+        if not previous.get(field) or (album.get(field) and album[field] != previous[field]):
+            return
+    album.update({field: previous[field] for field in ("key", "plexGuid", "url", "plexampUrl")})
+
+
 def recently_added_scan(config):
     """Merge recent inventory and upsert only changed tracks in SQLite."""
     with scan_lock:
@@ -691,6 +745,8 @@ def recently_added_scan(config):
                     identity = _item_identity(item)
                     previous_item = merged.get(identity, {})
                     updated_item = {**previous_item, **item}
+                    if collection_name == "releaseGroups":
+                        _retain_recent_album_fields(updated_item, previous_item)
                     # Recently-added responses can omit metadata children that
                     # were present in the full scan. Only a full scan should
                     # clear previously known tags.
@@ -791,6 +847,30 @@ def _build_library_index(config):
         },
         "releaseGroupsByMbid": release_groups,
     }
+
+
+def album_link(index, group_id=None, *, tracks=()):
+    """Return only the two navigation URLs for a cached album."""
+    if group_id:
+        albums = index.get("releaseGroupsByMbid", {}).get(group_id, [])
+    else:
+        by_key = index.get("releaseGroupsByRatingKey", {})
+        albums = (by_key.get(track.get("albumRatingKey")) for track in tracks)
+    link = None
+    for album in albums:
+        if not album or not (album.get("url") or "").startswith("https://app.plex.tv/"):
+            continue
+        player = album.get("plexampUrl") or ""
+        if player.startswith("https://listen.plex.tv/album/"):
+            return {"url": album["url"], "plexampUrl": player}
+        if not link:
+            link = {"url": album["url"], "plexampUrl": ""}
+    return link
+
+
+def warm_library_index(server_id):
+    """Return a previously parsed index without loading the Plex snapshot."""
+    return memoized_document(_index_key(server_id), None)
 
 
 def cached_library_index(config):

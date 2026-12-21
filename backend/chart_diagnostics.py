@@ -5,12 +5,11 @@ import json
 from collections import Counter
 
 from .api_cache import init_cache_db
-from .recommendation_feed import current_feed
+from .recommendation_feed import current_feed, personal_snapshot
 from .services import charts
-from .storage import get_recommendation_cache
 
 EXCLUSION_REASONS = ("plex_mbid", "plex_name", "lidarr_available", "requested",
-                     "lidarr_search_pending", "download_pending", "dismissed", "featured_elsewhere")
+                     "lidarr_search_pending", "download_pending", "featured_elsewhere")
 
 
 def build_report(country, user_id=None):
@@ -26,8 +25,7 @@ def build_report(country, user_id=None):
         actual = {(item.get("chartRank"), item["id"]) for item in chart_items}
         if actual != expected:
             raise RuntimeError("Chart candidates and diagnostic rows are from different refreshes.")
-        cached = get_recommendation_cache(user_id)
-        payload = json.loads(cached["value"]) if cached else {}
+        payload = personal_snapshot(user_id)
         current_feed(user_id, charts.with_cached_charts(payload), chart_trace=outcomes)
     for row in rows:
         outcome = outcomes.get((country, row["rank"]))
@@ -48,7 +46,6 @@ def build_report(country, user_id=None):
         "Plex": {"plex_mbid", "plex_name"},
         "Lidarr": {"lidarr_available"},
         "Requested/pending": {"requested", "lidarr_search_pending", "download_pending"},
-        "Dismissed": {"dismissed"},
         "Featured elsewhere": {"featured_elsewhere"},
     }
     source = snapshot["sourceRows"]

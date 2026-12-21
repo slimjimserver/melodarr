@@ -1,63 +1,40 @@
 """Administrator service configuration and maintenance routes."""
 
+import re
+from time import time
+
 import requests
 from flask import Blueprint, current_app, jsonify, request
 
-if __package__ == "backend.routes":
-    from ._safe_errors import public_exception_message
-    from ..api_cache import cache_stats, clear_cache
-    from ..artwork_cache import artwork_cache_stats, clear_artwork_cache
-    from ..detail_cache import invalidate_all as invalidate_detail_payloads
-    from ..instance_settings import (
-        public_instance_settings,
-        rotate_api_key,
-        save_instance_settings,
-    )
-    from ..responses import api_error, request_json_object
-    from ..security import admin_required, login_required
-    from ..services import lastfm, lidarr, musicbrainz
-    from ..storage import (
-        clear_recommendation_cache,
-        get_service,
-        pending_lidarr_search_stats,
-        plex_listen_stats,
-        recommendation_cache_stats,
-        save_service,
-    )
-    from ..workers import lidarr_library as lidarr_library_worker
-    from ..workers import lidarr_searches as lidarr_search_worker
-    from ..workers import plex as plex_worker
-    from ..workers import plex_history as plex_history_worker
-    from ..workers import plex_metadata as plex_metadata_worker
-    from ..workers import recommendations as recommendation_worker
-else:  # Support the existing `python backend/app.py` entry point.
-    from routes._safe_errors import public_exception_message
-    from api_cache import cache_stats, clear_cache
-    from artwork_cache import artwork_cache_stats, clear_artwork_cache
-    from detail_cache import invalidate_all as invalidate_detail_payloads
-    from instance_settings import (
-        public_instance_settings,
-        rotate_api_key,
-        save_instance_settings,
-    )
-    from responses import api_error, request_json_object
-    from security import admin_required, login_required
-    from services import lastfm, lidarr, musicbrainz
-    from storage import (
-        clear_recommendation_cache,
-        get_service,
-        pending_lidarr_search_stats,
-        plex_listen_stats,
-        recommendation_cache_stats,
-        save_service,
-    )
-    from workers import lidarr_library as lidarr_library_worker
-    from workers import lidarr_searches as lidarr_search_worker
-    from workers import plex as plex_worker
-    from workers import plex_history as plex_history_worker
-    from workers import plex_metadata as plex_metadata_worker
-    from workers import recommendations as recommendation_worker
-
+from ..api_cache import cache_stats, clear_cache
+from ..artwork_cache import artwork_cache_stats, clear_artwork_cache
+from ..detail_cache import invalidate_all as invalidate_detail_payloads
+from ..instance_settings import (
+    public_instance_settings,
+    rotate_api_key,
+    save_instance_settings,
+)
+from ..maintenance import health_summary
+from ..responses import api_error, request_json_object
+from ..security import admin_required, login_required
+from ..services import lastfm, lidarr, musicbrainz
+from ..storage import (
+    clear_recommendation_cache,
+    get_service,
+    pending_lidarr_search_stats,
+    plex_listen_stats,
+    recommendation_cache_stats,
+    save_service,
+)
+from ..storage.lidarr import remove_retrying_lidarr_search, retrying_lidarr_searches
+from ..workers import followed_releases
+from ..workers import lidarr_library as lidarr_library_worker
+from ..workers import lidarr_searches as lidarr_search_worker
+from ..workers import plex as plex_worker
+from ..workers import plex_history as plex_history_worker
+from ..workers import plex_metadata as plex_metadata_worker
+from ..workers import recommendations as recommendation_worker
+from ._safe_errors import public_exception_message
 
 blueprint = Blueprint("settings", __name__)
 
@@ -189,6 +166,64 @@ def regenerate_melodarr_api_key():
     })
 
 
+_LIDARR_RETRY_ERRORS = {
+    "missing_album": "Lidarr cannot find the album this job was queued for.",
+    "Timeout": "Lidarr did not respond in time.",
+    "ReadTimeout": "Lidarr did not respond in time.",
+    "ConnectTimeout": "Could not connect to Lidarr in time.",
+    "ConnectionError": "Could not connect to Lidarr.",
+    "Invalid Lidarr command JSON.": "Lidarr returned an invalid command response.",
+    "Invalid Lidarr command response.": "Lidarr returned an invalid command response.",
+    "Invalid Lidarr command ID.": "Lidarr did not return a valid command ID.",
+    "Invalid Lidarr command status.": "Lidarr did not return a valid command status.",
+    "RefreshAlbum command failed": "Lidarr's album refresh failed.",
+    "RefreshAlbum command aborted": "Lidarr's album refresh was aborted.",
+    "RefreshAlbum command cancelled": "Lidarr's album refresh was cancelled.",
+}
+
+
+def _lidarr_retry_label(error):
+    if re.fullmatch(r"Lidarr HTTP [45][0-9]{2}", error):
+        return error
+    return _LIDARR_RETRY_ERRORS.get(error, "The last Lidarr follow-up attempt failed.")
+
+
+@blueprint.get("/api/settings/maintenance/lidarr-followups")
+@admin_required
+def lidarr_followup_retries():
+    rows, total = retrying_lidarr_searches()
+    now = time()
+    return jsonify({
+        "items": [{
+            "id": row["id"],
+            "name": row["name"],
+            "stage": (
+                "Monitor album" if row["last_error"] == "missing_album"
+                else "Refresh album and queue search" if row["refresh_command_id"]
+                else "Start album refresh"
+            ),
+            "lastError": _lidarr_retry_label(row["last_error"]),
+            "attempts": row["attempts"],
+            "nextAttemptAt": row["next_attempt_at"],
+            "canRemove": row["search_command_id"] is None and row["next_attempt_at"] > now,
+        } for row in rows],
+        "total": total,
+    })
+
+
+@blueprint.delete("/api/settings/maintenance/lidarr-followups/<int:job_id>")
+@admin_required
+def remove_lidarr_followup_retry(job_id):
+    if not 0 < job_id < 2**63:
+        return api_error("Lidarr follow-up not found.", 404)
+    result = remove_retrying_lidarr_search(job_id)
+    if result == "gone":
+        return api_error("Lidarr follow-up not found.", 404)
+    if result == "busy":
+        return api_error("This follow-up is not waiting to retry. Refresh and try again.", 409)
+    return jsonify({"message": "Lidarr follow-up removed from the queue."})
+
+
 @blueprint.get("/api/settings/maintenance")
 @admin_required
 def maintenance():
@@ -230,7 +265,7 @@ def maintenance():
     lidarr_queue = pending_lidarr_search_stats()
     recommendations = recommendation_cache_stats()
     artwork = artwork_cache_stats()
-    return jsonify({
+    payload = {
         "jobs": [
             {
                 "id": "recommendations",
@@ -238,6 +273,13 @@ def maintenance():
                 "type": "process",
                 "schedule": "Every 12 hours",
                 **recommendation_status,
+            },
+            {
+                "id": "followed-releases",
+                "name": "Followed Artist Releases",
+                "type": "process",
+                "schedule": "On first follow and every 12 hours",
+                **followed_releases.status(),
             },
             {
                 "id": "lidarr-followups",
@@ -305,12 +347,20 @@ def maintenance():
             },
         ],
         "metadataDatabaseBytes": metadata["databaseBytes"],
-    })
+    }
+    payload["health"] = health_summary(payload["jobs"], artwork)
+    response = jsonify(payload)
+    response.cache_control.no_store = True
+    return response
 
 
 @blueprint.post("/api/settings/jobs/<job_id>/run")
 @admin_required
 def run_job(job_id):
+    if job_id == "followed-releases":
+        queued = followed_releases.request_refresh()
+        message = f"Queued {queued} followed artist catalogs." if queued else "No followed artist catalogs are waiting for a refresh."
+        return jsonify({"message": message, "queued": queued})
     if job_id == "recommendations":
         recommendation_worker.request_refresh()
         return jsonify({"message": "Recommendation refresh queued."})
@@ -550,6 +600,16 @@ def test_lidarr():
 @login_required
 def get_lidarr_options():
     try:
-        return jsonify(lidarr.options())
+        config = get_service("lidarr") or {}
+        defaults = config.get("defaults", {})
+        # Only the two addOptions values used by /api/request belong in the
+        # listener's preview. Keep connection details and admin settings private.
+        return jsonify({
+            **lidarr.options(config),
+            "artistDefaults": {
+                "monitor": defaults.get("monitor", "all"),
+                "searchForMissingAlbums": defaults.get("searchForMissingAlbums", True),
+            },
+        })
     except (ValueError, requests.RequestException):
         return api_error("Lidarr could not be reached. Recheck its connection in Settings.", 502)

@@ -4,13 +4,9 @@ import logging
 import time
 from threading import Event
 
-if __package__ == "backend.workers":
-    from ..config import RECOMMENDATION_REFRESH_INTERVAL, RECOMMENDATION_RETRY_INTERVAL
-    from ..recommendations import refresh_recommendation_cache
-else:  # Support the existing `python backend/app.py` entry point.
-    from config import RECOMMENDATION_REFRESH_INTERVAL, RECOMMENDATION_RETRY_INTERVAL
-    from recommendations import refresh_recommendation_cache
-
+from ..config import RECOMMENDATION_REFRESH_INTERVAL, RECOMMENDATION_RETRY_INTERVAL
+from ..health import job_result
+from ..recommendations import refresh_recommendation_cache
 
 logger = logging.getLogger(__name__)
 refresh_requested = Event()
@@ -20,7 +16,7 @@ next_execution_at = None
 
 
 def request_refresh():
-    """Wake the cache loop when linked-account inputs change."""
+    """Wake the cache loop when follows or album availability change."""
     refresh_requested.set()
 
 
@@ -43,12 +39,14 @@ def run(initial_delay=0):
         interval = RECOMMENDATION_RETRY_INTERVAL
         try:
             retry_required = refresh_recommendation_cache()
+            job_result("recommendations", failed=bool(retry_required))
             interval = (
                 RECOMMENDATION_RETRY_INTERVAL
                 if retry_required
                 else RECOMMENDATION_REFRESH_INTERVAL
             )
         except Exception:
+            job_result("recommendations", failed=True)
             # Database failures and unexpected provider shapes must not kill
             # the application's only recommendation-refresh loop.
             logger.exception(

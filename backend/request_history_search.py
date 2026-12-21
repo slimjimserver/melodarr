@@ -8,10 +8,7 @@ from contextlib import contextmanager, nullcontext
 from functools import lru_cache
 from urllib.parse import quote
 
-if __package__:
-    from .track_search_index import normalize_text
-else:
-    from track_search_index import normalize_text
+from .track_search_index import normalize_text
 
 
 def search_key(value):
@@ -109,12 +106,8 @@ def save_names(connection, kind, entity_id, names, *, catalog=False):
 
 def _backfill_catalog_anime_names(connection):
     """Rebuild reusable anime names without consulting request snapshots or HTTP."""
-    if __package__:
-        from .api_cache import cache_db
-        from .services import animethemes
-    else:
-        from api_cache import cache_db
-        from services import animethemes
+    from .api_cache import cache_db
+    from .services import animethemes
     for row in connection.execute("SELECT DISTINCT anime_slug, anime_name FROM anime_theme_release_group_links"):
         save_names(connection, "anime", row["anime_slug"], [row["anime_slug"], row["anime_name"]], catalog=True)
     with cache_db() as cached:
@@ -139,10 +132,7 @@ def remember_anime_names(anime):
     """Keep names already returned by AnimeThemes, even before a request exists."""
     if not isinstance(anime, dict) or not anime.get("slug"):
         return
-    if __package__:
-        from .storage import db
-    else:
-        from storage import db
+    from .storage import db
     try:
         with db() as connection:
             if connection.execute(
@@ -161,12 +151,8 @@ def local_release_group_metadata(mbid):
 
 def local_release_group_metadata_batch(mbids, *, allow_expired=True):
     """Preserve cached card metadata without invoking a MusicBrainz client."""
-    if __package__:
-        from .api_cache import cache_db
-        from .services import musicbrainz
-    else:
-        from api_cache import cache_db
-        from services import musicbrainz
+    from .api_cache import cache_db
+    from .services import musicbrainz
     result = {}
     try:
         keys = {musicbrainz.metadata_cache_key(f"/release-group/{quote(mbid)}", "aliases+artist-credits+url-rels"): mbid for mbid in set(mbids)}
@@ -211,10 +197,7 @@ class _CaptureCache:
     """Bounded, read-only catalog lookups shared for one backfill transaction."""
 
     def __init__(self, connection):
-        if __package__:
-            from .services import musicbrainz
-        else:
-            from services import musicbrainz
+        from .services import musicbrainz
         self.tables = frozenset(row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'"))
         self.rows = lru_cache(maxsize=256)(lambda sql, parameters: tuple(connection.execute(sql, parameters)))
         self.document = lru_cache(maxsize=256)(self._document)
@@ -235,10 +218,7 @@ class _CaptureCache:
         if key not in self._names:
             names = _names(document)
             if kind:
-                if __package__:
-                    from .services import musicbrainz
-                else:
-                    from services import musicbrainz
+                from .services import musicbrainz
                 names.append(musicbrainz.romanized_artist_name(document) if kind == "artist" else musicbrainz.romanized_release_group_title(document))
             # Retain the document alongside its immutable names so object IDs
             # cannot be reused while an entry is cached.
@@ -251,10 +231,7 @@ class _CaptureCache:
 
 @contextmanager
 def _capture_cache():
-    if __package__:
-        from .api_cache import cache_db
-    else:
-        from api_cache import cache_db
+    from .api_cache import cache_db
     with cache_db() as cached:
         yield _CaptureCache(cached)
 
@@ -268,12 +245,8 @@ def backfill(connection):
 
 def capture(connection, request_id, *, metadata=(), row=None, strict=False, cache_context=None):
     """Snapshot already-known names on creation or migration, with no HTTP calls."""
-    if __package__:
-        from .api_cache import cache_key
-        from .services import animethemes, musicbrainz
-    else:
-        from api_cache import cache_key
-        from services import animethemes, musicbrainz
+    from .api_cache import cache_key
+    from .services import animethemes
 
     row = dict(row) if row is not None else dict(connection.execute(
         "SELECT * FROM request_history WHERE id = ?", (request_id,),

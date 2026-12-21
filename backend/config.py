@@ -4,7 +4,6 @@ import os
 import tempfile
 from tempfile import NamedTemporaryFile
 
-
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FRONTEND_ROOT = os.path.join(PROJECT_ROOT, "frontend")
 
@@ -156,17 +155,18 @@ def load_session_secret():
     secret = os.urandom(48).hex()
     directory = os.path.dirname(os.path.abspath(SECRET_KEY_FILE))
     os.makedirs(directory, exist_ok=True)
-    with NamedTemporaryFile("w", encoding="utf-8", dir=directory, delete=False) as file:
-        file.write(secret)
-        temporary_path = file.name
+    temporary_path = None
     try:
+        with NamedTemporaryFile("w", encoding="utf-8", dir=directory, delete=False) as file:
+            temporary_path = file.name
+            file.write(secret)
         os.replace(temporary_path, SECRET_KEY_FILE)
         try:
             os.chmod(SECRET_KEY_FILE, 0o600)
         except OSError:
             pass
     finally:
-        if os.path.exists(temporary_path):
+        if temporary_path and os.path.exists(temporary_path):
             os.unlink(temporary_path)
     return secret
 

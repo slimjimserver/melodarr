@@ -10,6 +10,85 @@ A machine-readable version of this contract is available in
 The session/guest Rooms API is documented separately in [`rooms.md`](rooms.md).
 Automation API keys do not authorize Room hosting or queue management.
 
+## Lidarr follow-up retries (administrator browser session)
+
+* GET /api/settings/maintenance/lidarr-followups returns the first 100 retrying
+  jobs ordered by their next attempt, then ID, and the total retry count. Each
+  item includes its name, stage, sanitized last error, attempt count, next
+  attempt (Unix seconds), and whether the job is safe to remove now.
+* DELETE /api/settings/maintenance/lidarr-followups/{id} requires the session's
+  X-CSRF-Token. It stops just that follow-up when the job is waiting to retry,
+  preserving request history and leaving Lidarr and Plex alone. A missing job
+  returns 404; a job not waiting to retry returns 409.
+
+## Personal Discover sections (browser session)
+
+`GET /api/me/discover` returns the signed-in listener's `layout`, up to 12
+distinct pending album requests in `pending`, and up to 12 albums in
+`recent` ordered by Plex addition time. Hidden album lists are empty.
+Plex albums without an addition timestamp stay out of the recent list.
+The browser uses the separate followed-artist endpoints for release dates.
+
+`PUT /api/me/discover/layout` saves a JSON object for the current account.
+Supply the session's `X-CSRF-Token`. Include each section exactly once in
+`order`. The `hidden` list can also contain recommendation rows named
+`requests`, `discovery` and `charts`. Hiding a row leaves the
+account's followed artists unchanged.
+
+```json
+{
+  "order": ["followed", "upcoming", "pending", "recent", "recommendations"],
+  "hidden": ["recent", "charts"]
+}
+```
+
+## Artist follows and new releases (browser session)
+
+These endpoints use the signed-in account. Send the session's `X-CSRF-Token` on writes. Follow changes take effect immediately for that person. The first follow schedules a shared MusicBrainz catalog check.
+
+| Method | Route | Result |
+| --- | --- | --- |
+| GET | `/api/me/followed-artists/{artistMbid}` | The account's `following` flag. |
+| PUT | `/api/me/followed-artists/{artistMbid}` | Follow a MusicBrainz artist. Send an empty JSON object. Repeating the request is safe. |
+| DELETE | `/api/me/followed-artists/{artistMbid}` | Remove the follow and prevent future auto-follows for this account and artist. A later manual follow is allowed. Repeating the request is safe. |
+| GET | `/api/me/followed-artists` | Followed artists in name order, with their last successful check and catalog status. |
+| GET | `/api/me/new-releases` | Albums, EPs, and singles from the past 90 days, ordered by original release date descending. |
+| GET | `/api/me/upcoming-releases` | Announced releases from followed artists, soonest first. |
+| GET | `/api/music/release-groups/availability?followed=1&releaseGroup={mbid}` | Current card status and player links for releases in the account's new releases feed. |
+
+The Following page at `/discover/following` uses three lists. Each accepts
+`page` (starting at 1), `limit` (1–50, default 20), and an optional `q` of up
+to 200 characters. Search matches artist names and, in both release lists,
+titles and artist credits. Both release lists also accept `type=Album`,
+`type=EP`, or `type=Single`. Filters apply before pagination, so `total`
+counts matching results. Responses include `items`, `page`, `limit`, `total`,
+and `hasMore`.
+
+Both release feeds count followed artists, initial checks, and scheduled
+retries in `followedCount`, `pendingCount`, and `retryingCount`. Each release
+includes its release-group `id`, `name`, artist credit, `artistId`, `date`,
+`type`, and `availability`. Collaborations appear once. Recent releases with
+matching Plex copies include player links.
+
+Upcoming releases have `availability: "upcoming"` and use the original
+MusicBrainz date precision. A release with a known day moves into the recent
+feed on that day in UTC. A month or year qualifies as upcoming only while the
+whole period is in the future. It qualifies as recent only when the whole
+period falls within the 90-day window. Browsing upcoming releases makes no
+library or notification requests.
+
+For availability updates, repeat `releaseGroup` for up to 50 distinct IDs per
+request. With `followed=1`, the `releaseGroups` object maps eligible IDs to
+their current status, including `availability`, `plexUrl`, and `plexampUrl`.
+Releases outside the signed-in account's feed are omitted.
+
+While Discover is visible, the carousel checks queued and downloading releases
+every 15 seconds and rechecks newly requested releases. It updates those cards
+in place. Follow changes, pending artist catalog checks and scheduled retries
+can still trigger a full feed refresh.
+
+The account notification preference `followedReleases` defaults to false. When enabled with a configured delivery channel, later catalog checks can enqueue a release alert. Existing library-availability and request alerts retain their own preferences.
+
 ## Artist Summary (browser session)
 
 `GET /api/music/artist/{artistMbid}/summary` is supplemental, session authenticated,
@@ -283,7 +362,7 @@ An initial automation acquisition uses the same locked release-group service,
 Lidarr defaults, metadata-refresh/search queue, and worker wakeups as a user
 request. Its release-group audit is stored in `automation_request_history`
 (`source: automation`, null `user_id`), once per release group. It does not create
-private user history or change a user's recommendation history. The recording
+private user history or affect a user's followed artists. The recording
 association records when automation joined that exact recording acquisition.
 Personal request-history endpoints continue to list only that user's history.
 The administrator Requests view (`GET /api/admin/requests`) combines user
@@ -295,6 +374,21 @@ no user-profile link. Their entry IDs use `automation:<audit-id>` so they cannot
 collide with the existing numeric user-history IDs. This view remains restricted
 to signed-in administrators; the automation key does not grant admin access.
 
+Administrators can filter the combined history before pagination. For example,
+`GET /api/admin/requests?q=Automation%20API&kind=release-group&page=1` returns
+the first page of matching release requests. Each page holds up to 100 entries.
+`pagination.total` and `pagination.totalPages` describe all matches across both
+sources. Pages start at 1.
+
+The optional `kind` filter accepts `all` (the default), `artist`, or
+`release-group`. The optional `status` filter accepts `all` (the default),
+`requested`, or `available`. It uses the same [availability rules](request-history-search.md#request-progress)
+as personal request history. The optional `q` filter matches a literal substring of the
+music title, artist, release type or date, requester name, local username, or
+Plex email. It ignores case and accents. A blank query clears the text filter.
+Invalid page numbers, unknown kinds or statuses, and queries over 500 characters return
+HTTP 400.
+
 Enabled administrator request notifications label the requester **Automation
 API** and can reach every opted-in admin. There is no machine recipient for
 personal "requested music available" alerts; existing general new-music alerts
@@ -305,9 +399,36 @@ acquisition, and automation can attach to a user's acquisition. Automation
 associations keep pending work alive after user deletion and across restarts.
 Already-READY POSTs perform no acquisition/requester/audit writes, as before.
 
+Before sending or retrying a queued alert, Melodarr checks the recipient's
+current preferences and the saved email address or Web Push subscription.
+It discards an alert if the destination changed or the recipient no longer
+qualifies. Request alerts also require the recipient to still be an administrator.
+Disabling a delivery channel for the whole instance pauses that channel's queue.
+
 Neither the key nor requester identities are included in recording/search
 responses; only the existing lifecycle fields and compact target snapshots are
 returned. Keys are not stored in requester/audit rows.
+
+## Deleting requests
+
+From **Requests**, a signed-in user can delete their own entries. Administrators
+can delete anyone's entries and select up to one page at a time under
+**Settings → Requests**. Both endpoints require the session CSRF token.
+
+- `DELETE /api/requests/{id}` deletes a single numeric user-history entry.
+  A missing entry or an entry owned by another user returns HTTP 404 for a
+  non-admin.
+- `POST /api/admin/requests/delete` accepts a JSON body such as
+  `{"ids":[42,"automation:42"]}`. Only admins can use this endpoint. Supply
+  1–100 distinct IDs as returned by the global history. Malformed selections
+  return HTTP 400. If any entry is missing, HTTP 409 leaves the batch unchanged.
+
+Successful responses include the number of deleted entries in `deleted`.
+Deletion permanently removes the selected history. A missing album can reappear
+in Discover once there are no remaining requests or active downloads for it.
+Discover shows a pending release until its last applicable entry is gone.
+Shared searches, recording acquisitions, Lidarr monitoring, downloads and Plex
+media are unchanged.
 
 ## Resolve AnimeThemes series
 
@@ -550,10 +671,13 @@ GET /api/search?type=track&q=Song%20Artist
 ```
 
 This unversioned browser route requires a signed-in Melodarr session; use
-`/api/v1/search` for automation API-key access. Existing query validation,
-MusicBrainz/local search behavior, ranking,
-ordering, and the 25-card limit are unchanged. Plain titles, title plus artist,
-ISRCs, and version intent use the existing search interpretation.
+`/api/v1/search` for automation API-key access. For plain titles with exact
+matches by multiple artists, Melodarr uses public ListenBrainz listener counts
+to rank the leading release for each recording. For broad searches, Deezer can
+supply ISRCs to find more recordings in MusicBrainz. When listener counts are
+unavailable, search uses the catalog match order and MusicBrainz relevance.
+MusicBrainz supplies the recording and release identities. Search returns up to
+25 cards.
 
 Track search still returns **release-group cards**: `id` is the release-group
 MBID, `name` is its display title, and `matchedTrack`/`matchedTrackArtist`
@@ -597,6 +721,14 @@ sections. It overrides stale download state. `available` is true only for
 `ready`; `plexCopyCount` counts distinct playable indexed Plex copies. Full
 tracks are omitted; fetch recording availability when concrete playback items
 are needed.
+
+In the browser, `/api/search` can also return a top-level `plex` object on
+album and ready track cards. Its `url` opens the album in Plex Web, and
+`plexampUrl` opens the same album in Plexamp when available. If a ready
+track's release group has no usable link, one batched lookup checks the
+parent albums of its indexed Plex copies. A recording request that finds
+an existing copy can return the same `plex` object. Missing links leave
+the recording status unchanged.
 
 `waiting_for_plex` means the persisted target release group is fully available
 in cached Lidarr state while the exact recording is still absent from Plex.

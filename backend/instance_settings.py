@@ -4,13 +4,8 @@ import re
 import secrets
 from urllib.parse import urlparse
 
-if __package__:
-    from .config import APPLICATION_VERSION
-    from .storage import get_service, update_service
-else:  # Support the existing `python backend/app.py` entry point.
-    from config import APPLICATION_VERSION
-    from storage import get_service, update_service
-
+from .config import APPLICATION_VERSION
+from .storage import get_service, update_service
 
 DEFAULT_APPLICATION_TITLE = "Melodarr"
 MINIMUM_API_KEY_LENGTH = 32
@@ -27,7 +22,8 @@ def _title(value):
     return value
 
 
-def _url(value):
+def normalize_application_url(value):
+    """Validate the shared base URL used for instance and notification links."""
     if not isinstance(value, str):
         raise ValueError(  # noqa: TRY004 - preserve API validation contract
             "Application URL must be text."
@@ -35,15 +31,21 @@ def _url(value):
     value = value.strip()
     if not value:
         return ""
-    parsed = urlparse(value)
+    invalid = "Application URL must be an absolute HTTP(S) URL."
+    try:
+        parsed = urlparse(value)
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(invalid) from exc
     if (
         parsed.scheme not in {"http", "https"}
-        or not parsed.netloc
-        or parsed.username
-        or parsed.password
+        or not parsed.hostname
+        or port == 0
+        or parsed.username is not None
+        or any(character.isspace() for character in value)
         or len(value) > 512
     ):
-        raise ValueError("Application URL must be an absolute HTTP(S) URL.")
+        raise ValueError(invalid)
     return value.rstrip("/")
 
 
@@ -66,7 +68,7 @@ def ensure_instance_settings(api_key_override=""):
         except ValueError:
             updated["applicationTitle"] = DEFAULT_APPLICATION_TITLE
         try:
-            updated["applicationUrl"] = _url(updated.get("applicationUrl", legacy_url))
+            updated["applicationUrl"] = normalize_application_url(updated.get("applicationUrl", legacy_url))
         except ValueError:
             updated["applicationUrl"] = ""
         stored_key = str(updated.get("apiKey") or "").strip()
@@ -111,7 +113,7 @@ def save_instance_settings(values):
     if unknown:
         raise ValueError("Melodarr settings contain unsupported fields.")
     title = _title(values.get("applicationTitle", ""))
-    application_url = _url(values.get("applicationUrl", ""))
+    application_url = normalize_application_url(values.get("applicationUrl", ""))
 
     updated = update_service(
         "melodarr",

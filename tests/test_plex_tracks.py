@@ -1,11 +1,8 @@
 """Exact Plex track identity, cache, scan, and availability regressions."""
 
-if __package__:
-    from ._test_environment import TEST_ROOT
-else:
-    from _test_environment import TEST_ROOT
+from tests._test_environment import TEST_ROOT  # noqa: F401
 
-from tests.test_backend import DatabaseTestCase, Response
+# isort: split
 
 from unittest.mock import patch
 
@@ -14,8 +11,9 @@ import requests
 from backend import api_cache, track_search_index
 from backend.services import musicbrainz, plex
 from backend.storage import save_service
-from backend.workers import plex as plex_worker, plex_metadata
-
+from backend.workers import plex as plex_worker
+from backend.workers import plex_metadata
+from tests.helpers import DatabaseTestCase, Response
 
 TRACK = "61e427a8-62f1-4000-b24b-35ecf1b6ce18"
 TRACK2 = "11111111-1111-1111-1111-111111111111"
@@ -70,6 +68,43 @@ class PlexTrackTests(DatabaseTestCase):
             plex_metadata.queued_track_ids.clear()
             plex_metadata.full_enrichment_requested = False
         plex_metadata.wake_requested.clear()
+
+    def test_early_artist_matches_use_effective_credit_and_selected_playable_library(self):
+        def track(key, **fields):
+            return {
+                "ratingKey": str(key), "key": f"/library/metadata/{key}",
+                "title": f"Track {key}", "trackArtist": "Artist", "librarySectionId": "1",
+                **fields,
+            }
+
+        track_search_index.index_plex_library({"serverId": "server-1", "tracks": [
+            track(1, trackArtist="Other", albumArtist="Artist"),
+            track(2, trackArtist="", albumArtist="Artist"),
+            track(3, librarySectionId="2"),
+            {**track(4), "key": ""},
+            track(5, trackArtist="Artist Two"), track(6),
+        ]})
+        search = track_search_index.plex_tracks_by_artist
+        matches = search("server-1", "ARTIST", section_ids=["1"])
+        self.assertEqual([match["ratingKey"] for match in matches], ["2", "6"])
+        self.assertEqual(search("server-1", "Artist", section_ids=[]), [])
+        self.assertEqual(search("other-server", "Artist", section_ids=["1"]), [])
+        track_search_index.index_plex_library({"serverId": "server-1", "tracks": [
+            track(key) for key in range(100, 150)
+        ]})
+        self.assertEqual(len(search("server-1", "Artist")), 8)
+
+    def test_early_artist_lookup_uses_artist_index_even_in_rating_key_order(self):
+        track_search_index.initialize()
+        statements = []
+        with api_cache.cache_db() as connection:
+            connection.set_trace_callback(statements.append)
+            with patch.object(track_search_index, "cache_db", return_value=connection):
+                track_search_index.plex_tracks_by_artist("server-1", "Artist", section_ids=["1"])
+            connection.set_trace_callback(None)
+            lookup = next(sql for sql in statements if sql.startswith("SELECT rating_key"))
+            plan = connection.execute("EXPLAIN QUERY PLAN " + lookup).fetchall()
+        self.assertTrue(any("idx_track_search_plex_artist" in row["detail"] for row in plan))
 
     def snapshot(self, tracks=None, albums=None):
         inventory = {
@@ -230,6 +265,26 @@ class PlexTrackTests(DatabaseTestCase):
         self.assertTrue(all(len(call.args[0]) == 25 for call in search.call_args_list))
         self.assertEqual(plex_metadata.queued_track_ids, set(targets[100:]))
 
+    def test_sparse_recent_scan_preserves_album_date_and_plexamp_link_until_rematched(self):
+        album = plex._normalize_release_group(CONFIG, SECTION, {
+            **album_item(), "addedAt": 1735228800, "guid": "plex://album/owned",
+            "key": "/library/metadata/265483/children",
+        })
+        self.snapshot(albums=[album])
+        sparse = plex._normalize_release_group(CONFIG, SECTION, album_item())
+        with (
+            patch.object(plex, "selected_music_sections", return_value=[SECTION]),
+            patch.object(plex, "_scan_sections", return_value={"artists": [], "releaseGroups": [sparse]}),
+        ):
+            plex.recently_added_scan(CONFIG)
+            saved = plex.cached_library_snapshot(CONFIG)["releaseGroups"][0]
+            self.assertEqual(saved["addedAt"], 1735228800)
+            self.assertEqual(saved["plexampUrl"],
+                             "https://listen.plex.tv/album/owned?source=server-1&key=%2Flibrary%2Fmetadata%2F265483")
+            sparse["musicbrainzReleaseId"] = "88888888-8888-8888-8888-888888888888"
+            plex.recently_added_scan(CONFIG)
+            self.assertFalse(plex.cached_library_snapshot(CONFIG)["releaseGroups"][0]["plexampUrl"])
+
     def test_recent_scan_upserts_only_new_tracks_and_keeps_existing_copies(self):
         self.snapshot()
         self.enrich()
@@ -361,6 +416,65 @@ class PlexTrackTests(DatabaseTestCase):
             inventory = plex._scan_sections(CONFIG, [SECTION])
         self.assertEqual([track["ratingKey"] for track in inventory["tracks"]], ["1", "2"])
         self.assertEqual(http.call_count, 4)
+
+    def test_full_pages_without_total_continue_until_a_short_page(self):
+        def get(url, **kwargs):
+            if url.endswith("/library/sections"):
+                return Response(payload={"MediaContainer": {
+                    "size": "1", "Directory": [{"type": "artist", "key": "1"}],
+                }})
+            params = kwargs["params"]
+            if params["type"] != 10:
+                return Response(payload={"MediaContainer": {"size": "0"}})
+            start = params["X-Plex-Container-Start"]
+            end = min(start + params["X-Plex-Container-Size"], 501)
+            return Response(payload={"MediaContainer": {
+                "offset": str(start), "size": str(end - start),
+                "Metadata": [track_item(str(n)) for n in range(start, end)],
+            }})
+
+        with patch.object(plex.requests, "get", side_effect=get) as http:
+            inventory = plex.full_library_scan(CONFIG)
+        self.assertEqual(len(inventory["tracks"]), 501)
+        self.assertEqual(http.call_count, 5)
+
+    def test_incomplete_plex_scan_preserves_the_previous_library_and_track_index(self):
+        self.snapshot()
+        self.enrich()
+        sections = {"MediaContainer": {"Directory": [{"type": "artist", "key": "1"}]}}
+        first = {"MediaContainer": {"totalSize": 2, "Metadata": [track_item("1")]}}
+        empty = {"MediaContainer": {"size": 0}}
+        full_page = {"MediaContainer": {"Metadata": [track_item(str(n)) for n in range(500)]}}
+        for pages in (
+            [{}],  # Missing section list envelope.
+            [{"MediaContainer": {
+                "size": "2", "Directory": [{"type": "movie", "key": "2"}],
+            }}],  # The second section is missing.
+            [sections, empty, empty, first, {"MediaContainer": {"offset": 1, "size": 0, "totalSize": 1}}],
+            [sections, empty, empty, full_page, full_page],
+            [sections, empty, empty, first, empty],  # Truncated response without a new total.
+            [sections, empty, empty, first, first],  # Server ignored pagination.
+            [sections, empty, empty, first, {"MediaContainer": {
+                "offset": 2, "totalSize": 2, "Metadata": [track_item("2")],
+            }}],
+        ):
+            with (
+                self.subTest(page_count=len(pages), last_fields=tuple(pages[-1].get("MediaContainer", {}))),
+                patch.object(plex.requests, "get", side_effect=[Response(payload=page) for page in pages]),
+            ):
+                with self.assertRaises(ValueError):
+                    plex.full_library_scan(CONFIG)
+                self.assertEqual(plex.cached_library_snapshot(CONFIG)["scannedAt"], 1)
+                self.assertTrue(plex.recording_availability(CONFIG, RECORDING)["available"])
+
+    def test_successful_empty_scan_can_still_remove_all_tracks(self):
+        self.snapshot()
+        self.enrich()
+        with patch.object(plex.requests, "get", return_value=Response(payload={
+            "MediaContainer": {"size": 0, "Directory": []},
+        })):
+            self.assertEqual(plex.full_library_scan(CONFIG)["tracks"], [])
+        self.assertFalse(plex.recording_availability(CONFIG, RECORDING)["available"])
 
     def test_recent_album_children_cover_tracks_when_recent_endpoint_returns_albums(self):
         def get(url, **kwargs):

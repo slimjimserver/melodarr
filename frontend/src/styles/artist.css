@@ -1,0 +1,122 @@
+.artist-card { display: flex; align-items: center; gap: 15px; border-radius: var(--radius-card); padding: 13px 15px; transition: border-color var(--duration-standard) var(--ease-out), background var(--duration-standard) var(--ease-out), box-shadow var(--duration-standard) var(--ease-out), transform var(--duration-standard) var(--ease-out); }
+.artist-card.clickable { cursor: default; }
+.card-open { display: flex; min-width: 0; flex: 1; align-items: center; gap: 15px; border: 0; background: transparent; color: inherit; padding: 0; cursor: pointer; text-align: left; text-decoration: none; }
+.release-card-content { display: flex; min-width: 0; flex: 1; align-items: center; gap: 15px; }
+.release-card .avatar { border-radius: 10px; }
+.release-card .artist-info h2 { overflow-wrap: anywhere; }
+.release-card-state { display: inline-flex; align-items: center; justify-content: center; flex: none; min-height: 40px; min-width: 92px; color: var(--foreground-muted); font-size: 12px; line-height: 1.35; }
+.avatar { width: 44px; height: 44px; flex: none; border: 1px solid var(--border); border-radius: 50%; overflow: hidden; }
+.cover-art { width: 44px; height: 44px; flex: none; border: 1px solid rgba(255, 255, 255, .1); border-radius: 10px; background: var(--background-elevated); object-fit: cover; }
+.artist-info { min-width: 0; flex: 1; }
+.artist-info h2 { margin: 0 0 3px; font-size: 15px; letter-spacing: -.02em; }
+.artist-info p, .library-card span, .release-anime-theme-link .anime-premiere { margin: 0; color: var(--foreground-muted); font-size: 13px; }
+.artist-card .request { display: inline-flex; align-items: center; justify-content: center; min-height: 40px; border-radius: 7px; padding: 0 14px; font-size: 12px; text-decoration: none; }
+.service-icon-link { display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid rgba(168, 68, 45, .35); border-radius: 11px; padding: 10px; transition: background .18s var(--ease-out); }
+.service-icon-link img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.card-service-icons { display: flex; flex: none; gap: 7px; }
+
+#detail { max-width: 900px; }
+.detail-heading { display: grid; grid-template-columns: minmax(0, 1fr) 280px; align-items: start; gap: 40px; }
+.detail-heading > div:first-child { min-width: 0; }
+#detail-title { width: 100%; max-width: 100%; overflow-wrap: anywhere; padding: .04em .04em .1em 0; font-size: clamp(44px, 6vw, 68px); line-height: 1.02; }
+#detail .outline { margin-bottom: 30px; }
+.detail-cover { width: 280px; aspect-ratio: 1; border: 1px solid var(--border); border-radius: var(--radius-panel); overflow: hidden; background: var(--background-elevated); box-shadow: var(--shadow-artwork); }
+.detail-cover.anime-cover { aspect-ratio: 2 / 3; }
+.detail-cover img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.artist-meta { margin: 0 0 20px; border-radius: var(--radius-card); color: var(--foreground-subtle); padding: 17px 19px; font-size: 14px; line-height: 1.6; }
+#detail-message:empty { display: none; }
+.artist-meta strong { color: var(--foreground); }
+.external-icons { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
+.external-icons :is(a, .notification-mute) { display: inline-flex; flex: 0 0 44px; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 10px; transition: border-color .18s var(--ease-out), background .18s var(--ease-out), transform .18s var(--ease-out); }
+.external-icons img { display: block; width: 100%; height: 100%; object-fit: contain; }
+.external-icons .notification-mute { margin-left: auto; color: var(--foreground); cursor: pointer; }
+.external-icons .notification-mute:disabled { cursor: wait; opacity: .58; }
+.discography-section { border-top: 1px solid var(--border); padding: 16px 0; }
+.discography-section summary { margin-bottom: 12px; color: var(--foreground); cursor: pointer; font-size: 18px; font-weight: 650; min-height: 44px; }
+.discography-section:not([open]) summary { margin-bottom: 0; }
+.request-artist { width: fit-content; margin: -10px 0 18px; padding: 10px 14px; font-size: 13px; }
+.detail-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: -10px 0 18px; }
+.detail-actions .request-artist { margin: 0; }
+.download-status { display: grid; gap: 9px; width: min(420px, 100%); margin: -4px 0 18px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface); padding: 12px 14px; }
+.download-status > div { display: grid; gap: 2px; }
+.download-status small { color: var(--foreground-muted); overflow-wrap: anywhere; }
+.download-meter { height: 8px; overflow: hidden; border-radius: 999px; background: rgba(90, 112, 79, .18); }
+.download-meter span { display: block; height: 100%; border-radius: inherit; background: var(--success); transition: width .25s ease; }
+.refresh-discography { padding: 10px 14px; font-size: 13px; }
+.discography-layout { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 26px; }
+.discography-sidebar { position: sticky; top: 92px; display: grid; align-self: start; min-width: 0; gap: 10px; }
+.discography-sidebar .discography-nav { position: static; top: auto; }
+.discography-nav { position: sticky; top: 92px; display: grid; align-self: start; gap: 5px; height: fit-content; border-radius: 12px; padding: 12px; }
+.discography-nav a { color: var(--foreground-subtle); padding: 7px 6px; border-radius: 6px; font-size: 13px; line-height: 1.3; text-decoration: none; }
+.discography-similar-nav { width: 100%; min-height: 58px; border-radius: 12px; color: var(--foreground-subtle); cursor: pointer; padding: 12px 17px; font: 600 13px/1.3 inherit; text-align: left; }
+.discography-similar-nav[aria-expanded="true"] { border-color: var(--accent); color: var(--foreground); }
+.discography-content { min-width: 0; }
+.artist-summary-view { min-width: 0; }
+.artist-summary-view > h2 { margin: 0 0 18px; }
+.artist-summary-view > .message:empty { display: none; }
+.artist-biography-card { border-radius: var(--radius-panel); padding: clamp(18px, 3vw, 24px); }
+.artist-biography-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px 16px; }
+.artist-biography-heading h3 { margin: 0; font-size: 17px; letter-spacing: -.02em; }
+.artist-biography-source { display: inline-flex; align-items: center; gap: 6px; color: var(--foreground-muted); font-size: 12px; line-height: 1.4; }
+.wikipedia-mark { display: inline-block; flex: none; width: 19px; height: 19px; background: currentColor; mask: url("/icons/wikipedia.svg") center / contain no-repeat; }
+.artist-summary-bio { max-width: 68ch; margin: 16px 0 0; color: var(--foreground-subtle); font-size: 14px; line-height: 1.75; overflow-wrap: anywhere; white-space: normal; }
+.artist-biography-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--border); }
+.artist-biography-footer:empty { display: none; }
+.artist-biography-toggle { min-height: 44px; border-color: transparent; background: transparent; color: var(--accent-bright); padding: 8px 0; box-shadow: none; }
+.artist-biography-footer a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-left: auto; color: var(--foreground-muted); font-size: 12px; text-decoration: none; }
+.artist-biography-footer a:hover { color: var(--accent-bright); text-decoration: underline; }
+.artist-biography-footer :is(a, button):focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 3px; border-radius: var(--radius-control); }
+.artist-top-tracks { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.artist-top-tracks li { min-width: 0; }
+.artist-top-tracks li::marker { content: ""; }
+.artist-summary-tracks h3 { margin: 28px 0 4px; }
+.artist-summary-tracks h3 + .field-help { margin: 0 0 14px; }
+@media (max-width: 700px) {
+  .discography-sidebar:has(.artist-summary-nav) { grid-template-columns: minmax(0, 1fr) auto; }
+  .artist-summary-nav { grid-row: 1; grid-column: 1 / -1; justify-self: start; }
+}
+.similar-artists-view { max-width: 100%; margin-top: 0; content-visibility: visible; }
+.similar-artists-status { margin: 6px 0 12px; }
+.similar-artists-list { display: grid; width: 100%; max-width: 100%; gap: 10px; }
+.similar-artists-list .recommendation-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; width: 100%; min-width: 0; flex: none; gap: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); padding: 12px 14px; scroll-snap-align: none; cursor: default; }
+.similar-artists-list .recommendation-open { grid-template-columns: 64px minmax(0, 1fr); grid-template-rows: auto auto; align-items: center; column-gap: 12px; row-gap: 5px; }
+.similar-artists-list .recommendation-art { grid-column: 1; grid-row: 1 / 3; width: 64px; height: 64px; border-radius: 10px; }
+.similar-artists-list .recommendation-source { position: static; grid-column: 2; grid-row: 1; max-width: 100%; justify-self: start; }
+.similar-artists-list .recommendation-info { grid-column: 2; grid-row: 2; }
+.similar-artists-list .recommendation-request { min-width: 96px; }
+.similar-artists-placeholder .skeleton-card { width: 100%; }
+
+
+/* Secondary-type filters. A large discography is mostly live bootlegs,
+   compilations, and remixes, so those are opt-in rather than default. */
+.type-filters { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 20px; }
+.type-filter { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; border: 1px solid var(--border); border-radius: 999px; background: var(--surface); color: var(--foreground-muted); cursor: pointer; padding: 6px 13px; transition: border-color .18s var(--ease-out), background .18s var(--ease-out), color .18s var(--ease-out); font: 650 12px inherit; }
+.type-filter[aria-pressed="true"] { border-color: rgba(168, 68, 45, .55); background: rgba(168, 68, 45, .12); color: var(--foreground); }
+.type-filter span { color: var(--foreground-subtle); font-weight: 500; font-variant-numeric: tabular-nums; }
+.type-filter[aria-pressed="true"] span { color: var(--foreground-subtle); }
+.type-filters-label { width: 100%; margin: 0 0 2px; color: var(--foreground-muted); font-size: 12px; }
+
+.library-top { display: flex; align-items: center; gap: 24px; }
+.library-top .intro { flex: 1; }
+.library-filter, .discography-filter { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; max-width: 560px; margin: 4px 0 22px; gap: 6px 14px; }
+.library-filter label, .discography-filter label { grid-column: 1 / -1; color: var(--foreground-muted); font-size: 12px; font-weight: 650; }
+.library-filter input, .discography-filter input { width: 100%; background: rgba(15, 15, 18, .88); }
+.library-filter span, .discography-filter span { min-width: 92px; color: var(--foreground-muted); padding-bottom: 12px; font-size: 12px; text-align: right; white-space: nowrap; }
+.discography-controls { display: flex; align-items: end; flex-wrap: wrap; gap: 12px 22px; margin: 4px 0 22px; }
+.discography-controls .discography-filter { flex: 1 1 320px; min-width: 0; margin: 0; }
+.discography-sort { display: grid; gap: 6px; color: var(--foreground-muted); font-size: 12px; font-weight: 650; }
+.discography-sort-status { margin: -12px 0 18px; color: var(--foreground-muted); font-size: 13px; }
+.discography-sort-status:empty { display: none; }
+.library-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 12px; }
+.library-render-sentinel { grid-column: 1 / -1; height: 1px; }
+.library-card { display: flex; min-width: 0; flex-direction: column; overflow: hidden; border-radius: 14px; color: inherit; padding: 0; content-visibility: auto; contain-intrinsic-size: 260px; text-decoration: none; transition: transform .25s var(--ease-out), border-color .25s var(--ease-out); }
+.library-artwork { width: 100%; aspect-ratio: 1; overflow: hidden; border-bottom: 1px solid var(--border); background: linear-gradient(135deg, #e3ad8f, #c97459 54%, #8375a8); }
+.library-artwork img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.library-card-info { display: flex; min-width: 0; flex-direction: column; padding: 14px 16px 16px; }
+.library-card-info strong, .library-card-info span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-card.clickable { cursor: pointer; }
+.library-card.clickable:focus-visible { border-color: var(--accent-bright); outline: 2px solid var(--accent-bright); outline-offset: 3px; }
+.plex-availability { display: inline-flex; align-items: center; width: fit-content; border: 1px solid rgba(149, 103, 23, .32); border-radius: 999px; background: rgba(194, 141, 45, .11); color: #76500f; padding: 4px 8px; font-size: 10px; font-weight: 750; letter-spacing: .02em; white-space: nowrap; }
+.artist-card > .plex-availability { margin-left: auto; }
+.release-group-request { min-width: 92px; margin-left: 8px; }
+.release-group-request:disabled, .request-artist:disabled { border-color: rgba(50, 108, 74, .3); background: rgba(50, 108, 74, .08); color: var(--success); cursor: default; box-shadow: none; }

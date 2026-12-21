@@ -6,15 +6,10 @@ from threading import Event
 
 import requests
 
-if __package__ == "backend.workers":
-    from ..config import LIDARR_DOWNLOAD_POLL_INTERVAL
-    from ..services import lidarr
-    from ..storage import get_service
-else:
-    from config import LIDARR_DOWNLOAD_POLL_INTERVAL
-    from services import lidarr
-    from storage import get_service
-
+from ..config import LIDARR_DOWNLOAD_POLL_INTERVAL
+from ..health import job_result
+from ..services import lidarr
+from ..storage import get_service
 
 logger = logging.getLogger(__name__)
 wake_requested = Event()
@@ -37,6 +32,7 @@ def poll_once():
     config = get_service("lidarr")
     if config:
         lidarr.refresh_download_snapshot(config)
+        job_result("lidarr-downloads")
 
 
 def run():
@@ -46,8 +42,10 @@ def run():
         try:
             poll_once()
         except (ValueError, requests.RequestException, OSError):
+            job_result("lidarr-downloads", failed=True)
             logger.warning("Lidarr download queue poll failed; preserving prior snapshot")
         except Exception:
+            job_result("lidarr-downloads", failed=True)
             logger.exception("Lidarr download queue poll failed; preserving prior snapshot")
         finally:
             last_completed_at = time.time()
