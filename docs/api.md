@@ -479,7 +479,7 @@ curl -X POST "http://localhost:5056/api/v1/animethemes/resolve" \
 
 ### Successful response
 
-Example (the series ID is illustrative):
+Example (the series ID and poster URL are illustrative):
 
 ```json
 {
@@ -489,6 +489,7 @@ Example (the series ID is illustrative):
       "matchedBy": "releaseGroup",
       "name": "Kusuriya no Hitorigoto",
       "englishName": "The Apothecary Diaries",
+      "posterUrl": "https://example.com/poster.jpg",
       "slug": "kusuriya_no_hitorigoto"
     }
   ]
@@ -504,19 +505,27 @@ trimming and collapsing whitespace and ignoring case. It is `null` if no
 member matches or the matching anime has no English title. Melodarr does not
 guess from a sequel or translate the title.
 
-Melodarr checks its local cache before contacting AnimeThemes for an English
-title. It first looks for a cached result (including a confirmed `null`);
-series results are keyed by AnimeThemes series ID. On a miss, it uses fresh,
-complete GraphQL data already cached for the series and its member anime, or
-the individual anime's cached detail for a fallback. Neither cache hit requires
-an extra API request. If the cached data is missing, expired, incomplete or
-invalid, Melodarr requests the title data from AnimeThemes. A temporary failure returns
-`englishName: null` without dropping the match or caching the failure as a
-confirmed miss.
+The nullable `posterUrl` comes from the same exact Romaji-matching anime.
+It uses the original AnimeThemes cover image URL, preferring the Large Cover
+facet (as on Discover) and falling back to Small Cover. Other image facets
+(such as banners or backgrounds) and another season's artwork are not used.
+A matching anime may have a poster even when its English title is unavailable.
+The series-wide result is shared by all seasons; ambiguous or unavailable
+artwork returns `null`.
+
+Melodarr checks its local cache before contacting AnimeThemes for metadata.
+It first looks for a cached result (including confirmed nulls); series
+results are keyed by AnimeThemes series ID. On a miss, it uses fresh, complete
+GraphQL series/member pages or the individual anime's cached detail for a
+fallback. Neither cache hit requires an extra API request. Missing, expired,
+incomplete or invalid data triggers a compact query for titles and covers
+together. A temporary failure does not drop the match or cache the failure
+as a confirmed miss; available English titles are preserved on artwork failure.
 
 Existing clients can continue to use `name`. For a Plex collection, use
 `item.get("englishName") or item["name"]` as the title and `item["name"]` as
-the sort title.
+the sort title. Use `item.get("posterUrl")` to set collection artwork only
+when a URL is present; leave existing artwork untouched when it is null.
 
 Unknown MBIDs are valid and return an empty collection:
 
@@ -527,8 +536,9 @@ Unknown MBIDs are valid and return an empty collection:
 ```
 
 If AnimeThemes has not assigned an anime to a higher-level series, Melodarr
-returns the anime itself as an explicit fallback. Its `englishName` is that
-anime's own English title, or `null` when unavailable:
+returns the anime itself as an explicit fallback. Its `englishName` and
+`posterUrl` are that anime's own English title and cover respectively, or
+`null` when unavailable:
 
 ```json
 {
@@ -539,6 +549,7 @@ anime's own English title, or `null` when unavailable:
       "matchedBy": "recording",
       "name": "Example Anime",
       "englishName": null,
+      "posterUrl": null,
       "slug": "example_anime",
       "fallback": "anime"
     }

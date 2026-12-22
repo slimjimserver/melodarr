@@ -258,15 +258,15 @@ def series_detail(slug, *, ttl):
     return {"series": {**series, "anime": summaries}}
 
 
-def _read_resolver_titles(kind, slug, entity_id, *, cache_only):
+def _read_resolver_metadata(kind, slug, entity_id, *, cache_only):
     """Read complete detail pages from cache, or the equivalent compact live query."""
     if cache_only:
         namespace = "animethemes-series" if kind == "series" else "animethemes-detail"
         fields = _SERIES_DETAIL_FIELDS if kind == "series" else _DETAIL_FIELDS
         member_fields = _SERIES_ANIME_FIELDS
     else:
-        namespace = "animethemes-resolver-titles"
-        member_fields = "title { romaji english }"
+        namespace = "animethemes-resolver-metadata"
+        member_fields = f"title {{ romaji english }} images(first: {PAGE_SIZE}) {{ nodes {{ {_IMAGE_FIELDS} }} }}"
         fields = (
             f"id anime(first: {PAGE_SIZE}) {{ nodes {{ {member_fields} }} {_PAGE_INFO} }}"
             if kind == "series" else f"id {member_fields}"
@@ -281,27 +281,46 @@ def _read_resolver_titles(kind, slug, entity_id, *, cache_only):
         _collect(entity, kind, slug, "anime", member_fields, connection=True, **options)
         if kind == "series" else [entity]
     )
-    titles = [node["title"] for node in nodes]
-    for title in titles:
+    result = []
+    for node in nodes:
+        title = node["title"]
         if title is not None and (
             not isinstance(title, dict)
             or any(key not in title or (title[key] is not None and not isinstance(title[key], str))
                    for key in ("romaji", "english"))
         ):
             raise requests.RequestException("Invalid AnimeThemes title.")
-    return titles
+        connection = node.get("images")
+        images = connection.get("nodes") if isinstance(connection, dict) else None
+        if not isinstance(images, list) or any(
+            not isinstance(image, dict)
+            or any(key not in image or (image[key] is not None and not isinstance(image[key], str))
+                   for key in ("facet", "link"))
+            for image in images
+        ):
+            # A missing or malformed image field is not a confirmed absence.
+            images = None
+        result.append({"title": title, "images": images})
+    return result
 
 
-def resolver_titles(kind, slug, entity_id):
-    """Prefer fresh full-detail responses already cached by normal browsing."""
+def resolver_metadata(kind, slug, entity_id):
+    """Reuse fresh detail pages; otherwise fetch titles and covers together."""
     try:
-        cached = _read_resolver_titles(kind, slug, entity_id, cache_only=True)
+        cached = _read_resolver_metadata(kind, slug, entity_id, cache_only=True)
     except (KeyError, TypeError, ValueError, requests.RequestException):
-        # A malformed/incomplete detail page is not evidence of a missing title.
+        # A malformed/incomplete detail page cannot establish a match.
         cached = None
-    if cached is not None:
+    if cached is not None and all(node["images"] is not None for node in cached):
         return cached
-    return _read_resolver_titles(kind, slug, entity_id, cache_only=False)
+    try:
+        return _read_resolver_metadata(kind, slug, entity_id, cache_only=False)
+    except (KeyError, TypeError, ValueError, requests.RequestException):
+        if cached is not None:
+            # Preserve complete cached titles if only artwork was missing and
+            # the refresh failed. Do not treat unavailable artwork as a miss.
+            return [{**node, "images": None} for node in cached]
+        raise
 
 
 def artist_detail(slug, *, ttl, force_refresh=False):

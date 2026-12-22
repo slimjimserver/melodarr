@@ -1,5 +1,7 @@
 """Cached AnimeThemes API access and response normalization."""
 
+from urllib.parse import urlsplit
+
 from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
 from . import _animethemes_graphql as graphql
 
@@ -77,8 +79,20 @@ def _validate_series_slug(slug):
     return slug
 
 
-def _cover_art(images):
+def _poster_link(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        url = urlsplit(value.strip())
+        return url.scheme in {"https", "http"} and bool(url.hostname)
+    except ValueError:
+        return False
+
+
+def _cover_art(images, *, poster_only=False):
     images = [image for image in images or [] if isinstance(image, dict)]
+    if poster_only:
+        images = [image for image in images if _poster_link(image.get("link"))]
     for wanted_facet in ("large cover", "small cover"):
         match = next(
             (
@@ -91,6 +105,8 @@ def _cover_art(images):
         )
         if match:
             return _clean_text(match["link"])
+    if poster_only:
+        return ""
     return next(
         (
             _clean_text(image.get("link"))
@@ -288,35 +304,55 @@ def series_detail(slug):
     return _normalize_series_detail(series) if isinstance(series, dict) else None
 
 
-def resolver_english_name(slug, entity_id, *, series_name=None):
-    """Return a provider-supplied title, leaving UI display names unchanged."""
+def resolver_metadata(slug, entity_id, *, series_name=None):
+    """Resolve English title and original poster from the same exact matches."""
     kind = "anime" if series_name is None else "series"
-    # Nest documents under the existing provider caches so the usual flush
-    # invalidates titles, too, without introducing another admin control.
+    # Reuse the existing ID-keyed cache and its normal invalidation. A
+    # pre-poster document still has a usable English title but needs artwork.
     namespace = "animethemes-series:english-name" if kind == "series" else "animethemes-detail:english-name"
     key = entity_id if entity_id is not None else f"slug:{slug}"
     name_key = " ".join(series_name.casefold().split()) if series_name is not None else None
     with cache_document_lock(namespace, key):
         cached = get_cache_document(namespace, key)
-        if isinstance(cached, dict) and cached.get("nameKey") == name_key and "englishName" in cached:
-            return cached["englishName"]  # Includes confirmed misses.
+        has_title = isinstance(cached, dict) and cached.get("nameKey") == name_key and "englishName" in cached
+        if has_title and "posterUrl" in cached:
+            return cached["englishName"], cached["posterUrl"]  # Includes confirmed misses.
         slug = _validate_series_slug(slug) if kind == "series" else _validate_slug(slug)
-        titles = graphql.resolver_titles(kind, slug, entity_id)
-        if titles is None:
-            return None  # Missing entity or mismatched ID: don't cache by this ID.
-        candidates = set()
-        for title in titles:
-            if title is None:
+        try:
+            nodes = graphql.resolver_metadata(kind, slug, entity_id)
+        except (OSError, KeyError, TypeError, ValueError):
+            if has_title:
+                return cached["englishName"], None
+            raise
+        if nodes is None:
+            # Missing entity or mismatched ID: don't cache by this ID.
+            return (cached["englishName"] if has_title else None), None
+        titles = set()
+        posters = set()
+        complete_artwork = True
+        for node in nodes:
+            title = node["title"] or {}
+            if name_key is not None and " ".join((title.get("romaji") or "").casefold().split()) != name_key:
                 continue
-            if name_key is not None and " ".join((title["romaji"] or "").casefold().split()) != name_key:
-                continue
-            english = (title["english"] or "").strip()
+            english = (title.get("english") or "").strip()
             if english:
-                candidates.add(english)
-        # Multiple *different* English titles on exact matches are ambiguous.
-        english = candidates.pop() if len(candidates) == 1 else None
-        set_cache_document(namespace, key, {"nameKey": name_key, "englishName": english}, _SERIES_CACHE_TTL)
-        return english
+                titles.add(english)
+            if node["images"] is None:
+                complete_artwork = False
+            else:
+                poster = _cover_art(node["images"], poster_only=True)
+                if poster:
+                    posters.add(poster)
+        # Different titles or posters on exact matches are ambiguous.
+        english = titles.pop() if len(titles) == 1 else None
+        poster = posters.pop() if complete_artwork and len(posters) == 1 else None
+        document = {"nameKey": name_key, "englishName": english}
+        if complete_artwork:
+            document["posterUrl"] = poster
+        # A verified title stays usable if an artwork-only problem affects
+        # the next lookup. Omitting posterUrl makes the artwork retryable.
+        set_cache_document(namespace, key, document, _SERIES_CACHE_TTL)
+        return english, poster
 
 
 def artist_detail(slug, *, force_refresh=False):
