@@ -479,14 +479,17 @@ curl -X POST "http://localhost:5056/api/v1/animethemes/resolve" \
 
 ### Successful response
 
+Example (the series ID is illustrative):
+
 ```json
 {
   "series": [
     {
-      "animeThemesSeriesId": 157,
+      "animeThemesSeriesId": 123,
       "matchedBy": "releaseGroup",
-      "name": "Sword Art Online",
-      "slug": "sword_art_online"
+      "name": "Kusuriya no Hitorigoto",
+      "englishName": "The Apothecary Diaries",
+      "slug": "kusuriya_no_hitorigoto"
     }
   ]
 }
@@ -494,6 +497,26 @@ curl -X POST "http://localhost:5056/api/v1/animethemes/resolve" \
 
 Each higher-level AnimeThemes series appears at most once. A release-group
 match takes priority when the same series also matches a recording.
+
+`name` remains the original AnimeThemes name. The additional `englishName`
+comes from a member anime whose Romaji title equals the series name after
+trimming and collapsing whitespace and ignoring case. It is `null` if no
+member matches or the matching anime has no English title. Melodarr does not
+guess from a sequel or translate the title.
+
+Melodarr checks its local cache before contacting AnimeThemes for an English
+title. It first looks for a cached result (including a confirmed `null`);
+series results are keyed by AnimeThemes series ID. On a miss, it uses fresh,
+complete GraphQL data already cached for the series and its member anime, or
+the individual anime's cached detail for a fallback. Neither cache hit requires
+an extra API request. If the cached data is missing, expired, incomplete or
+invalid, Melodarr requests the title data from AnimeThemes. A temporary failure returns
+`englishName: null` without dropping the match or caching the failure as a
+confirmed miss.
+
+Existing clients can continue to use `name`. For a Plex collection, use
+`item.get("englishName") or item["name"]` as the title and `item["name"]` as
+the sort title.
 
 Unknown MBIDs are valid and return an empty collection:
 
@@ -504,7 +527,8 @@ Unknown MBIDs are valid and return an empty collection:
 ```
 
 If AnimeThemes has not assigned an anime to a higher-level series, Melodarr
-returns the anime itself as an explicit fallback:
+returns the anime itself as an explicit fallback. Its `englishName` is that
+anime's own English title, or `null` when unavailable:
 
 ```json
 {
@@ -514,6 +538,7 @@ returns the anime itself as an explicit fallback:
       "animeThemesAnimeId": 1234,
       "matchedBy": "recording",
       "name": "Example Anime",
+      "englishName": null,
       "slug": "example_anime",
       "fallback": "anime"
     }

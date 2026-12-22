@@ -8,17 +8,19 @@ from tests._test_environment import TEST_ROOT
 import os
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+import requests
 from flask import Flask
 
-from backend import storage
+from backend import api_cache, storage
 from backend.routes.anime import blueprint
 from backend.security import verify_csrf_token
 from backend.services import (
     anime_mapping_registry,
     anime_musicbrainz,
     anime_theme_links,
+    animethemes,
 )
 
 GROUP = "d65f7448-6d69-48b9-bc11-fb8a0b6f6e5f"
@@ -49,6 +51,34 @@ def theme(theme_id=10, song_id=20):
     }
 
 
+def provider_response(entity, *, errors=None):
+    response = Mock(status_code=200)
+    payload = {"data": {"entity": entity}}
+    if errors:
+        payload["errors"] = errors
+    response.json.return_value = payload
+    return response
+
+
+def series_page(*titles, series_id=123, next_cursor=None):
+    return {
+        "id": series_id,
+        "anime": {
+            "nodes": [{"title": {"romaji": romaji, "english": english}} for romaji, english in titles],
+            "pageInfo": {"hasNextPage": next_cursor is not None, "endCursor": next_cursor},
+        },
+    }
+
+
+def detail_series_page(*titles, next_cursor=None):
+    """A full series-detail page, as opposed to a title-only response."""
+    page = series_page(*titles, next_cursor=next_cursor)
+    page.update(slug="sword_art_online", name="Sword Art Online")
+    for index, node in enumerate(page["anime"]["nodes"]):
+        node.update(id=index + 1, slug=f"season_{index + 1}", animethemes=[])
+    return page
+
+
 class AnimeThemesSeriesResolverTests(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory(dir=TEST_ROOT)
@@ -58,6 +88,10 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
         )
         patcher.start()
         self.addCleanup(patcher.stop)
+        self.enterContext(patch.object(api_cache, "CACHE_DATABASE", os.path.join(directory.name, "metadata.sqlite")))
+        api_cache.init_cache_db()
+        self.upstream = self.enterContext(patch("backend.services._animethemes_graphql.requests.post"))
+        self.upstream.return_value = provider_response(None)
         storage.init_db()
 
         app = Flask(__name__)
@@ -130,6 +164,7 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
                 "series": [
                     {
                         "animeThemesSeriesId": 123,
+                        "englishName": None,
                         "matchedBy": "releaseGroup",
                         "name": "Sword Art Online",
                         "slug": "sword_art_online",
@@ -137,6 +172,155 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
                 ]
             },
         )
+
+    def test_series_english_name_uses_exact_romaji_across_pages_and_is_cached_by_id(self):
+        name = "Kusuriya no Hitorigoto"
+        english = "The Apothecary Diaries"
+        self.seed(source_anime=anime(series=[{"id": 123, "name": name, "slug": "kusuriya"}]))
+        self.upstream.side_effect = [
+            provider_response(series_page((name + " 2nd Season", "Wrong season"), next_cursor="page-two")),
+            provider_response(series_page((" Kusuriya\t NO\u00a0HiToRiGoTo  ", english))),
+        ]
+        result = self.post({"releaseGroupId": GROUP}).get_json()["series"]
+        self.assertEqual(result, [{
+            "animeThemesSeriesId": 123, "name": name, "englishName": english,
+            "slug": "kusuriya", "matchedBy": "releaseGroup",
+        }])
+        self.assertEqual(self.upstream.call_count, 2)
+        self.assertEqual(self.upstream.call_args.kwargs["json"]["variables"]["after"], "page-two")
+        # Different snapshot slug and evidence, same franchise: use the ID cache.
+        self.seed(
+            source_anime=anime("other_season", 5678, [{"id": 123, "name": name, "slug": "other_slug"}]),
+            source_theme=theme(11, 21), group_id=OTHER_GROUP, recording_ids=[RECORDING],
+        )
+        row = self.post({"recordingIds": [RECORDING]}).get_json()["series"][0]
+        self.assertEqual((row["englishName"], row["slug"], row["matchedBy"]), (english, "other_slug", "recording"))
+        self.assertEqual(self.upstream.call_count, 2)
+
+    def test_all_cached_series_detail_pages_resolve_without_another_provider_call(self):
+        self.seed()
+        self.upstream.side_effect = [
+            provider_response(detail_series_page(("Sword Art Online II", "Wrong season"), next_cursor="next")),
+            provider_response(detail_series_page(("  SWORD art  online", "Cached franchise"))),
+        ]
+        self.assertEqual(len(animethemes.series_detail("sword_art_online")["anime"]), 2)
+        self.assertEqual(self.upstream.call_count, 2)
+        self.upstream.reset_mock()
+        self.upstream.side_effect = AssertionError("Unexpected provider request")
+        row = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
+        self.assertEqual((row["name"], row["englishName"]), ("Sword Art Online", "Cached franchise"))
+        self.upstream.assert_not_called()
+
+    def test_cached_standalone_anime_detail_resolves_without_another_provider_call(self):
+        self.seed(source_anime=anime(series=[]))
+        empty = {"nodes": [], "pageInfo": {"hasNextPage": False, "endCursor": None}}
+        self.upstream.return_value = provider_response({
+            "id": 1234, "slug": "sword_art_online", "title": {"romaji": "Standalone", "english": "Cached anime"},
+            "resources": empty, "series": empty, "animethemes": [],
+        })
+        self.assertEqual(animethemes.detail("sword_art_online")["name"], "Standalone")
+        self.upstream.reset_mock()
+        self.upstream.side_effect = AssertionError("Unexpected provider request")
+        row = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
+        self.assertEqual((row["englishName"], row["fallback"]), ("Cached anime", "anime"))
+        self.upstream.assert_not_called()
+
+    def test_incomplete_cached_membership_uses_compact_query_not_just_a_cached_prefix(self):
+        self.seed()
+        # The initial detail page was saved but the UI never received the continuation.
+        self.upstream.side_effect = [
+            provider_response(detail_series_page(("Sword Art Online", "Partial title"), next_cursor="not-cached")),
+            requests.Timeout(),
+        ]
+        with self.assertRaises(requests.Timeout):
+            animethemes.series_detail("sword_art_online")
+        self.upstream.reset_mock()
+        self.upstream.side_effect = [provider_response(series_page(("Sword Art Online", "Complete lookup")))]
+        for _ in range(2):
+            self.assertEqual(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"], "Complete lookup")
+        self.upstream.assert_called_once()
+        self.assertNotIn("synopsis", self.upstream.call_args.kwargs["json"]["query"])
+
+    def test_expired_or_incomplete_cached_titles_do_not_supply_a_result(self):
+        self.seed()
+        for cause in ("expired", "missing-field", "wrong-id"):
+            with self.subTest(cause=cause):
+                api_cache.clear_cache("animethemes-series")
+                cached_page = detail_series_page(("Sword Art Online", "Not authoritative"))
+                if cause == "missing-field":
+                    del cached_page["anime"]["nodes"][0]["title"]["english"]
+                elif cause == "wrong-id":
+                    cached_page["id"] = 999
+                self.upstream.side_effect = [provider_response(cached_page)]
+                animethemes.series_detail("sword_art_online")
+                if cause == "expired":
+                    with api_cache.cache_db() as db:
+                        db.execute("UPDATE api_cache SET expires_at = 0 WHERE cache_key LIKE 'animethemes-series:%'")
+                self.upstream.reset_mock()
+                self.upstream.side_effect = [provider_response(series_page(("Sword Art Online", "Refreshed title")))]
+                self.assertEqual(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"], "Refreshed title")
+                self.upstream.assert_called_once()
+
+    def test_no_exact_romaji_match_is_cached_as_null(self):
+        self.seed()
+        self.upstream.return_value = provider_response(series_page(
+            ("Sword Art Online II", "Wrong season"), ("Another title", "Sword Art Online"),
+            ("Sword-Art Online", "Wrong punctuation"), (None, "Sword Art Online"),
+        ))
+        for _ in range(2):
+            row = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
+            self.assertIsNone(row["englishName"])
+            self.assertEqual(row["name"], "Sword Art Online")
+        self.upstream.assert_called_once()
+
+    def test_no_english_title_does_not_borrow_a_sequel_title(self):
+        self.seed()
+        self.upstream.return_value = provider_response(series_page(
+            ("Sword Art Online", "  "), ("Sword Art Online II", "Another Title"),
+        ))
+        self.assertIsNone(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"])
+
+    def test_conflicting_english_titles_on_exact_matches_are_not_guessed(self):
+        self.seed()
+        self.upstream.return_value = provider_response(series_page(("Sword Art Online", "First"), ("SWORD ART ONLINE", "Second")))
+        self.assertIsNone(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"])
+
+    def test_recycled_slug_cannot_cache_another_series_title(self):
+        self.seed()
+        self.upstream.side_effect = [
+            provider_response(series_page(("Sword Art Online", "Wrong franchise"), series_id=987)),
+            provider_response(series_page(("Sword Art Online", "Correct franchise"))),
+        ]
+        self.assertIsNone(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"])
+        self.assertEqual(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"], "Correct franchise")
+
+    def test_existing_series_cache_flush_also_clears_a_confirmed_miss(self):
+        self.seed()
+        self.upstream.side_effect = [
+            provider_response(series_page(("Sword Art Online", None))),
+            provider_response(series_page(("Sword Art Online", "New title"))),
+        ]
+        self.assertIsNone(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"])
+        api_cache.clear_cache("animethemes-series")
+        self.assertEqual(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"], "New title")
+
+    def test_optional_title_recovers_after_transient_or_incomplete_responses(self):
+        self.seed()
+        valid = series_page(("Sword Art Online", "English Series Title"))
+        self.upstream.side_effect = [
+            requests.Timeout(), provider_response(valid, errors=[{"message": "partial result"}]),
+            provider_response({"id": 123, "anime": {}}), provider_response(valid),
+        ]
+        with self.assertLogs("backend.services.anime_theme_links", level="WARNING"):
+            for _ in range(3):
+                response = self.post({"releaseGroupId": GROUP})
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json()["series"][0], {
+                    "animeThemesSeriesId": 123, "name": "Sword Art Online", "slug": "sword_art_online",
+                    "matchedBy": "releaseGroup", "englishName": None,
+                })
+        self.assertEqual(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"], "English Series Title")
+        self.assertEqual(self.upstream.call_count, 4)
 
     def test_recording_only_match(self):
         self.seed(recording_ids=[RECORDING])
@@ -176,6 +360,26 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
             {item["animeThemesSeriesId"] for item in response.get_json()["series"]},
             {123, 456},
         )
+
+    def test_title_failure_on_one_franchise_does_not_hide_other_matches(self):
+        self.seed(recording_ids=[RECORDING])
+        self.seed(
+            source_anime=anime("fate_zero", 4321, [{"id": 456, "name": "Fate", "slug": "fate"}]),
+            source_theme=theme(11, 21), group_id=OTHER_GROUP, recording_ids=[OTHER_RECORDING],
+        )
+
+        def reply(url, *, json, **kwargs):
+            if json["variables"]["slug"] == "fate":
+                raise requests.Timeout()
+            return provider_response(series_page(("Sword Art Online", "English Title")))
+
+        self.upstream.side_effect = reply
+        with self.assertLogs("backend.services.anime_theme_links", level="WARNING"):
+            response = self.post({"releaseGroupId": GROUP, "recordingIds": [RECORDING, OTHER_RECORDING]})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([
+            (row["name"], row["englishName"], row["matchedBy"]) for row in response.get_json()["series"]
+        ], [("Fate", None, "recording"), ("Sword Art Online", "English Title", "releaseGroup")])
 
     def test_unknown_ids_return_an_empty_list(self):
         response = self.post({"releaseGroupId": GROUP, "recordingIds": [RECORDING]})
@@ -253,10 +457,20 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
 
     def test_anime_without_series_is_an_explicit_fallback(self):
         self.seed(source_anime=anime(series=[]))
+        self.upstream.return_value = provider_response({
+            "id": 1234, "title": {"romaji": "Not the snapshot name", "english": "The standalone English title"},
+        })
         result = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
-        self.assertEqual(result["animeThemesSeriesId"], None)
-        self.assertEqual(result["animeThemesAnimeId"], 1234)
-        self.assertEqual(result["fallback"], "anime")
+        self.assertEqual(result, {
+            "animeThemesSeriesId": None, "animeThemesAnimeId": 1234, "name": "Sword Art Online Season 1",
+            "englishName": "The standalone English title", "slug": "sword_art_online",
+            "matchedBy": "releaseGroup", "fallback": "anime",
+        })
+
+    def test_fallback_does_not_invent_a_missing_english_title(self):
+        self.seed(source_anime=anime(series=[]))
+        self.upstream.return_value = provider_response({"id": 1234, "title": {"romaji": "An English-looking title", "english": None}})
+        self.assertIsNone(self.post({"releaseGroupId": GROUP}).get_json()["series"][0]["englishName"])
 
 
 if __name__ == "__main__":

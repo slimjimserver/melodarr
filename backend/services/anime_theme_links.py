@@ -1,6 +1,8 @@
 """Durable reverse associations from MusicBrainz releases to anime themes."""
 
 import json
+import logging
+import sqlite3
 import time
 from uuid import UUID
 
@@ -12,6 +14,7 @@ from . import anime_artist_links, animethemes, musicbrainz
 
 _RESOLVED_STATES = frozenset({"confirmed", "matched", "mapped", "resolved"})
 _NON_CONFIRMED_REGISTRY_STATES = frozenset({"proposed", "rejected"})
+logger = logging.getLogger(__name__)
 
 
 def _text(value, fallback=""):
@@ -449,6 +452,19 @@ def resolve_series(release_group_id=None, recording_ids=None):
                 "matchedBy": matched_by,
                 "fallback": "anime",
             })
+    # Enrich only the final, deduplicated matches. Provider or cache outages
+    # here must never lose a MusicBrainz match or fail the whole response.
+    for item in results.values():
+        series_id = item["animeThemesSeriesId"]
+        try:
+            item["englishName"] = animethemes.resolver_english_name(
+                item["slug"], series_id or item["animeThemesAnimeId"],
+                series_name=item["name"] if series_id is not None else None,
+            )
+        except (OSError, sqlite3.Error, AttributeError, KeyError, TypeError, ValueError) as exc:
+            # OSError includes requests' transport, timeout and GraphQL errors.
+            logger.warning("AnimeThemes English title unavailable (%s)", type(exc).__name__)
+            item["englishName"] = None
     return sorted(
         results.values(),
         key=lambda item: (

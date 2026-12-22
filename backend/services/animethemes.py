@@ -1,5 +1,6 @@
 """Cached AnimeThemes API access and response normalization."""
 
+from ..api_cache import cache_document_lock, get_cache_document, set_cache_document
 from . import _animethemes_graphql as graphql
 
 # Retained only for reading old request-history cache documents.
@@ -285,6 +286,37 @@ def series_detail(slug):
     data = graphql.series_detail(slug, ttl=_SERIES_CACHE_TTL)
     series = data.get("series") if isinstance(data, dict) else None
     return _normalize_series_detail(series) if isinstance(series, dict) else None
+
+
+def resolver_english_name(slug, entity_id, *, series_name=None):
+    """Return a provider-supplied title, leaving UI display names unchanged."""
+    kind = "anime" if series_name is None else "series"
+    # Nest documents under the existing provider caches so the usual flush
+    # invalidates titles, too, without introducing another admin control.
+    namespace = "animethemes-series:english-name" if kind == "series" else "animethemes-detail:english-name"
+    key = entity_id if entity_id is not None else f"slug:{slug}"
+    name_key = " ".join(series_name.casefold().split()) if series_name is not None else None
+    with cache_document_lock(namespace, key):
+        cached = get_cache_document(namespace, key)
+        if isinstance(cached, dict) and cached.get("nameKey") == name_key and "englishName" in cached:
+            return cached["englishName"]  # Includes confirmed misses.
+        slug = _validate_series_slug(slug) if kind == "series" else _validate_slug(slug)
+        titles = graphql.resolver_titles(kind, slug, entity_id)
+        if titles is None:
+            return None  # Missing entity or mismatched ID: don't cache by this ID.
+        candidates = set()
+        for title in titles:
+            if title is None:
+                continue
+            if name_key is not None and " ".join((title["romaji"] or "").casefold().split()) != name_key:
+                continue
+            english = (title["english"] or "").strip()
+            if english:
+                candidates.add(english)
+        # Multiple *different* English titles on exact matches are ambiguous.
+        english = candidates.pop() if len(candidates) == 1 else None
+        set_cache_document(namespace, key, {"nameKey": name_key, "englishName": english}, _SERIES_CACHE_TTL)
+        return english
 
 
 def artist_detail(slug, *, force_refresh=False):

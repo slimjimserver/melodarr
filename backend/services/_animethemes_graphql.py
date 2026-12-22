@@ -90,13 +90,15 @@ def _validate_response(response):
         raise requests.RequestException("AnimeThemes GraphQL request failed.")
 
 
-def _graphql(query, variables, *, namespace, ttl, force_refresh=False):
+def _graphql(query, variables, *, namespace, ttl, force_refresh=False, cache_only=False):
     payload = cached_json_get(
         URL, params=_params(query, variables),
         headers={"User-Agent": USER_AGENT}, namespace=namespace, ttl=ttl,
         force_refresh=force_refresh, request_get=_post_query,
-        after_response=_validate_response,
+        after_response=_validate_response, cache_response=ttl > 0, cache_only=cache_only,
     )
+    if cache_only and (not isinstance(payload, dict) or payload.get("errors")):
+        return None
     return payload["data"]
 
 
@@ -111,21 +113,24 @@ def _entity_query(kind, fields, extra_definitions=()):
     return f"query Melodarr{kind.title()}({definitions}) {{ {selection} }}"
 
 
-def _entity(kind, identifier, fields, *, namespace, ttl, force_refresh=False,
+def _entity(kind, identifier, fields, *, namespace, ttl, force_refresh=False, cache_only=False,
             extra_definitions=(), extra_variables=None):
     variables = {"slug" if kind in {"anime", "artist", "series"} else "id": identifier}
     variables.update(extra_variables or {})
-    result = _graphql(
+    data = _graphql(
         _entity_query(kind, fields, extra_definitions), variables,
-        namespace=namespace, ttl=ttl, force_refresh=force_refresh,
-    )["entity"]
+        namespace=namespace, ttl=ttl, force_refresh=force_refresh, cache_only=cache_only,
+    )
+    if data is None and cache_only:
+        return None
+    result = data["entity"]
     if kind not in {"anime", "artist", "series"}:
         result = next(iter(result["data"]), None)
     return result
 
 
 def _collect(entity, kind, identifier, field, fields, *, namespace, ttl,
-             connection=False, force_refresh=False):
+             connection=False, force_refresh=False, cache_only=False):
     """Complete cursor connections and page-based lists without truncating them."""
     page = entity[field]
     items = []
@@ -141,11 +146,12 @@ def _collect(entity, kind, identifier, field, fields, *, namespace, ttl,
         seen_pages.add(marker)
         items.extend(batch)
         if connection:
-            if not page["pageInfo"]["hasNextPage"]:
+            has_next = page["pageInfo"]["hasNextPage"]
+            if has_next is False:
                 return items
             cursor = page["pageInfo"]["endCursor"]
-            if not cursor:
-                raise requests.RequestException("Missing AnimeThemes pagination cursor.")
+            if has_next is not True or not isinstance(cursor, str) or not cursor:
+                raise requests.RequestException("Invalid AnimeThemes pagination cursor.")
             selection = f"{field}(first: {PAGE_SIZE}, after: $after) {{ nodes {{ {fields} }} {_PAGE_INFO} }}"
             definitions, variables = ("$after: String!",), {"after": cursor}
         else:
@@ -158,7 +164,8 @@ def _collect(entity, kind, identifier, field, fields, *, namespace, ttl,
             definitions, variables = ("$page: Int!",), {"page": page_number}
         parent = _entity(
             kind, identifier, selection, namespace=namespace, ttl=ttl,
-            force_refresh=force_refresh, extra_definitions=definitions, extra_variables=variables,
+            force_refresh=force_refresh, cache_only=cache_only,
+            extra_definitions=definitions, extra_variables=variables,
         )
         if parent is None:
             raise requests.RequestException("AnimeThemes entity disappeared during pagination.")
@@ -249,6 +256,52 @@ def series_detail(slug, *, ttl):
             "animethemes": _collect(item, "anime", item["slug"], "animethemes", "id", **options),
         })
     return {"series": {**series, "anime": summaries}}
+
+
+def _read_resolver_titles(kind, slug, entity_id, *, cache_only):
+    """Read complete detail pages from cache, or the equivalent compact live query."""
+    if cache_only:
+        namespace = "animethemes-series" if kind == "series" else "animethemes-detail"
+        fields = _SERIES_DETAIL_FIELDS if kind == "series" else _DETAIL_FIELDS
+        member_fields = _SERIES_ANIME_FIELDS
+    else:
+        namespace = "animethemes-resolver-titles"
+        member_fields = "title { romaji english }"
+        fields = (
+            f"id anime(first: {PAGE_SIZE}) {{ nodes {{ {member_fields} }} {_PAGE_INFO} }}"
+            if kind == "series" else f"id {member_fields}"
+        )
+    # The caller caches the completed lookup by ID, not individual live pages.
+    options = {"namespace": namespace, "ttl": 0, "cache_only": cache_only}
+    entity = _entity(kind, slug, fields, **options)
+    # A missing or recycled slug must not supply a name for the wrong ID.
+    if entity is None or (entity_id is not None and str(entity["id"]) != str(entity_id)):
+        return None
+    nodes = (
+        _collect(entity, kind, slug, "anime", member_fields, connection=True, **options)
+        if kind == "series" else [entity]
+    )
+    titles = [node["title"] for node in nodes]
+    for title in titles:
+        if title is not None and (
+            not isinstance(title, dict)
+            or any(key not in title or (title[key] is not None and not isinstance(title[key], str))
+                   for key in ("romaji", "english"))
+        ):
+            raise requests.RequestException("Invalid AnimeThemes title.")
+    return titles
+
+
+def resolver_titles(kind, slug, entity_id):
+    """Prefer fresh full-detail responses already cached by normal browsing."""
+    try:
+        cached = _read_resolver_titles(kind, slug, entity_id, cache_only=True)
+    except (KeyError, TypeError, ValueError, requests.RequestException):
+        # A malformed/incomplete detail page is not evidence of a missing title.
+        cached = None
+    if cached is not None:
+        return cached
+    return _read_resolver_titles(kind, slug, entity_id, cache_only=False)
 
 
 def artist_detail(slug, *, ttl, force_refresh=False):
