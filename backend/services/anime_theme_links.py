@@ -154,7 +154,7 @@ def sync_anime_theme_mapping(anime, theme, mapping):
     affected_groups = set(release_group_ids)
     changed = False
     with db() as connection:
-        anime_artist_links.sync(connection, anime, theme, mapping, bool(release_group_ids))
+        queued = anime_artist_links.sync(connection, anime, theme, mapping, bool(release_group_ids))
         existing = connection.execute(
             "SELECT * FROM anime_theme_release_group_links "
             "WHERE anime_slug = ? AND theme_id = ?",
@@ -245,6 +245,8 @@ def sync_anime_theme_mapping(anime, theme, mapping):
                     (title, now, snapshot["anime_slug"], snapshot["theme_id"], group_id, title),
                 )
                 changed = changed or bool(updated.rowcount)
+    if queued:
+        anime_artist_links.enrichment_requested.set()
     # Attach current verified identities to the public mapping so initial,
     # progressive, and manual mapping responses all expose direct artist links.
     mapping["artistLinks"] = anime_artist_links.musicbrainz_links(

@@ -1,3 +1,4 @@
+import { animeProgressText, type AnimeProgress } from "../anime-progress";
 import { $, isPlainPrimaryClick, normalizeSearch, skeletonBlock } from "../ui";
 import { createServiceIconLink } from "./links";
 import type { DetailView } from "./details";
@@ -48,6 +49,8 @@ interface ArtistSummary {
 interface ArtistAnime {
   anime?: { year?: number | null; season?: string; performances?: AnimeAssociation[] }[];
   artistLinks?: { slug?: string }[];
+  matching?: boolean;
+  progress?: AnimeProgress;
 }
 
 export function createArtistPage(
@@ -56,7 +59,7 @@ export function createArtistPage(
   { createReleaseCard, createReleaseGroupCard }: Cards,
   { startDetailAvailability }: Availability,
   { createSimilarArtistCard }: Recommendations,
-  { createReleaseAnimeThemes }: AnimePages,
+  { createAnimeThemeRow }: AnimePages,
 ) {
   const { captureDetailActionContext, isCurrentDetailAction } = view;
   let artistReleaseSort: "newest" | "deezer" = "newest";
@@ -637,29 +640,80 @@ export function createArtistPage(
     const animeSummary = document.createElement("summary");
     animeSummary.textContent = "Anime";
     const animeBody = document.createElement("div");
-    animeSection.append(animeSummary, animeBody);
+    const animeStatus = document.createElement("div");
+    animeStatus.className = "field-help";
+    animeStatus.setAttribute("role", "status");
+    animeSection.append(animeSummary, animeStatus, animeBody);
     const animeLink = document.createElement("a");
     animeLink.href = "#artist-anime";
     animeLink.textContent = "Anime";
     // Keep anime below Singles, even when that release section is empty.
     releaseContent.insertBefore(animeSection, sections[3].element);
     index.insertBefore(animeLink, sections[3].link);
-    let animeLoaded = false;
+    let performanceSignature = "";
     let animeLoading = false;
+    let animeMatching = false;
+    let animeRetryAt = 0;
+    let animePolls = 0;
+    let animeTimer: ReturnType<typeof setTimeout> | undefined;
     const animeSignal = view.signal;
+    const animeAction = captureDetailActionContext();
+    const currentArtist = () => animeSection.isConnected && isCurrentDetailAction(animeAction);
+    const animeFilter = document.createElement("label");
+    animeFilter.className = "artist-anime-sort";
+    animeFilter.textContent = "Sort themes";
+    const animeSort = document.createElement("select");
+    [
+      ["newest", "Newest anime first"], ["oldest", "Oldest anime first"],
+      ["anime", "Anime title (A–Z)"], ["song", "Song title (A–Z)"],
+      ["type", "Openings, then endings"],
+    ].forEach(([value, text]) => animeSort.append(new Option(text, value)));
+    animeFilter.append(animeSort);
+    const rows = document.createElement("div");
+    rows.className = "release-anime-theme-list";
+    let themeRows = new Map<string, HTMLElement>();
+
+    function scheduleAnimeUpdate() {
+      clearTimeout(animeTimer);
+      if ((!animeMatching && !animeRetryAt) || !animeSection.open || animeSignal.aborted || document.hidden) return;
+      // Slow down on long queues and leave failed jobs alone until their retry.
+      const delay = animeMatching ? (animePolls < 60 ? 5_000 : 15_000) : Math.max(5_000, animeRetryAt - Date.now());
+      animeTimer = setTimeout(() => {
+        if (!currentArtist() || !animeSection.open) return;
+        animePolls++;
+        void loadArtistAnime();
+      }, delay);
+    }
+    document.addEventListener("visibilitychange", scheduleAnimeUpdate, { signal: animeSignal });
+    animeSignal.addEventListener("abort", () => clearTimeout(animeTimer), { once: true });
+    animeSection.addEventListener("toggle", () => {
+      animePolls = 0;
+      scheduleAnimeUpdate();
+    });
+
     async function loadArtistAnime() {
-      if (animeLoaded || animeLoading) return;
+      if (animeLoading) return;
       animeLoading = true;
-      animeBody.textContent = "Loading anime appearances…";
+      if (!performanceSignature) animeStatus.textContent = "Loading anime appearances…";
       try {
         const payload = await getJson<ArtistAnime>(
-          `/api/music/artist/${encodeURIComponent(data.id)}/anime`, 60_000, animeSignal,
+          `/api/music/artist/${encodeURIComponent(data.id)}/anime${animeSection.open ? "?watch=1" : ""}`, 60_000, animeSignal,
         );
-        if (!animeSection.isConnected || animeSignal.aborted) return;
+        if (!currentArtist()) return;
+        animeMatching = Boolean(payload.matching);
+        const progress = payload.progress;
+        animeRetryAt = (progress?.retryAt || 0) * 1000;
+        let status = progress ? animeProgressText(progress) : animeMatching ? "Matching themes…" : "";
+        if (animeRetryAt) status += " · Next retry " + new Date(animeRetryAt).toLocaleString();
+        if (animeStatus.textContent !== status) animeStatus.textContent = status;
+        scheduleAnimeUpdate();
         const items = payload.anime || [];
         const performances = items.flatMap((anime) => (anime.performances || []).map(
           (performance) => ({ ...performance, year: anime.year, season: anime.season }),
         ));
+        // An unchanged poll must not restart availability checks or reset an active request.
+        const signature = JSON.stringify(performances);
+        if (signature === performanceSignature) return;
         const knownGroups = new Map(artistReleaseGroups(data).map(group => [String(group.id), group]));
         performances.forEach(performance => {
           performance.releaseGroups = (performance.releaseGroups || []).map((group: ReleaseGroup) => {
@@ -674,7 +728,6 @@ export function createArtistPage(
         applyArtistReleaseGroupAvailability(data, {});
         if (incompleteArtistReleaseGroups(data).length) startDetailAvailability({ kind: "artist", data });
         animeSummary.textContent = `Anime (${performances.length})`;
-        animeBody.replaceChildren();
         const icons = document.querySelector("#detail-results .artist-meta .external-icons");
         if (icons && items.length) {
           icons.querySelectorAll(".external-link-animethemes").forEach((link) => link.remove());
@@ -693,17 +746,8 @@ export function createArtistPage(
         if (!performances.length) {
           animeBody.textContent = "No linked anime appearances yet. Match an anime theme to this artist's release to connect their appearances.";
         } else {
-          const filter = document.createElement("label");
-          filter.className = "artist-anime-sort";
-          filter.textContent = "Sort themes";
-          const sort = document.createElement("select");
-          [
-            ["newest", "Newest anime first"], ["oldest", "Oldest anime first"],
-            ["anime", "Anime title (A–Z)"], ["song", "Song title (A–Z)"],
-            ["type", "Openings, then endings"],
-          ].forEach(([value, text]) => sort.append(new Option(text, value)));
-          filter.append(sort);
-          const rows = document.createElement("div");
+          const sort = animeSort;
+          if (!rows.isConnected) animeBody.replaceChildren(animeFilter, rows);
           const compareText = (a: unknown, b: unknown) => String(a || "").localeCompare(
             String(b || ""), undefined, { numeric: true, sensitivity: "base" },
           );
@@ -731,22 +775,37 @@ export function createArtistPage(
                 || compareText(a.songTitle, b.songTitle)
                 || compareText(a.themeId, b.themeId);
             });
-            const rendered = createReleaseAnimeThemes(ordered, true, data);
-            rows.replaceChildren(rendered.querySelector(".release-anime-theme-list")!);
+            // Keep focused controls and release selections when another song matches.
+            const nextRows = new Map<string, HTMLElement>();
+            for (const item of ordered) {
+              const key = JSON.stringify({ ...item, releaseGroups: item.releaseGroups?.map(
+                group => [group.id, group.title, group.preferred],
+              ) });
+              const row = themeRows.get(key) || createAnimeThemeRow(item, true);
+              if (!row) continue;
+              nextRows.set(key, row);
+            }
+            for (const [key, row] of themeRows) if (!nextRows.has(key)) row.remove();
+            let index = 0;
+            for (const row of nextRows.values()) {
+              if (rows.children[index] !== row) rows.insertBefore(row, rows.children[index] || null);
+              index++;
+            }
+            themeRows = nextRows;
           }
-          sort.addEventListener("change", renderPerformances);
-          animeBody.append(filter, rows);
+          sort.onchange = renderPerformances;
           renderPerformances();
         }
-        animeLoaded = true;
+        performanceSignature = signature;
       } catch (error) {
-        if (!animeSection.isConnected || animeSignal.aborted) return;
-        animeBody.textContent = "Anime appearances could not be loaded. ";
+        if (!currentArtist()) return;
+        clearTimeout(animeTimer);
+        animeStatus.textContent = performanceSignature ? "Could not refresh matches. " : "Anime appearances could not be loaded. ";
         const retry = document.createElement("button");
         retry.type = "button";
         retry.textContent = "Retry";
         retry.addEventListener("click", () => void loadArtistAnime());
-        animeBody.append(retry);
+        animeStatus.append(retry);
       } finally {
         animeLoading = false;
       }

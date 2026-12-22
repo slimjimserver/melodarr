@@ -5,6 +5,7 @@ import time
 
 from . import health
 from .config import ARTWORK_CACHE_LIMIT_BYTES, DATABASE
+from .services import anime_artist_queue
 from .services.charts import CHART_COUNTRIES
 from .storage import db, get_service
 from .workers import (
@@ -52,7 +53,7 @@ def _queue_state(worker):
         return {key: worker.job_state[key] for key in ("running", "queued")}
 
 
-def _automatic_jobs(delivery_status):
+def _automatic_jobs(delivery_status, anime_status):
     return [
         {"id": "lidarr-downloads", "name": "Lidarr download queue", **lidarr_downloads.status()},
         {"id": "notifications", "name": "Notification delivery", **delivery_status},
@@ -61,9 +62,9 @@ def _automatic_jobs(delivery_status):
         {"id": "artist-summary", "name": "Artist summaries", "queued": artist_summary.jobs.qsize()},
         {"id": "similar-artists", "name": "Similar artist matching", **_queue_state(similar_artists)},
         {"id": "anime-metadata", "name": "Anime recording matching", **_queue_state(anime_metadata)},
-        {"id": "anime-artists", "name": "Anime artist enrichment"},
         *({"id": f"chart-{country}", "name": f"Album charts · {name}"}
           for country, name in CHART_COUNTRIES.items()),
+        {"id": "anime-artists", "name": "Anime theme matching", **anime_status},
     ]
 
 
@@ -71,6 +72,7 @@ def health_summary(jobs, artwork):
     """Add safe outcomes to the existing runnable jobs and list automatic jobs."""
     with db() as connection:
         deliveries, delivery_status = _deliveries(connection)
+        anime_status = anime_artist_queue.status(connection)
         follow_retry = connection.execute("""
             SELECT MIN(MAX(next_check_at, lease_until))
             FROM followed_artists_catalog WHERE failures>0
@@ -78,7 +80,7 @@ def health_summary(jobs, artwork):
         lidarr_retry = connection.execute("""
             SELECT MIN(next_attempt_at) FROM pending_lidarr_searches WHERE last_error IS NOT NULL
         """).fetchone()[0]
-    automatic = _automatic_jobs(delivery_status)
+    automatic = _automatic_jobs(delivery_status, anime_status)
     outcomes, providers = health.snapshot()
     for job in [*jobs, *automatic]:
         identity = job["id"]

@@ -5,7 +5,7 @@ import type { DetailActions, DetailKind, DetailView } from "./details";
 import type { DiscoveryClient, DiscoverySession } from "./client";
 import type { Cards } from "./cards";
 import { animeCandidatePlexLink, requestStatusLabel, updateAnimeCandidateAction } from "./availability";
-import type { ArtistDetail, ReleaseGroup, ReleaseGroupDetail } from "./catalog";
+import type { ReleaseGroup, ReleaseGroupDetail } from "./catalog";
 import type {
   AnimeAssociation,
   AnimeDetail,
@@ -1121,7 +1121,56 @@ export function createAnimePages(
     return card;
   }
 
-  function createReleaseAnimeThemes(associations: AnimeAssociation[], songFirst = false, artistData?: ArtistDetail) {
+  function createAnimeThemeRow(association: AnimeAssociation, songFirst: boolean) {
+    const path = animeAssociationPath(association);
+    if (!path) return;
+    const link = document.createElement("a");
+    link.className = "release-anime-theme-link";
+    link.href = path;
+    const copy = document.createElement("span");
+    const anime = document.createElement("strong");
+    anime.textContent = String(songFirst ? association.songTitle || "Untitled song" : association.animeName || "Anime");
+    const theme = document.createElement("span");
+    theme.textContent = [animeAssociationLabel(association), songFirst ? association.animeName : association.songTitle]
+      .filter(Boolean)
+      .join(" · ");
+    copy.append(anime, theme);
+    if (songFirst) {
+      const season = String(association.season || "").trim();
+      const premiere = [
+        season ? season.charAt(0).toUpperCase() + season.slice(1).toLowerCase() : "",
+        association.year,
+      ].filter(Boolean).join(" ");
+      if (premiere) {
+        const date = document.createElement("span");
+        date.className = "anime-premiere";
+        date.textContent = premiere;
+        copy.insertBefore(date, theme);
+      }
+    }
+    const arrow = document.createElement("span");
+    arrow.className = "release-anime-theme-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.textContent = "→";
+    link.append(copy, arrow);
+    const slug = String(association.animeSlug || "");
+    if (slug) {
+      link.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        showDetail("anime", slug, true, false);
+        window.history.pushState(
+          detailNavigationState("anime", slug),
+          "",
+          path,
+        );
+      });
+    }
+    return songFirst && association.releaseGroups?.length
+      ? createArtistAnimeActionCard(association, link) : link;
+  }
+
+  function createReleaseAnimeThemes(associations: AnimeAssociation[]) {
     const section = document.createElement("section");
     section.className = "release-anime-themes";
     const heading = document.createElement("h2");
@@ -1129,55 +1178,8 @@ export function createAnimePages(
     const list = document.createElement("div");
     list.className = "release-anime-theme-list";
     associations.forEach((association) => {
-      const path = animeAssociationPath(association);
-      if (!path) return;
-      const link = document.createElement("a");
-      link.className = "release-anime-theme-link";
-      link.href = path;
-      const copy = document.createElement("span");
-      const anime = document.createElement("strong");
-      anime.textContent = String(songFirst ? association.songTitle || "Untitled song" : association.animeName || "Anime");
-      const theme = document.createElement("span");
-      theme.textContent = [animeAssociationLabel(association), songFirst ? association.animeName : association.songTitle]
-        .filter(Boolean)
-        .join(" · ");
-      copy.append(anime, theme);
-      if (songFirst) {
-        const season = String(association.season || "").trim();
-        const premiere = [
-          season ? season.charAt(0).toUpperCase() + season.slice(1).toLowerCase() : "",
-          association.year,
-        ].filter(Boolean).join(" ");
-        if (premiere) {
-          const date = document.createElement("span");
-          date.className = "anime-premiere";
-          date.textContent = premiere;
-          copy.insertBefore(date, theme);
-        }
-      }
-      const arrow = document.createElement("span");
-      arrow.className = "release-anime-theme-arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      arrow.textContent = "→";
-      link.append(copy, arrow);
-      const slug = String(association.animeSlug || "");
-      if (slug) {
-        link.addEventListener("click", (event) => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          showDetail("anime", slug, true, false);
-          window.history.pushState(
-            detailNavigationState("anime", slug),
-            "",
-            path,
-          );
-        });
-      }
-      if (artistData && (association.releaseGroups || []).length) {
-        list.append(createArtistAnimeActionCard(association, link));
-      } else {
-        list.append(link);
-      }
+      const row = createAnimeThemeRow(association, false);
+      if (row) list.append(row);
     });
     section.append(heading, list);
     return section;
@@ -1353,6 +1355,7 @@ export function createAnimePages(
   }
 
   return {
+    createAnimeThemeRow,
     createReleaseAnimeThemes,
     renderAnimeDetail,
     renderAnimeSeriesDetail,

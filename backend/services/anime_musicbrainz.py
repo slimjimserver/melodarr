@@ -42,6 +42,10 @@ _PRIMARY_TYPE_RANK = {
 }
 _LOW_PRIORITY_SECONDARY_TYPES = {"compilation", "live", "djmix"}
 _UNKNOWN_ARTIST_NAMES = {"unknown", "unknownartist"}
+_ARTIST_RETRY_REASONS = {
+    "artist-not-found", "no-exact-recording", "no-requestable-release",
+    "multiple-exact-recordings", "multiple-exact-release-groups",
+}
 _VERSION_MARKERS = (
     "live",
     "cover",
@@ -540,18 +544,29 @@ def confirm_unique_single(theme, mapping):
         # Keep the original recording evidence and alternatives for inspection.
         with db() as connection:
             connection.execute(
-                "INSERT OR IGNORE INTO anime_automatic_matches VALUES (?, ?, NULL, ?)",
+                "INSERT INTO anime_automatic_matches VALUES (?, ?, NULL, ?) "
+                "ON CONFLICT(mapping_key) DO UPDATE SET payload=excluded.payload, "
+                "retry_at=NULL, updated_at=excluded.updated_at "
+                "WHERE anime_automatic_matches.retry_at IS NOT NULL",
                 (theme_mapping_key(theme), json.dumps(mapping), time.time()),
             )
     return _mapping_from_registry(theme, document)
 
 
-def stored_mapping(theme):
+def stored_mapping(theme, *, verified_artists=None):
     """Read permanent local state before the expiring automated cache."""
     manual = registered_mapping(theme)
     if manual:
         return manual
     mapping = saved_automatic_mapping(theme) or cached_mapping(theme)
+    # An exact artist ID unlocks recording-catalog matching that a name-only
+    # search could not try. Keep provider and partial-catalog cooldowns intact.
+    if (
+        mapping and verified_artists
+        and mapping.get("reason") in _ARTIST_RETRY_REASONS
+        and set(verified_artists.values()).difference(mapping.get("verifiedArtistIds") or [])
+    ):
+        return None
     return confirm_unique_single(theme, mapping)
 
 
@@ -1039,7 +1054,20 @@ def _artist_recording_matches(title, source_artists, source_candidates, artist_i
     return list(matches.values()), True
 
 
-def _resolve_theme_live(theme, verified_artists=None):
+def verified_artist_credits(theme):
+    """Use the same saved identities for page and artist background matching."""
+    from . import anime_artist_links
+
+    artists = _song(theme).get("artists") or []
+    identities = anime_artist_links.musicbrainz_links(artists)
+    return {
+        artist["name"]: identities[str(artist["id"])]
+        for artist in artists if isinstance(artist, dict) and artist.get("name")
+        and str(artist.get("id")) in identities
+    }
+
+
+def _resolve_theme_live(theme, *, verified_artists):
     """Resolve one normalized AnimeThemes theme without reading local state."""
     title = str(_song(theme).get("title") or "").strip()
     source_artists = _artist_names(theme)
@@ -1051,14 +1079,6 @@ def _resolve_theme_live(theme, verified_artists=None):
             return _title_only_candidates(theme, title)
         if len(source_artists) > MAX_SOURCE_ARTISTS:
             return _result(theme, "unmatched", "too-many-artists")
-        if verified_artists is None:
-            # Page-triggered matching uses the same saved identities as the worker.
-            from . import anime_artist_links
-            artists = _song(theme).get("artists") or []
-            identities = anime_artist_links.musicbrainz_links(artists)
-            verified_artists = {artist.get("name"): identities[str(artist["id"])]
-                                for artist in artists if str(artist.get("id")) in identities}
-        verified_artists = verified_artists or {}
         source_candidates = [
             [{"id": verified_artists[name], "name": name, "score": 100,
               "names": {normalize_text(name)}, "verified": True}]
@@ -1218,6 +1238,12 @@ def _resolve_theme_live(theme, verified_artists=None):
 
 def resolve_theme(theme, *, verified_artists=None):
     """Resolve a theme using registry, cache, then live MusicBrainz lookup."""
-    existing = stored_mapping(theme)
-    return existing if existing is not None else confirm_unique_single(
-        theme, _resolve_theme_live(theme, verified_artists=verified_artists))
+    existing = stored_mapping(theme, verified_artists=verified_artists)
+    if existing is not None:
+        return existing
+    if verified_artists is None:
+        verified_artists = verified_artist_credits(theme)
+    result = _resolve_theme_live(theme, verified_artists=verified_artists)
+    if verified_artists and result.get("reason") in _ARTIST_RETRY_REASONS:
+        result["verifiedArtistIds"] = sorted(set(verified_artists.values()))
+    return confirm_unique_single(theme, result)

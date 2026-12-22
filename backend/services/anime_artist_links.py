@@ -1,15 +1,33 @@
 """Artist identity evidence learned from resolved anime song mappings."""
 
 import json
+import time
 import unicodedata
+from threading import Event
 from uuid import UUID
 
 import requests
 
 from ..storage import db
-from . import animethemes, musicbrainz
+from . import anime_artist_queue, animethemes, musicbrainz
 
 _VARIOUS_ARTISTS = "89ad4ac3-39f7-470e-963a-56509c546377"
+enrichment_requested = Event()
+
+
+def queue_verified_artists(connection, artist_id=None):
+    """Queue first-time matches without restarting a known artist's refresh or lease."""
+    result = connection.execute("""
+        INSERT INTO anime_artist_refresh_jobs (artist_id, artist_mbid, slug)
+        SELECT animethemes_artist_id, MIN(artist_mbid), MIN(artist_slug)
+        FROM anime_artist_links
+        WHERE verified=1 AND (? IS NULL OR animethemes_artist_id=?)
+        GROUP BY animethemes_artist_id HAVING COUNT(DISTINCT artist_mbid)=1
+        ON CONFLICT(artist_id) DO UPDATE SET artist_mbid=excluded.artist_mbid,
+            slug=excluded.slug, snapshot=NULL, due_at=0, failures=0
+        WHERE artist_mbid!=excluded.artist_mbid OR slug!=excluded.slug
+    """, (artist_id, artist_id))
+    return bool(result.rowcount)
 
 
 def _name(value):
@@ -71,6 +89,7 @@ def sync(connection, anime, theme, mapping, resolved):
 
     Never zip artist IDs: resolver IDs are sorted, not in credit order.
     Multiple-credit evidence is verified on the artist lookup instead.
+    Return whether a new artist job needs waking after commit.
     """
     mbids = set()
     for value in mapping.get("artistIds") or [] if resolved else []:
@@ -114,9 +133,10 @@ def sync(connection, anime, theme, mapping, resolved):
             (*source, mbid, artist_id, artist["slug"], artist.get("name") or "",
              artist.get("as") or "", int(len(mbids) == 1 and len(artists) == 1)),
         )
+    return len(wanted) == 1 and queue_verified_artists(connection, next(iter(artists)))
 
 
-def appearances(mbid):
+def appearances(mbid, *, watch=False):
     """Verify collaboration credits, persist identities, and expand performances."""
     mbid = str(UUID(mbid))
     _backfill(mbid)
@@ -142,12 +162,16 @@ def appearances(mbid):
         }
         # A homonymous source credit is ambiguous even within a collaboration.
         if len(matching_ids) == 1:
+            artist_id = next(iter(matching_ids))
             with db() as connection:
                 connection.execute(
                     "UPDATE anime_artist_links SET verified = 1 "
                     "WHERE artist_mbid = ? AND animethemes_artist_id = ?",
-                    (mbid, next(iter(matching_ids))),
+                    (mbid, artist_id),
                 )
+                queued = queue_verified_artists(connection, artist_id)
+            if queued:
+                enrichment_requested.set()
     with db() as connection:
         links = connection.execute(
             "SELECT DISTINCT animethemes_artist_id, artist_slug FROM anime_artist_links "
@@ -158,10 +182,12 @@ def appearances(mbid):
         ).fetchall()
     anime = {}
     artist_links = []
+    refreshes, themes = {}, {}
+    now = time.time()
     for link in links:
         with db() as connection:
             snapshot = connection.execute(
-                "SELECT snapshot FROM anime_artist_refresh_jobs WHERE artist_id=? "
+                "SELECT snapshot, due_at, lease_until, failures FROM anime_artist_refresh_jobs WHERE artist_id=? "
                 "AND artist_mbid=?",
                 (link["animethemes_artist_id"], mbid),
             ).fetchone()
@@ -169,13 +195,34 @@ def appearances(mbid):
                   else animethemes.artist_detail(link["artist_slug"]))
         if detail is None or detail["id"] != link["animethemes_artist_id"]:
             continue
+        if not snapshot or snapshot["due_at"] <= now or snapshot["failures"]:
+            refreshes[detail["id"]] = snapshot or {"due_at": 0, "lease_until": 0}
         artist_links.append({"id": detail["id"], "slug": detail["slug"], "name": detail["name"]})
         for item in detail["anime"]:
             current = anime.setdefault(item["slug"], {**item, "performances": []})
             seen = {performance["themeId"] for performance in current["performances"]}
             current["performances"].extend(p for p in item["performances"] if p["themeId"] not in seen)
+    # Check before the route reads release targets. A finishing job can then
+    # cause at most one extra poll, never a final response with stale targets.
+    if anime:
+        with db() as connection:
+            for slug, item in anime.items():
+                for performance in item["performances"]:
+                    job = connection.execute(
+                        "SELECT rowid AS job_id, due_at, lease_until FROM anime_performance_jobs "
+                        "WHERE anime_slug=? AND theme_id=? AND song_id=? AND (due_at<=? OR failures>0)",
+                        (slug, performance["themeId"], performance.get("songId"), now),
+                    ).fetchone()
+                    if job:
+                        themes[job["job_id"]] = job
+    progress = anime_artist_queue.progress(refreshes, themes, now)
+    matching = progress and progress["state"] != "retrying"
+    if watch and matching and anime_artist_queue.watch(mbid, refreshes, themes):
+        enrichment_requested.set()
     return {
         "artistLinks": artist_links,
+        **({"matching": True} if matching else {}),
+        **({"progress": progress} if progress else {}),
         "anime": sorted(anime.values(), key=lambda item: (-(item.get("year") or 0), item["name"])),
     }
 

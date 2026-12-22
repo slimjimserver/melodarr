@@ -44,10 +44,11 @@
   .maintenance-table .job-status { white-space: normal; }
 
   #jobs-table td:nth-child(1)::before { content: "Job name"; }
-  #jobs-table td:nth-child(2)::before { content: "Type"; }
-  #jobs-table td:nth-child(3)::before { content: "Schedule"; }
+  #health-workers td:nth-child(1)::before { content: "Worker"; }
+  :is(#jobs-table, #health-workers) td:nth-child(2)::before { content: "Status"; }
+  :is(#jobs-table, #health-workers) td:nth-child(3)::before { content: "Last success"; }
   #jobs-table td:nth-child(4) { grid-column: 1 / -1; }
-  #jobs-table td:nth-child(4)::before { content: "Status"; }
+  :is(#jobs-table, #health-workers) td:nth-child(4)::before { content: "Next check"; }
   #jobs-table td:nth-child(5)::before { content: "Action"; }
 
   #cache-table td:nth-child(1)::before { content: "Cache name"; }

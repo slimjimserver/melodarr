@@ -57,6 +57,8 @@ For email or Web Push alerts, enable **New releases from followed artists** unde
 
 Administrators can open **Settings → Jobs & Cache** to check Plex and Lidarr scans, worker successes and retries, provider response times, recent notification deliveries and storage use. The page reads local data. Restarting Melodarr clears the live timing samples and in-memory worker outcomes. Saved delivery history and queued retries remain available.
 
+Expand **Automatic workers** and choose **View queue** under **Anime theme matching** to see which artists are waiting, how many themes remain and when failed checks will retry. The queue updates every 10 seconds. Opening **Anime** on an artist’s page gives that artist’s pending checks priority. You can leave the page while matching continues.
+
 ## Rooms
 
 A Room lets friends add songs to the queue playing on your Plex server. With a linked Plex account, start music in a compatible player with another song queued in **Up Next**. Open **Rooms**, choose **Start Room**, and share the invite link or QR code. Guests can join and request tracks with an optional display name.

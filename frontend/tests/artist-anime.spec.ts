@@ -55,6 +55,77 @@ test("Anime errors can be retried and empty results are explicit", async ({ page
   await expect(page.getByText(/No linked anime appearances yet/)).toBeVisible();
 });
 
+test("new artist matches appear without opening anime or losing the selected release", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  const unexpected: string[] = [];
+  const watches: (string | null)[] = [];
+  page.on("request", request => {
+    if (/\/api\/(anime\/|request\/)/.test(request.url())) unexpected.push(request.url());
+  });
+  await page.route("**/api/music/artist/fixture-artist/anime*", route => {
+    watches.push(new URL(route.request().url()).searchParams.get("watch"));
+    reads++;
+    const progress = reads === 1 ? { state: "queued", pendingThemes: 2 }
+      : reads === 2 ? { state: "matching", pendingThemes: 1 } : undefined;
+    return route.fulfill({ json: { matching: reads < 3, progress, anime: [{
+      animeSlug: "kusuriya", year: 2023, performances: [{
+        animeSlug: "kusuriya", animeName: "Kusuriya no Hitorigoto", themeId: 12598,
+        songTitle: "Aikotoba", releaseGroups: [{ id: "single" }, { id: "album" }],
+      }],
+    }, {
+      animeSlug: "dandadan_2nd_season", year: 2025, performances: [{
+        animeSlug: "dandadan_2nd_season", animeName: "Dandadan 2nd Season", themeId: 13738,
+        songTitle: "Kakumei Douchuu", releaseGroups: reads < 2 ? [] : [{ id: "opening" }],
+      }],
+    }] } });
+  });
+  await openArtist(page);
+  const section = page.locator("#artist-anime");
+  await expect(section.locator("summary")).toHaveText("Anime (2)");
+  await page.clock.runFor(15_000);
+  expect(reads).toBe(1);
+  await section.locator("summary").click();
+  await section.getByLabel("Sort themes").selectOption("oldest");
+  await section.getByLabel("Release for Aikotoba").selectOption("album");
+  await expect(section.getByText("2 themes queued")).toBeVisible();
+  await page.clock.runFor(5_000);
+  const cards = section.locator(".artist-anime-action-card");
+  await expect(cards).toHaveCount(2);
+  await expect(section.getByText("Matching themes… 1 remaining")).toBeVisible();
+  await expect(cards.locator("strong")).toHaveText(["Aikotoba", "Kakumei Douchuu"]);
+  await expect(cards.last().getByRole("button", { name: "Request", exact: true })).toBeEnabled();
+  await expect(section.getByLabel("Release for Aikotoba")).toHaveValue("album");
+  await page.clock.runFor(5_000);
+  await expect(section.getByText("Matching themes…")).toHaveCount(0);
+  await page.clock.runFor(60_000);
+  expect(reads).toBe(3);
+  expect(watches).toEqual([null, "1", "1"]);
+  expect(unexpected).toEqual([]);
+});
+
+test("a failed artist check waits for its retry and stops polling when collapsed", async ({ page }) => {
+  const now = 1_800_000_000;
+  await page.clock.install({ time: new Date(now * 1000) });
+  let reads = 0;
+  await page.route("**/api/music/artist/fixture-artist/anime*", route => {
+    reads++;
+    const progress = reads === 1 ? { state: "retrying", pendingThemes: 0, retryAt: now + 90 }
+      : { state: "refreshing", pendingThemes: 0 };
+    return route.fulfill({ json: { anime, progress, matching: reads > 1 } });
+  });
+  await openArtist(page);
+  const section = page.locator("#artist-anime");
+  await section.locator("summary").click();
+  await expect(section.getByText(/Waiting to retry · Next retry/)).toBeVisible();
+  await page.clock.fastForward(60_000);
+  expect(reads).toBe(1);
+  await page.clock.fastForward(31_000);
+  await expect(section.getByText("Checking for themes…")).toBeVisible();
+  await section.locator("summary").click();
+  await page.clock.fastForward(60_000);
+  expect(reads).toBe(2);
+});
 
 test("theme sorting supports chronology, titles, and type on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });

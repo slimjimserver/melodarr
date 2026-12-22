@@ -1,3 +1,4 @@
+import { animeProgressText, type AnimeProgress } from "../anime-progress";
 import { $, setMessage, tableCell } from "../ui";
 import { openLidarrRetries } from "./lidarr-retries";
 import { api, currentUser } from "./session";
@@ -20,10 +21,11 @@ type Job = {
   nextExecutionAt?: number | null;
   retryAt?: number | null;
 };
+type AnimeQueueArtist = AnimeProgress & { mbid: string; name: string };
 type Service = "plex" | "lidarr";
 type Health = {
   observedAt: number;
-  workers: Job[];
+  workers: (Job & { artists?: AnimeQueueArtist[] })[];
   configured: Record<Service, boolean>;
   databaseBytes: number | null;
   artworkBytes: number;
@@ -38,7 +40,7 @@ type Health = {
   }[];
 };
 type Maintenance = {
-  jobs: Job[];
+  jobs: (Job & { artists?: number })[];
   health?: Health;
   metadataDatabaseBytes: number;
   caches: {
@@ -112,7 +114,7 @@ function syncSummary(service: Service, jobs: Job[], health: Health) {
 
 function renderHealth(data: Maintenance, health: Health) {
   serverOffset = health.observedAt * 1000 - Date.now();
-  const allJobs = data.jobs.concat(health.workers);
+  const allJobs: Job[] = [...data.jobs, ...health.workers];
   const failed = allJobs.filter(job => job.failed || job.retrying).length;
   $("#health-updated").textContent = "Updated " + timestamp(health.observedAt) + " · Refreshes every 10 seconds";
   $("#health-overview").replaceChildren(
@@ -124,7 +126,16 @@ function renderHealth(data: Maintenance, health: Health) {
   );
 
   const workers = $("#health-workers");
-  workers.replaceChildren(...health.workers.map(job => jobRow(job, health)));
+  let queueRendered = false;
+  workers.replaceChildren(...health.workers.map(worker => {
+    const row = jobRow(worker, health);
+    if (worker.id === "anime-artists" && Array.isArray(worker.artists)) {
+      renderAnimeQueue(row.cells[0], worker.artists);
+      queueRendered = true;
+    }
+    return row;
+  }));
+  if (!queueRendered) clearAnimeQueue();
 
   const duration = (ms: number | null) => ms === null ? "—" : ms.toLocaleString() + " ms";
   const providers = $("#health-providers");
@@ -161,6 +172,52 @@ function renderHealth(data: Maintenance, health: Health) {
   }
 }
 
+function renderAnimeQueue(name: HTMLTableCellElement, artists: AnimeQueueArtist[]) {
+  const count = artists.length;
+  const total = count ? " · " + count + (count === 1 ? " artist" : " artists") : "";
+  const panel = $<HTMLElement>("#anime-match-queue");
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "queue-toggle";
+  button.dataset.action = "anime-match-queue";
+  button.setAttribute("aria-controls", panel.id);
+  function showQueue(open: boolean) {
+    panel.hidden = !open;
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = (open ? "Hide queue" : "View queue") + total;
+  }
+  showQueue(!panel.hidden);
+  button.addEventListener("click", () => showQueue(Boolean(panel.hidden)));
+  name.append(button);
+
+  const list = $("#anime-match-queue ul");
+  list.replaceChildren(...artists.map(artist => {
+    const item = document.createElement("li");
+    const link = document.createElement("a");
+    link.href = "/artists/" + encodeURIComponent(artist.mbid);
+    link.dataset.action = "artist-" + artist.mbid;
+    link.textContent = artist.name;
+    const status = document.createElement("span");
+    status.className = "job-status";
+    if (artist.state === "matching" || artist.state === "refreshing") status.classList.add("running");
+    if (artist.state === "retrying") status.classList.add("health-warning");
+    status.textContent = animeProgressText(artist);
+    item.append(link, status);
+    if (artist.retryAt) {
+      const retry = document.createElement("span");
+      retry.dataset.retryAt = String(artist.retryAt);
+      retry.title = timestamp(artist.retryAt);
+      item.append(retry);
+    }
+    return item;
+  }));
+  if (!count) {
+    const empty = document.createElement("li");
+    empty.textContent = "No artists in the queue.";
+    list.append(empty);
+  }
+}
+
 function jobRow(job: Job, health?: Health) {
   const row = document.createElement("tr");
   const name = tableCell(row, job.name);
@@ -187,6 +244,8 @@ function jobRow(job: Job, health?: Health) {
     status.classList.add("running");
     const phase = job.phase && job.phase !== "idle" ? job.phase : "Running";
     status.textContent = phase + (job.total ? " · " + job.completed + "/" + job.total : "");
+  } else if (job.id === "anime-artists" && job.queued) {
+    status.textContent = job.queued + (job.queued === 1 ? " check queued" : " checks queued");
   } else if (job.failed || job.retrying) {
     status.classList.add("health-warning");
     status.textContent = job.retrying ? job.retrying + " retrying" : "Failed";
@@ -250,8 +309,8 @@ export async function refreshMaintenance() {
       action(row, "/api/settings/cache/" + encodeURIComponent(cache.id) + "/flush", cache.name);
       return row;
     }));
-    if (focused) document.querySelectorAll<HTMLButtonElement>("#settings-jobs button[data-action]").forEach(button => {
-      if (button.dataset.action === focused) button.focus({ preventScroll: true });
+    if (focused) document.querySelectorAll<HTMLElement>("#settings-jobs [data-action]").forEach(control => {
+      if (control.dataset.action === focused) control.focus({ preventScroll: true });
     });
     $("#metadata-cache-size").textContent = "Metadata DB · " + formatBytes(data.metadataDatabaseBytes);
     updateCountdowns();
@@ -280,6 +339,11 @@ export function startMaintenanceRefresh() {
   countdownTimer = window.setInterval(updateCountdowns, 1_000);
 }
 
+function clearAnimeQueue() {
+  $("#anime-match-queue").hidden = true;
+  $("#anime-match-queue ul").replaceChildren();
+}
+
 export function stopMaintenanceRefresh() {
   if (!session) return;
   session.abort();
@@ -288,6 +352,7 @@ export function stopMaintenanceRefresh() {
   refreshAfterLoad = false;
   window.clearInterval(refreshTimer);
   window.clearInterval(countdownTimer);
+  clearAnimeQueue();
   for (const id of ["health-overview", "jobs-table", "cache-table", "health-workers", "health-providers", "health-deliveries"]) {
     $("#" + id).replaceChildren();
   }

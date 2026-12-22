@@ -1378,7 +1378,7 @@ def artist_summary(mbid):
 @login_required
 def artist_anime(mbid):
     try:
-        payload = anime_artist_links.appearances(mbid)
+        payload = anime_artist_links.appearances(mbid, watch=request.args.get("watch") == "1")
         performances = [
             performance for anime in payload["anime"]
             for performance in anime.get("performances") or []
