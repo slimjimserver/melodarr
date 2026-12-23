@@ -94,6 +94,44 @@ test("mobile theme links open the right section and keep the recommended release
   await expect(cards).toHaveCount(3);
 });
 
+test("a recommended single can be requested without confirming a recording or mapping", async ({ page }) => {
+  await setup(page);
+  const single = { ...releases[0], title: "Dawn", type: "Single" };
+  const album = { ...releases[1], type: "Album" };
+  await page.route("**/api/anime/blue-sky", route => route.fulfill({ json: {
+    ...anime, themes: [
+      { ...opening, song: { ...opening.song, id: 144 }, mapping: {
+        state: "ambiguous", reason: "multiple-exact-recordings", matchMethod: "recording-search",
+        recommendedReleaseGroupId: single.id, releaseGroups: [single, album],
+        recordingCandidates: [{ releaseGroups: [album] }, { releaseGroups: [single] }],
+      } },
+      { ...ending, mapping: { state: "ambiguous", reason: "missing-artist", releaseGroups: [album] } },
+    ],
+  } }));
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "GET" && /\/api\/(anime|request)\//.test(request.url())) {
+      writes.push(new URL(request.url()).pathname);
+    }
+  });
+  await page.route("**/api/request/release-group", route => route.fulfill({ json: { pending: true, message: "Accepted" } }));
+  await page.goto("/anime/blue-sky");
+  const theme = page.locator("#theme-10");
+  const cards = theme.locator(".anime-release-candidate");
+  await expect(cards).toHaveCount(2);
+  await expect(cards.first()).toContainText("Single");
+  await expect(cards.first().locator(".anime-recommended")).toBeVisible();
+  await expect(theme.locator(".anime-recording-link")).toHaveCount(0);
+  await expect(page.locator("#theme-20 .anime-recommended")).toHaveCount(0);
+  const submitted = page.waitForRequest("**/api/request/release-group");
+  await cards.first().getByRole("button", { name: "Request", exact: true }).click();
+  expect((await submitted).postDataJSON()).toMatchObject({
+    mbid: single.id, animeSlug: anime.slug, themeId: "10", songId: "144",
+  });
+  await expect(cards.first().getByRole("button", { name: "Queued" })).toBeDisabled();
+  expect(writes).toEqual(["/api/request/release-group"]);
+});
+
 test("only management mode offers confirmation and uses the chosen release group", async ({ page }) => {
   await setup(page);
   await page.route("**/api/anime/blue-sky/themes/10/mapping", route => route.fulfill({ json: {

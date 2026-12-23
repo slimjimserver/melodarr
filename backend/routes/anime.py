@@ -380,7 +380,10 @@ def _automatic_confirmation_target(theme, requested_release_group=None):
                 "That release group is not part of the current automatic candidates."
             )
         group = candidate["group"]
-        recording_ids = sorted(candidate["recordingIds"])
+        # Confirming a release shared by several recordings selects the
+        # release only. None of those recordings was chosen individually.
+        if len(candidate["recordingIds"]) == 1:
+            recording_ids = list(candidate["recordingIds"])
         artist_ids = sorted(candidate["artistIds"])
         if not artist_ids:
             artist_ids = [

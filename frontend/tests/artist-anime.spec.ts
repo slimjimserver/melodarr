@@ -326,6 +326,23 @@ test("multiple matched releases require a selection when no preferred target exi
   await expect(page.locator("#artist-anime").getByRole("button", { name: "Search missing", exact: true })).toBeEnabled();
 });
 
+test("artist theme defaults to the preferred single even when its album is available", async ({ page }) => {
+  await page.route("**/api/music/artist/fixture-artist/anime", route => route.fulfill({ json: { anime: [{
+    performances: [{ ...anime[0].performances[0], songId: 101, releaseGroups: [
+      { id: "album", title: "Album", fullyAvailableInLidarr: true },
+      { id: "single", title: "Professionalism", preferred: true },
+    ] }],
+  }] } }));
+  await openArtist(page);
+  const section = page.locator("#artist-anime");
+  await section.locator("summary").click();
+  const select = section.getByLabel("Release for Professionalism");
+  await expect(select).toHaveValue("single");
+  await expect(section.getByRole("button", { name: "Request", exact: true })).toBeEnabled();
+  await select.selectOption("album");
+  await expect(section.getByRole("button", { name: "Available", exact: true })).toBeDisabled();
+});
+
 test("each resolved release can be confirmed in Manage mappings", async ({ page }) => {
   const groups = [
     { id: "first-single", title: "First Single", type: "Single" },
@@ -363,7 +380,7 @@ test("each resolved release can be confirmed in Manage mappings", async ({ page 
   await expect(page.locator(".anime-release-candidates").getByText("Second Single", { exact: true })).toBeVisible();
 });
 
-test("ambiguous release choices always recommend an available candidate without confirming it", async ({ page }) => {
+test("ambiguous release choices never substitute an arbitrary recommendation for a stale one", async ({ page }) => {
   await page.route("**/api/anime/switching-anime", route => route.fulfill({ json: {
     id: 1, slug: "switching-anime", name: "Switching Anime", themes: [{
       id: 10, type: "OP", sequence: 1, song: { id: 10, title: "Rising Hope", artists: [{ name: "LiSA" }] },
@@ -380,8 +397,8 @@ test("ambiguous release choices always recommend an available candidate without 
   await page.locator("#login-form").getByLabel("Password").fill("fixture-password");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.locator("#theme-10 .anime-mapping-status")).toHaveText("Choose a release");
-  await expect(page.locator("#theme-10 .anime-recommended")).toHaveCount(1);
-  await expect(page.locator("#theme-10 .anime-release-candidates > *").first()).toContainText("Recommended");
+  await expect(page.locator("#theme-10 .anime-recommended")).toHaveCount(0);
+  await expect(page.locator("#theme-10 .anime-release-candidates > *").first()).toContainText("Single");
   await page.getByRole("button", { name: "Manage mappings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Confirm this release", exact: true })).toHaveCount(3);
 });

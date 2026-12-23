@@ -224,6 +224,12 @@ class AnimeMusicBrainzResolverTests(unittest.TestCase):
             )
         )
 
+    def test_native_title_keeps_voiced_kana_and_rejects_generated_homophones(self):
+        self.assertFalse(anime_musicbrainz._matches_title({"title": "か"}, ("Ga", "が")))
+        self.assertTrue(anime_musicbrainz._matches_title({"title": "か\u3099"}, ("Ga", "が")))
+        self.assertFalse(anime_musicbrainz._matches_title({"title": "箸"}, ("Hashi", "橋")))
+        self.assertTrue(anime_musicbrainz._matches_title({"title": "箸"}, ("Hashi",)))
+
     @patch("backend.services.anime_musicbrainz.musicbrainz.search")
     def test_verified_shayou_seed_is_promoted_without_live_or_cache_use(self, search):
         document = registry_document(provenance="builtin-seed")
@@ -449,23 +455,126 @@ class AnimeMusicBrainzResolverTests(unittest.TestCase):
             "/release", "release-groups+artist-credits", recording="recording-1",
             limit=100, offset=0, priority="background")
 
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_short_release_page_still_finds_the_later_single(self, search):
+        search.return_value = {"recordings": [recording(releases=[])]}
+        self.musicbrainz_get.side_effect = [
+            {"release-count": 2, "releases": [release("album", "Album", primary_type="Album")]},
+            {"release-count": 2, "release-offset": 1, "releases": [release("single", "Single")]},
+        ]
+        result = anime_musicbrainz.resolve_theme(
+            theme(), verified_artists={"ASIAN KUNG-FU GENERATION": "artist-1"},
+        )
+        self.assertEqual(result["preferredReleaseGroupId"], "single")
+        self.assertEqual([call.kwargs["offset"] for call in self.musicbrainz_get.call_args_list], [0, 1])
+
     def test_tv_edits_are_not_automatically_selected_as_studio_recordings(self):
         for version in ("TV size", "TV edit", "TV version", "short version"):
             with self.subTest(version=version):
                 self.assertTrue(anime_musicbrainz._has_version_marker(recording(disambiguation=version)))
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_song_names_containing_version_words_are_still_matchable(self, search):
+        for title in ("ALIVE", "Live to Survive", "Discovered", "Live and Learn"):
+            with self.subTest(title=title):
+                search.side_effect = [
+                    {"artists": [artist_result()]},
+                    {"recordings": [recording(title=title)]},
+                ]
+                result = anime_musicbrainz.resolve_theme(theme(title=title))
+                self.assertEqual(result["recordingId"], "recording-1")
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_studio_recording_beats_video_dj_mix_and_alternate_versions(self, search):
+        variants = [
+            {"video": True}, {"disambiguation": "Music Video"},
+            {"disambiguation": "DJ-mixed: NON-STOP MIX"},
+            {"disambiguation": "ライブ音源"}, {"disambiguation": "TVサイズ"},
+            {"disambiguation": "ショートバージョン"}, {"disambiguation": "off vocal"},
+            {"title": "My World (カラオケ)"}, {"title": "My World - TV ver."},
+            {"title": "My World (Acoustic ver.)"}, {"title": "My World (Live at Budokan)"},
+        ]
+        search.side_effect = [
+            {"artists": [artist_result()]},
+            {"recordings": [
+                *[{**recording(str(i), title="My World", aliases=["My World"]), **v}
+                  for i, v in enumerate(variants)],
+                recording("studio", title="My World"),
+            ]},
+        ]
+        result = anime_musicbrainz.resolve_theme(theme(title="My World"))
+        self.assertEqual(result["recordingId"], "studio")
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_direct_native_song_and_artist_lookup_with_no_romanization(self, search):
+        source = theme(title="Unexpected Reading", artists=("Stage Name",))
+        source["song"]["nativeTitle"] = "銀世界"
+        source["song"]["artists"][0].update({"nativeName": "歌手", "alias": "Alias", "as": "Role"})
+        search.side_effect = [
+            {"artists": [artist_result(name="歌手")]},
+            {"recordings": [recording(title="銀世界", artist_name="歌手")]},
+        ]
+        result = anime_musicbrainz.resolve_theme(source)
+        self.assertEqual(result["recordingId"], "recording-1")
+        self.assertEqual(result["titleMatchMethod"], "native-title")
+        artist_query, recording_query = [call.args[0] for call in search.call_args_list]
+        self.assertIn('artist:"歌手"', artist_query)
+        self.assertIn('alias:"Alias"', artist_query)
+        self.assertIn('alias:"Role"', artist_query)
+        self.assertIn('recording:"銀世界"', recording_query)
+        self.assertIn('recording:"Unexpected Reading"', recording_query)
+        self.assertIn('AND arid:artist-1', recording_query)
+        self.musicbrainz_get.assert_not_called()
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_character_credit_alone_cannot_establish_the_artist(self, search):
+        source = theme(artists=("Singer",))
+        source["song"]["artists"][0]["as"] = "Character"
+        search.return_value = {"artists": [artist_result(name="Character")]}
+        self.assertEqual(anime_musicbrainz.resolve_theme(source)["reason"], "artist-not-found")
+        self.assertEqual(search.call_count, 1)
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_native_title_can_identify_an_artists_single_without_a_recording(self, search):
+        source = theme(title="Unusual Reading", artists=("Yorushika",))
+        source["song"]["nativeTitle"] = "銀世界"
+        search.side_effect = [
+            {"artists": [artist_result("Yorushika")]}, {"recordings": []},
+        ]
+        self.musicbrainz_get.return_value = {"release-groups": [
+            release_group(title="銀世界", artist_id="artist-1"),
+        ]}
+        result = anime_musicbrainz.resolve_theme(source)
+        self.assertEqual(result["matchMethod"], "artist-discography-title")
+        self.assertEqual(result["releaseGroups"][0]["title"], "銀世界")
+        self.assertEqual(result["recordingId"], "")
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_missing_artist_native_title_is_candidate_only_and_excludes_videos(self, search):
+        source = theme(title="Unusual Reading", artists=())
+        source["song"]["nativeTitle"] = "銀世界"
+        search.return_value = {"recordings": [
+            recording("audio", title="銀世界"), {**recording("video", title="銀世界"), "video": True},
+        ]}
+        result = anime_musicbrainz.resolve_theme(source)
+        self.assertEqual(result["state"], "ambiguous")
+        self.assertFalse(result.get("recommendedReleaseGroupId"))
+        self.assertEqual([c["recordingId"] for c in result["recordingCandidates"]], ["audio"])
+        self.assertIn('recording:"銀世界"', search.call_args.args[0])
 
     def test_verified_identity_rejects_same_name_with_different_mbid(self):
         self.assertFalse(anime_musicbrainz._credits_match(
             ["ALI"], [[{"id": "correct", "verified": True}]],
             recording(artist_name="ALI", artist_id="wrong")))
 
-    def test_release_groups_prioritize_singles_and_lower_special_editions(self):
+    def test_release_groups_prioritize_all_singles_and_sort_within_type(self):
         groups = anime_musicbrainz._release_groups(
             recording(
                 releases=[
                     release("group-album", "Album", primary_type="Album"),
                     release("group-ep", "EP", primary_type="EP"),
                     release("group-single", "Single"),
+                    release("group-unknown", "Unknown status", status=""),
                     release(
                         "group-compilation",
                         "Compilation single",
@@ -489,11 +598,12 @@ class AnimeMusicBrainzResolverTests(unittest.TestCase):
             [group["id"] for group in groups],
             [
                 "group-single",
-                "group-ep",
-                "group-album",
                 "group-compilation",
                 "group-dj-mix",
                 "group-live",
+                "group-unknown",
+                "group-ep",
+                "group-album",
             ],
         )
 
@@ -577,6 +687,7 @@ class AnimeMusicBrainzResolverTests(unittest.TestCase):
 
         self.assertEqual(mapping["state"], "ambiguous")
         self.assertEqual(mapping["reason"], "multiple-exact-release-groups")
+        self.assertEqual(mapping["recommendedReleaseGroupId"], "group-single")
         self.assertEqual(
             [item["id"] for item in mapping["releaseGroups"]],
             ["group-single", "group-album"],
@@ -644,6 +755,7 @@ class AnimeMusicBrainzResolverTests(unittest.TestCase):
         self.assertEqual(mapping["state"], "ambiguous")
         self.assertEqual(mapping["matchMethod"], "recording-search")
         self.assertEqual(mapping["recordingId"], "")
+        self.assertFalse(mapping.get("recommendedReleaseGroupId"))
         self.assertEqual(
             {item["recordingId"] for item in mapping["recordingCandidates"]},
             {"recording-1", "recording-2"},
@@ -655,6 +767,52 @@ class AnimeMusicBrainzResolverTests(unittest.TestCase):
         self.assertTrue(
             all(item["coverArt"] for item in mapping["releaseGroups"])
         )
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_one_single_is_recommended_even_when_the_album_recording_scores_higher(self, search):
+        search.side_effect = [
+            {"artists": [artist_result()]},
+            {"recordings": [
+                recording("higher-score", releases=[release("album", "Album", primary_type="Album")]),
+                recording("lower-score", score=70, releases=[release("single", "Single")]),
+            ]},
+        ]
+        result = anime_musicbrainz.resolve_theme(theme(song_id=1477))
+        self.assertEqual(result["state"], "ambiguous")
+        self.assertEqual(result["recordingId"], "")
+        self.assertEqual(result["recommendedReleaseGroupId"], "single")
+        self.assertEqual([g["id"] for g in result["releaseGroups"]], ["single", "album"])
+        self.registry_create.assert_not_called()
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_shared_album_cannot_beat_competing_singles_and_length_only_orders_ties(self, search):
+        shared = release("shared", "Album", primary_type="Album")
+        search.side_effect = [
+            {"artists": [artist_result()]},
+            {"recordings": [
+                {**recording("short", releases=[shared, release("a", "First")]), "length": 90000},
+                {**recording("full", releases=[shared, release("b", "Second")]), "length": 230000},
+            ]},
+        ]
+        result = anime_musicbrainz.resolve_theme(theme())
+        self.assertEqual(result["state"], "ambiguous")
+        self.assertEqual([g["id"] for g in result["releaseGroups"]], ["b", "a", "shared"])
+        self.assertFalse(result["recommendedReleaseGroupId"])
+
+    @patch("backend.services.anime_musicbrainz.musicbrainz.search")
+    def test_a_single_from_a_different_same_named_artist_is_not_recommended(self, search):
+        search.side_effect = [
+            {"artists": [artist_result(), artist_result(artist_id="artist-2")]},
+            {"recordings": [
+                recording("one", releases=[release("album", "Album", primary_type="Album")]),
+            ]},
+            {"recordings": [
+                recording("two", artist_id="artist-2", releases=[release("single", "Single")]),
+            ]},
+        ]
+        result = anime_musicbrainz.resolve_theme(theme())
+        self.assertEqual(result["state"], "ambiguous")
+        self.assertFalse(result["recommendedReleaseGroupId"])
 
     @patch("backend.services.anime_musicbrainz.musicbrainz.search")
     def test_wrong_artist_credit_is_rejected_even_with_exact_title(self, search):
@@ -794,7 +952,7 @@ class AnimeMusicBrainzResolverTests(unittest.TestCase):
         self.assertNotIn("private", str(mapping))
 
     def test_cache_identity_uses_source_song_and_normalized_credits(self):
-        self.assertEqual(anime_musicbrainz.CACHE_SCHEMA_VERSION, 2)
+        self.assertEqual(anime_musicbrainz.CACHE_SCHEMA_VERSION, 3)
         first = theme(artists=("ASIAN KUNG-FU GENERATION",))
         second = theme(artists=("asian kung fu generation",))
         self.assertEqual(
@@ -809,6 +967,33 @@ class AnimeMusicBrainzResolverTests(unittest.TestCase):
         with api_cache.cache_db() as connection:
             key = connection.execute("SELECT cache_key FROM api_cache").fetchone()[0]
         self.assertTrue(key.startswith(f"{anime_musicbrainz.CACHE_NAMESPACE}:"))
+
+    def test_previous_ambiguous_results_are_retried_once_and_successes_survive(self):
+        source = theme(song_id=1234)
+        old = anime_musicbrainz._result(
+            source, "ambiguous", "multiple-exact-recordings", schemaVersion=2,
+        )
+        anime_musicbrainz.cache_mapping(source, old)
+        self.assertIsNone(anime_musicbrainz.stored_mapping(source))
+        new = anime_musicbrainz._result(source, "ambiguous", "multiple-exact-recordings")
+        anime_musicbrainz.cache_mapping(source, new)
+        self.assertEqual(anime_musicbrainz.stored_mapping(source), new)
+        for state, reason in [
+            ("failed", "provider-error"), ("unmatched", "artist-recording-catalog-incomplete"),
+        ]:
+            backoff = anime_musicbrainz._result(source, state, reason, schemaVersion=2)
+            anime_musicbrainz.cache_mapping(source, backoff)
+            self.assertEqual(anime_musicbrainz.stored_mapping(source), backoff)
+        successful = anime_musicbrainz._result(
+            source, "resolved", schemaVersion=2, recordingId="saved", preferredReleaseGroupId="album",
+            releaseGroups=[{"id": "album", "type": "Album"}, {"id": "single", "type": "Single"}],
+        )
+        anime_musicbrainz.cache_mapping(source, successful)
+        storage.init_db()
+        saved = anime_musicbrainz.stored_mapping(source)
+        self.assertEqual(saved["recordingId"], "saved")
+        self.assertEqual(saved["preferredReleaseGroupId"], "single")
+        self.assertEqual([g["id"] for g in saved["releaseGroups"]], ["single", "album"])
 
     def test_worker_rechecks_registry_before_live_resolution(self):
         source = theme(song_id=4242)

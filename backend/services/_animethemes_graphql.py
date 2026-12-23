@@ -23,7 +23,7 @@ _SUMMARY_FIELDS = f"""
     season: seasonLocalized media_format: formatLocalized synopsis
     images(first: {PAGE_SIZE}) {{ nodes {{ {_IMAGE_FIELDS} }} }}
 """
-_PERFORMANCE_FIELDS = "alias as artist { id slug name { main } }"
+_PERFORMANCE_FIELDS = "alias as artist { id slug name { main native } }"
 _ENTRY_FIELDS = "id episodes notes"
 _SONG_FIELDS = f"""
     id title {{ romaji native }}
@@ -46,7 +46,7 @@ _ARTIST_SONG_FIELDS = f"""
 """
 _ARTIST_PERFORMANCE_FIELDS = f"song {{ {_ARTIST_SONG_FIELDS} }}"
 _ARTIST_FIELDS = f"""
-    id slug name {{ main }}
+    id slug name {{ main native }}
     performances(first: {PAGE_SIZE}) {{ {_ARTIST_PERFORMANCE_FIELDS} }}
 """
 _SERIES_ANIME_FIELDS = f"""
@@ -211,6 +211,15 @@ def search(query, limit, *, ttl):
     ]}}
 
 
+def _song_titles(song):
+    title = song["title"]
+    return {"title": title.get("romaji") or title.get("native"), "nativeTitle": title.get("native")}
+
+
+def _artist_names(artist):
+    return {"name": artist["name"]["main"], "nativeName": artist["name"].get("native")}
+
+
 def detail(slug, *, ttl):
     options = {"namespace": "animethemes-detail", "ttl": ttl}
     anime = _entity("anime", slug, _DETAIL_FIELDS, **options)
@@ -224,9 +233,10 @@ def detail(slug, *, ttl):
             performances = _collect(song, "song", song["id"], "performances", _PERFORMANCE_FIELDS, **options)
             song = {
                 "id": song["id"],
-                "title": song["title"].get("romaji") or song["title"].get("native"),
+                **_song_titles(song),
                 "artists": [{
-                    **performance["artist"], "name": performance["artist"]["name"]["main"],
+                    **performance["artist"], **_artist_names(performance["artist"]),
+                    "alias": performance.get("alias"),
                     "artistsong": {"as": performance.get("as") or performance.get("alias")},
                 } for performance in performances],
             }
@@ -336,7 +346,7 @@ def artist_detail(slug, *, ttl, force_refresh=False):
             continue
         themes = _collect(song, "song", song["id"], "animethemes", _APPEARANCE_FIELDS, **options)
         songs[song["id"]] = {
-            "id": song["id"], "title": song["title"].get("romaji") or song["title"].get("native"),
+            "id": song["id"], **_song_titles(song),
             "animethemes": [{**theme, "anime": _summary(theme["anime"])} for theme in themes],
         }
-    return {"artist": {**artist, "name": artist["name"]["main"], "songs": list(songs.values())}}
+    return {"artist": {**artist, **_artist_names(artist), "songs": list(songs.values())}}

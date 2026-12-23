@@ -130,9 +130,10 @@ function animeMappingProvenance(mapping: AnimeMapping | undefined, state: string
     return `Local registry${review ? ` · ${review}` : ""}`;
   }
   if (mapping?.mappingSource === "seed") return "Verified catalog mapping";
+  if (state === "ambiguous") return "Automatic · possible matches";
   if (method === "recording-search") return "Automatic · recording match";
   if (method === "artist-discography-title") return "Automatic · artist/title match";
-  if (state === "resolved" || state === "ambiguous") return "Automatic match";
+  if (state === "resolved") return "Automatic match";
   return "Automatic lookup";
 }
 
@@ -719,8 +720,9 @@ export function createAnimePages(
         mapping?.preferredReleaseGroupId,
         groups.find(group => group.preferred)?.id,
       ].filter(Boolean).map(String);
+      // An ordered candidate list alone is not a recommendation.
       recommendedId = preferredIds.find(id => groups.some(group => String(group.id) === id))
-        || String(groups[0].id);
+        || (state === "resolved" ? String(groups[0].id) : "");
       // Keep the recommendation visible even when alternatives are collapsed.
       const recommendedIndex = groups.findIndex(group => String(group.id) === recommendedId);
       if (recommendedIndex > 0) groups.unshift(...groups.splice(recommendedIndex, 1));
@@ -1076,8 +1078,8 @@ export function createAnimePages(
     const actions = document.createElement("div");
     actions.className = "artist-anime-actions";
     const groups = association.releaseGroups || [];
-    let selected = groups.find(group => group.fullyAvailableInLidarr)
-      || groups.find(group => group.preferred)
+    let selected = groups.find(group => group.preferred)
+      || groups.find(group => group.fullyAvailableInLidarr)
       || (groups.length === 1 ? groups[0] : undefined);
     const button = document.createElement("button");
     button.className = "request release-group-request";

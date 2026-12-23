@@ -9,8 +9,10 @@ import unittest
 from unittest.mock import patch
 
 import requests
+from flask import Flask
 
 from backend import storage
+from backend.routes import anime
 from backend.services import anime_musicbrainz as resolver
 
 from . import test_anime_artist_links as fixtures
@@ -30,7 +32,7 @@ class ArtistRecordingTests(unittest.TestCase):
         return recording(recording_id=RECORDING, title='銀世界',
                          artist_name='ALI', artist_id=fixtures.ALI, releases=[], **kwargs)
 
-    def resolve(self, pages, release_pages=None):
+    def resolve(self, pages, release_pages=None, *, source=None):
         def get(path, inc, **params):
             self.assertEqual(params['priority'], 'background')
             if path == '/recording':
@@ -42,7 +44,20 @@ class ArtistRecordingTests(unittest.TestCase):
                 return {'releases': release_pages or [release(GROUP, 'BLIZZARD / 銀世界')]}
             return {'release-groups': []}
         with patch.object(resolver, 'cached_mapping', return_value=None), patch.object(resolver.musicbrainz, 'search', return_value={'recordings': []}), patch.object(resolver.musicbrainz, 'get', side_effect=get):
-            return resolver.resolve_theme(self.source(), verified_artists={'ALI': fixtures.ALI})
+            return resolver.resolve_theme(source or self.source(), verified_artists={'ALI': fixtures.ALI})
+
+    def test_native_catalog_match_filters_video_mix_and_concert_before_browsing_releases(self):
+        source = self.source()
+        source["song"].update(title="Unexpected reading", nativeTitle="銀世界")
+        variants = [
+            {**self.native(), "id": "video", "video": True},
+            {**self.native(), "id": "mixed", "disambiguation": "DJ-mixed: Anime compilation"},
+            {**self.native(), "id": "concert", "disambiguation": "1st 武道館コンサート"},
+        ]
+        result = self.resolve([{"recordings": [*variants, self.native()]}], source=source)
+        self.assertEqual(result["recordingId"], RECORDING)
+        self.assertEqual(result["registryProvenance"], "automatic-unique-single")
+        self.assertEqual(result["releaseGroups"][0]["id"], GROUP)
 
     def test_native_title_finds_recording_and_confirms_single_persistently(self):
         result = self.resolve([{'recordings': [self.native(aliases=['Silver World'])]}])
@@ -143,6 +158,32 @@ class ArtistRecordingTests(unittest.TestCase):
             result = resolver.resolve_theme(self.source(), verified_artists={'ALI': fixtures.ALI})
         self.assertEqual(result['state'], 'ambiguous')
         self.assertNotIn('registryStatus', result)
+        self.assertEqual(result["recommendedReleaseGroupId"], GROUP)
+        self.assertEqual(result["recordingId"], "")
+
+        # Saving the recommended group must not turn both alternatives into
+        # positive recording matches in the series resolver.
+        source = self.source()
+        with patch.object(resolver, "set_cache_document"):
+            resolver.cache_mapping(source, result)
+        app = Flask(__name__)
+        app.register_blueprint(anime.blueprint)
+        self.enterContext(patch("backend.security.current_user", return_value={"id": 1, "role": "admin"}))
+        self.enterContext(patch.object(anime.animethemes, "detail", return_value={**fixtures.ANIME, "themes": [source]}))
+        self.enterContext(patch.object(anime.lidarr, "cached_library_availability", return_value={}))
+        self.enterContext(patch.object(resolver, "cached_mapping", return_value=None))
+        response = app.test_client().put(
+            "/api/anime/the_fable/themes/12830/mapping",
+            json={"confirmAutomatic": True, "releaseGroup": GROUP},
+        )
+        self.assertEqual(response.status_code, 200)
+        confirmed = response.get_json()["mapping"]
+        self.assertEqual(confirmed["registryProvenance"], "manual-confirmation")
+        self.assertEqual(confirmed["releaseGroups"][0]["id"], GROUP)
+        self.assertEqual(confirmed["recordingIds"], [])
+        with storage.db() as connection:
+            row = connection.execute("SELECT recording_mbids_json FROM anime_theme_release_group_links").fetchone()
+        self.assertEqual(json.loads(row[0]), [])
 
     def test_provider_failure_does_not_become_a_match(self):
         with patch.object(resolver, 'cached_mapping', return_value=None), patch.object(resolver.musicbrainz, 'search', return_value={'recordings': []}), patch.object(resolver.musicbrainz, 'get', side_effect=requests.Timeout):

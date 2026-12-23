@@ -159,6 +159,7 @@ def _normalize_artist(artist):
         "name": _clean_text(artist.get("name")) or "Unknown artist",
         "slug": _clean_text(artist.get("slug")),
         "as": _clean_text(credited_as) or None,
+        **{key: _clean_text(artist[key]) for key in ("nativeName", "alias") if artist.get(key)},
     }
 
 
@@ -193,6 +194,7 @@ def _normalize_theme(theme):
         "song": {
             "id": song.get("id"),
             "title": _clean_text(song.get("title")) or "Untitled song",
+            **({"nativeTitle": _clean_text(song["nativeTitle"])} if song.get("nativeTitle") else {}),
             "artists": artists,
         },
         "episodes": _unique_strings(entry.get("episodes") for entry in entries),
@@ -383,5 +385,6 @@ def artist_detail(slug, *, force_refresh=False):
                 "themeId": theme["id"], "themeType": theme.get("type"),
                 "themeLabel": _theme_label(theme.get("type"), theme.get("sequence")),
                 "songId": song.get("id"), "songTitle": _clean_text(song.get("title")),
+                **({"nativeTitle": _clean_text(song["nativeTitle"])} if song.get("nativeTitle") else {}),
             })
     return {**_normalize_artist(artist), "anime": list(anime.values())}
