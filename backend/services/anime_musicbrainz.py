@@ -10,6 +10,7 @@ import json
 import re
 import time
 import unicodedata
+from functools import partial
 from uuid import UUID
 
 import requests
@@ -17,9 +18,9 @@ import requests
 from ..api_cache import get_cache_document, set_cache_document
 from ..media_urls import release_group_cover_art
 from ..storage import db
-from . import anime_mapping_registry, musicbrainz
+from . import _anime_title_readings, anime_mapping_registry, musicbrainz
 
-CACHE_SCHEMA_VERSION = 3
+CACHE_SCHEMA_VERSION = 4
 CACHE_NAMESPACE = f"anime-musicbrainz-mapping-v{CACHE_SCHEMA_VERSION}"
 RESOLVED_CACHE_TTL = 30 * 24 * 60 * 60
 AMBIGUOUS_CACHE_TTL = 7 * 24 * 60 * 60
@@ -44,7 +45,7 @@ _LOW_PRIORITY_SECONDARY_TYPES = {"compilation", "live", "djmix", "remix"}
 _UNKNOWN_ARTIST_NAMES = {"unknown", "unknownartist"}
 _ARTIST_RETRY_REASONS = {
     "artist-not-found", "no-exact-recording", "no-requestable-release",
-    "multiple-exact-recordings", "multiple-exact-release-groups",
+    "multiple-exact-recordings", "multiple-exact-release-groups", "possible-katakana-spelling",
 }
 # A description can just say "live". In a song title that word needs
 # context, otherwise even "ALIVE" and "Live to Survive" get rejected.
@@ -180,19 +181,26 @@ def _has_missing_artist_credit(artists):
     )
 
 
+def _year(value):
+    match = re.fullmatch(r"([1-9][0-9]{3})(?:-[0-9]{2}(?:-[0-9]{2})?)?", str(value or "").strip())
+    return int(match[1]) if match else None
+
+
 def theme_mapping_key(theme):
     """Build the version-independent document id for a normalized theme."""
     song = _song(theme)
     source_song_id = str(song.get("id") or "").strip()
     if not source_song_id:
         source_song_id = f"title:{normalize_text(song.get('title'))}"
-    credits = sorted({normalize_text(name) for name in _artist_names(theme) if name})
-    return json.dumps(
-        {"sourceSongId": source_song_id, "credits": credits},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
+    artists = _artist_names(theme)
+    credits = sorted({normalize_text(name) for name in artists if name})
+    identity = {"sourceSongId": source_song_id, "credits": credits}
+    # Only uncredited suggestions depend on the production's broadcast year.
+    # Credited songs and registry decisions remain shared across appearances.
+    year = _year(theme.get("animeYear")) if isinstance(theme, dict) else None
+    if year and _has_missing_artist_credit(artists):
+        identity["animeYear"] = year
+    return json.dumps(identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
 
 
 def cached_mapping(theme):
@@ -607,6 +615,10 @@ def _usable_automatic_mapping(mapping):
     # obsolete negative result, in both durable and disposable caches.
     if mapping and mapping.get("reason") == "artist-recording-browse-limit":
         return None
+    if mapping and mapping.get("schemaVersion") == 3 and mapping.get("reason") in {
+        "no-exact-recording", "no-requestable-release", "missing-artist",
+    }:
+        return None
     if mapping and mapping.get("schemaVersion") == 2:
         # Reconsider old misses on the next visit or worker run. Keep durable
         # successes, provider backoff and in-progress catalog scans intact.
@@ -644,7 +656,7 @@ def _entity_names(entity):
     return names
 
 
-def _matches_title(entity, titles, *, catalog=False):
+def _matches_title(entity, titles, *, catalog=False, credited=False):
     names = [entity.get("title")]
     names.extend(
         alias.get("name") for alias in entity.get("aliases") or [] if isinstance(alias, dict)
@@ -657,10 +669,14 @@ def _matches_title(entity, titles, *, catalog=False):
     if any(not _is_latin_text(title) for title in titles):
         return False
     # A translated alias must not hide the original Japanese reading.
-    return any(
-        not target.isdisjoint(_title_comparison_keys(musicbrainz.romanized_track_title(name)))
-        for name in (names if catalog else names[:1]) if name
-    )
+    for name in (names if catalog else names[:1]):
+        if not name:
+            continue
+        if not target.isdisjoint(_title_comparison_keys(musicbrainz.romanized_track_title(name))):
+            return True
+        if credited and _anime_title_readings.matches_alternate_reading(name, target):
+            return True
+    return False
 
 
 def _score(entity):
@@ -680,8 +696,8 @@ def _recording_query(titles):
     return clauses[0] if len(clauses) == 1 else f"({' OR '.join(clauses)})"
 
 
-def _search(query, search_type):
-    response = musicbrainz.search(query, search_type, priority="background")
+def _search(query, search_type, **options):
+    response = musicbrainz.search(query, search_type, priority="background", **options)
     if not isinstance(response, dict):
         raise ValueError("MusicBrainz returned an invalid search response")
     return response
@@ -820,7 +836,42 @@ def _group_rank(group, *, recording_title="", short=False):
     )
 
 
-def _release_groups(recording):
+def _release_country(release):
+    countries = {str(release.get("country") or "").upper()}
+    for event in release.get("release-events") or []:
+        if isinstance(event, dict):
+            area = event.get("area") or {}
+            if isinstance(area, dict):
+                countries.update(str(code).upper() for code in area.get("iso-3166-1-codes") or [])
+    countries.discard("")
+    return min(countries, key=lambda code: (code != "JP", code != "XW", code), default="")
+
+
+def _title_only_rank(group, *, year, recording_title, short=False):
+    """Rank evidence for an uncredited song. None excludes an implausible edition."""
+    release_year = _year(group.get("date"))
+    distance = abs(year - release_year) if year and release_year else None
+    country = group.get("country") or ""
+    region = 0 if country == "JP" else (1 if country in {"", "XW"} else 2)
+    secondary = {normalize_text(value) for value in group.get("secondaryTypes") or []}
+    if secondary.intersection({"live", "djmix", "remix"}):
+        return None
+    # Leave room for delayed releases and reused songs. A distant release
+    # with no Japanese edition or title match has only a track name in common.
+    same_title = not _title_comparison_keys(recording_title).isdisjoint(_title_comparison_keys(group["title"]))
+    if distance is not None and distance > 3 and country != "JP" and not same_title:
+        return None
+    # Winter themes often come out the previous December. Treat adjacent
+    # years as one window before preferring Japanese editions inside it.
+    window = 1 if distance is None else (0 if distance <= 1 else 2)
+    return (
+        _primary_rank(group["type"]), not _can_recommend(group),
+        window, region, distance or 0, short, not same_title,
+        group.get("date") or "9999",
+    )
+
+
+def _release_groups(recording, *, rank_group=_group_rank):
     candidates = {}
     for release in recording.get("releases") or []:
         if not isinstance(release, dict):
@@ -845,7 +896,7 @@ def _release_groups(recording):
                 or _artist_credit_name(recording)
             ),
             "date": str(
-                release.get("date") or recording.get("first-release-date") or ""
+                release.get("date") or group.get("first-release-date") or recording.get("first-release-date") or ""
             ),
             "type": str(group.get("primary-type") or "Other"),
             "secondaryTypes": [
@@ -855,14 +906,18 @@ def _release_groups(recording):
             "releaseStatus": str(release.get("status") or ""),
             "coverArt": release_group_cover_art(group_id),
         }
-        rank = _group_rank(card, recording_title=recording.get("title"))
+        if country := _release_country(release):
+            card["country"] = country
+        rank = rank_group(card, recording_title=recording.get("title"))
+        if rank is None:
+            continue
         if group_id not in candidates or rank < candidates[group_id][0]:
             candidates[group_id] = (rank, card)
-    ranked = sorted(candidates.values(), key=lambda item: item[0])
+    ranked = sorted(candidates.values(), key=lambda item: (item[0], item[1]["id"]))
     return [card for _, card in ranked[:MAX_RELEASE_GROUP_CANDIDATES]]
 
 
-def _recording_candidate(recording):
+def _recording_candidate(recording, *, rank_group=_group_rank):
     credits = _recording_credits(recording)
     length = recording.get("length")
     return {
@@ -872,7 +927,7 @@ def _recording_candidate(recording):
         "artistIds": sorted({credit["id"] for credit in credits if credit["id"]}),
         "score": _score(recording),
         "length": length if isinstance(length, int) and length > 0 else None,
-        "releaseGroups": _release_groups(recording),
+        "releaseGroups": _release_groups(recording, rank_group=rank_group),
     }
 
 
@@ -928,34 +983,20 @@ def _browse_artist_release_groups(artist_id):
     return groups
 
 
-def _discography_matches(
-    titles,
-    source_artists,
-    source_candidates,
-):
-    """Find exact title/credit matches in an exact artist's discography.
-
-    This is deliberately a fallback rather than a fuzzy search.  It handles
-    AnimeThemes' romanized titles when MusicBrainz only has the native-script
-    canonical title, but it does not infer a result from similarity alone.
-    """
-    groups = {}
-    for artist in source_candidates[0][:MAX_ARTIST_CANDIDATES]:
-        for group in _browse_artist_release_groups(artist["id"]):
-            group_id = str(group.get("id") or "")
-            if group_id in groups:
-                continue
-            if not _matches_title(group, titles):
-                continue
-            if not _credits_match(source_artists, source_candidates, group):
-                continue
-            if _has_version_marker(group):
-                continue
-            groups[group_id] = group
-    return list(groups.values())
+def _credited_matches(entities, titles, hints, source_artists, source_candidates, *, catalog=False):
+    """Keep spelling guesses separate from matches eligible for confirmation."""
+    exact, possible = {}, {}
+    for entity in entities:
+        if _has_version_marker(entity) or not _credits_match(source_artists, source_candidates, entity):
+            continue
+        if _matches_title(entity, titles, catalog=catalog, credited=True):
+            exact[entity["id"]] = entity
+        elif hints and _matches_title(entity, hints):
+            possible[entity["id"]] = entity
+    return list(exact.values()), possible
 
 
-def _combined_release_groups(recording_candidates):
+def _combined_release_groups(recording_candidates, *, rank_group=_group_rank):
     """Flatten ambiguous recordings into a stable user-selectable group list."""
     groups = {}
     longest = max((item.get("length") or 0 for item in recording_candidates), default=0)
@@ -964,10 +1005,10 @@ def _combined_release_groups(recording_candidates):
         length = candidate.get("length") or 0
         short = 0 < length <= 110_000 and longest >= 2 * length
         for group in candidate.get("releaseGroups") or []:
-            rank = _group_rank(group, recording_title=candidate["recordingTitle"], short=short)
+            rank = rank_group(group, recording_title=candidate["recordingTitle"], short=short)
             if group["id"] not in groups or rank < groups[group["id"]][0]:
                 groups[group["id"]] = (rank, group)
-    ranked = sorted(groups.values(), key=lambda item: item[0])
+    ranked = sorted(groups.values(), key=lambda item: (item[0], item[1]["id"]))
     return [group for _, group in ranked[:MAX_RELEASE_GROUP_CANDIDATES]]
 
 
@@ -1033,13 +1074,35 @@ def _expand_recording_releases(recording):
     return {**recording, "releases": releases, "incompleteReleases": True}
 
 
+def _visible_recordings(candidates, groups):
+    """The browser also displays cards nested under individual recordings."""
+    visible = {group["id"] for group in groups}
+    result = []
+    for item in candidates:
+        linked = [group for group in item["releaseGroups"] if group["id"] in visible]
+        if linked:
+            result.append({**item, "releaseGroups": linked})
+    return result
+
+
 def _title_only_candidates(theme, titles):
     """Return safe user-selectable candidates when artist credits are unknown.
 
     An exact title alone is never enough to resolve a theme automatically.  It
     only supplies candidates that a user can propose and an admin can confirm.
     """
-    response = _search(_recording_query(titles), "recording")
+    year = _year(theme.get("animeYear"))
+    query = _recording_query(titles)
+    if year:
+        # Keep the title mandatory, boosting likely editions within the same
+        # search so common names don't fill the provider page with old songs.
+        query = (
+            f"{query} AND (country:JP^3 OR date:{year}^4 OR "
+            f"date:[{year - 1} TO {year + 1}]^2 OR primarytype:single^2 OR {query})"
+        )
+        response = _search(query, "recording", limit=100)
+    else:
+        response = _search(query, "recording")
     recordings = {}
     for recording in response.get("recordings") or []:
         if not isinstance(recording, dict) or not recording.get("id"):
@@ -1053,20 +1116,26 @@ def _title_only_candidates(theme, titles):
         if previous is None or _score(recording) > _score(previous):
             recordings[recording_id] = recording
 
-    exact = sorted(recordings.values(), key=_recording_rank)
-    candidates = [_recording_candidate(item) for item in exact]
-    requestable = [
-        item for item in candidates if item["releaseGroups"]
-    ][:MAX_RECORDING_CANDIDATES]
+    rank_group = partial(_title_only_rank, year=year)
+    candidates = [_recording_candidate(item, rank_group=rank_group) for item in recordings.values()]
+    requestable = [item for item in candidates if item["releaseGroups"]]
     if requestable:
+        # Rank before either cap, including recordings whose search score was
+        # low. Keep nested candidates consistent with the cards shown in the UI.
+        requestable.sort(key=lambda item: (
+            rank_group(item["releaseGroups"][0], recording_title=item["recordingTitle"]),
+            -item["score"], item["recordingId"],
+        ))
+        requestable = requestable[:MAX_RECORDING_CANDIDATES]
+        groups = _combined_release_groups(requestable, rank_group=rank_group)
         return _result(
             theme,
             "ambiguous",
             "missing-artist",
             confidence=0,
             matchMethod="title-only-recording-search",
-            releaseGroups=_combined_release_groups(requestable),
-            recordingCandidates=requestable,
+            releaseGroups=groups,
+            recordingCandidates=_visible_recordings(requestable, groups),
         )
     if candidates:
         return _result(
@@ -1128,18 +1197,31 @@ def _recording_catalog(artist_id):
     return list(json.loads(row["recordings_json"]).values()), bool(row["complete"])
 
 
-def _artist_recording_matches(titles, source_artists, source_candidates, artist_id):
-    """Compare native titles and readings against a complete artist catalog."""
-    records, complete = _recording_catalog(artist_id)
-    if not complete:
-        return [], False
-    matches = {}
-    for recording in records:
-        if (_has_version_marker(recording) or not _matches_title(recording, titles, catalog=True)
-                or not _credits_match(source_artists, source_candidates, recording)):
-            continue
-        matches[str(recording["id"])] = {**recording, "score": 100}
-    return list(matches.values()), True
+def _spelling_choices(theme, recordings, groups, *, verified):
+    """A generated spelling may surface a requestable release, never confirm it."""
+    selected = sorted(recordings.values(), key=_recording_rank)[:MAX_RECORDING_CANDIDATES]
+    if verified:
+        selected = [_expand_recording_releases(item) for item in selected]
+    candidates = [_recording_candidate(item) for item in selected]
+    candidates = [item for item in candidates if item["releaseGroups"]]
+    cards = {group["id"]: _release_group_card(group) for group in groups.values()}
+    for card in _combined_release_groups(candidates):
+        cards[card["id"]] = card
+    if not cards:
+        return _result(theme, "unmatched", "no-exact-recording")
+    identities = {
+        tuple(sorted(credit["id"] for credit in _recording_credits(group) if credit["id"]))
+        for group in groups.values()
+    }
+    identities.update(tuple(item["artistIds"]) for item in candidates)
+    ranked = sorted(cards.values(), key=_group_rank)[:MAX_RELEASE_GROUP_CANDIDATES]
+    return _result(
+        theme, "ambiguous", "possible-katakana-spelling",
+        matchMethod="artist-katakana-spelling",
+        artistIds=list(next(iter(identities))) if len(identities) == 1 else [],
+        releaseGroups=ranked,
+        recordingCandidates=_visible_recordings(candidates, ranked),
+    )
 
 
 def verified_artist_credits(theme):
@@ -1186,9 +1268,14 @@ def _resolve_theme_live(theme, *, verified_artists):
             (items for items in source_candidates if any(item.get("verified") for item in items)),
             source_candidates[0],
         )
+        hints = _anime_title_readings.katakana_hints(titles)
+        match_credits = partial(
+            _credited_matches, titles=titles, hints=hints,
+            source_artists=source_artists, source_candidates=source_candidates,
+        )
         recordings = {}
         for artist in search_candidates[:MAX_RECORDING_SEARCHES]:
-            query = f"{_recording_query(titles)} AND arid:{artist['id']}"
+            query = f"{_recording_query(titles + hints)} AND arid:{artist['id']}"
             response = _search(query, "recording")
             for recording in response.get("recordings") or []:
                 if not isinstance(recording, dict) or not recording.get("id"):
@@ -1198,30 +1285,25 @@ def _resolve_theme_live(theme, *, verified_artists):
                 if previous is None or _score(recording) > _score(previous):
                     recordings[recording_id] = recording
 
-        exact = [
-            recording
-            for recording in recordings.values()
-            if not _has_version_marker(recording)
-            and _matches_title(recording, titles)
-            and _credits_match(source_artists, source_candidates, recording)
-        ]
+        exact, possible = match_credits(recordings.values())
         used_artist_recordings = False
         if not exact and verified_artists:
             verified_id = next(item["id"] for item in search_candidates if item.get("verified"))
-            exact, complete = _artist_recording_matches(
-                titles, source_artists, source_candidates, verified_id)
-            used_artist_recordings = True
+            records, complete = _recording_catalog(verified_id)
             if not complete:
                 return _result(theme, "unmatched", "artist-recording-catalog-incomplete")
+            exact, catalog_hints = match_credits(records, catalog=True)
+            exact = [{**recording, "score": 100} for recording in exact]
+            possible = {**catalog_hints, **possible}
+            used_artist_recordings = True
         exact.sort(key=_recording_rank)
         if not exact:
-            exact_groups = _discography_matches(
-                titles,
-                source_artists,
-                source_candidates,
+            exact_groups, possible_groups = match_credits(
+                group for artist in source_candidates[0][:MAX_ARTIST_CANDIDATES]
+                for group in _browse_artist_release_groups(artist["id"])
             )
             if not exact_groups:
-                return _result(theme, "unmatched", "no-exact-recording")
+                return _spelling_choices(theme, possible, possible_groups, verified=bool(verified_artists))
 
             group_cards = sorted(map(_release_group_card, exact_groups), key=_group_rank)
             if len(exact_groups) > 1:

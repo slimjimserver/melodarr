@@ -262,7 +262,7 @@ def _normalize_detail(anime):
             if isinstance(series, dict)
         ],
         "themes": [
-            _normalize_theme(theme)
+            {**_normalize_theme(theme), "animeYear": summary["year"]}
             for theme in anime.get("animethemes") or []
             if isinstance(theme, dict)
         ],

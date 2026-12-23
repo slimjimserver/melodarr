@@ -72,6 +72,17 @@ class ArtistRecordingTests(unittest.TestCase):
         with patch.object(resolver.musicbrainz, 'get', side_effect=AssertionError('rematch')):
             self.assertEqual(resolver.resolve_theme(self.source()), result)
 
+    def test_verified_catalog_loanword_is_a_choice_even_when_only_one_single_exists(self):
+        source = self.source()
+        source["song"]["title"] = "Starlight"
+        track = {**self.native(), "title": "スターライト"}
+        result = self.resolve([{"recordings": [track]}], source=source)
+        self.assertEqual(result["state"], "ambiguous")
+        self.assertEqual(result["recordingCandidates"][0]["recordingId"], RECORDING)
+        self.assertEqual(result["releaseGroups"][0]["id"], GROUP)
+        self.assertNotIn("registryStatus", result)
+        self.assertIsNone(resolver.registered_mapping(source))
+
     def test_paginated_catalog_and_alias_match(self):
         unrelated = [recording(recording_id=f'other-{i}', title='Unrelated') for i in range(100)]
         match = self.native()
