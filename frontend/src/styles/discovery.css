@@ -64,7 +64,7 @@
 .detail-actions .artist-follow[aria-pressed="true"] { color: var(--accent-bright); border-color: var(--accent); }
 @media (max-width: 700px) {
   .followed-tools { width: 100%; justify-content: space-between; gap: 8px; }
-  .recommendation-carousel.followed-release-list { --recommendation-art-size: clamp(145px, 41vw, 176px); align-items: flex-start; }
+  .recommendation-carousel.followed-release-list { --recommendation-art-size: clamp(145px, 41vw, 176px); }
   .followed-release-list .followed-release-card { gap: 8px; }
   .followed-message { margin-bottom: 10px; }
 }

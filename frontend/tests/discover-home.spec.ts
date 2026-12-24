@@ -63,6 +63,32 @@ test("the first followed release and its request action clear the bottom navigat
   }
 });
 
+test("mobile Discover lines up actions and statuses within each shelf when titles wrap", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const albums = [album, { ...album, id: "long-title", name: "The Long Way Home (Live at the Station)" }];
+  const plexUrl = "https://app.plex.tv/desktop/#!/album";
+  await page.route("**/api/me/new-releases?*", route => route.fulfill({ json: {
+    items: [{ ...albums[0], availability: "available", plexUrl }, { ...albums[1], availability: "missing" }],
+    total: 2, followedCount: 1, page: 1, hasMore: false,
+  } }));
+  await page.route("**/api/me/upcoming-releases?*", route => route.fulfill({ json: {
+    items: albums.map(item => ({ ...item, date: "2030-03-01", availability: "upcoming" })),
+  } }));
+  await page.route("**/api/me/discover", route => route.fulfill({ json: {
+    layout: initial,
+    pending: albums.map(item => ({ ...item, availability: "requested" })),
+    recent: albums.map(item => ({ ...item, addedAt: 1770000000, plexUrl })),
+  } }));
+  await page.goto("/");
+  for (const section of ["followed", "upcoming", "pending", "recent"]) {
+    const actions = page.locator(`[data-section="${section}"] :is(.followed-release-action, .followed-release-state)`);
+    await expect(actions).toHaveCount(2);
+    const [first, second] = await actions.evaluateAll(elements =>
+      elements.map(element => element.getBoundingClientRect().bottom));
+    expect.soft(first, section).toBeCloseTo(second, 0);
+  }
+});
+
 test("Discover shows pending albums, Plex additions and upcoming releases without early requests", async ({ page }) => {
   await home(page);
   await expect(page.getByRole("region", { name: "Upcoming releases" })).toContainText("On the Horizon");

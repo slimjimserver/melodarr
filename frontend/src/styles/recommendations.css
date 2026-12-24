@@ -1,5 +1,4 @@
 .recommendation-loading { margin-top: 32px; }
-.recommendations .followed-release-list { align-items: stretch; }
 .popular-albums-controls { display: flex; flex-wrap: wrap; gap: 12px 24px; margin-bottom: 16px; }
 .popular-albums-filter { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--foreground-muted); }
 .popular-albums-filter select { width: auto; min-width: 0; max-width: 100%; min-height: 44px; }

@@ -89,7 +89,10 @@ main:has(> #discover.active) {
   #followed-releases { margin-top: 18px; }
   #followed-releases .followed-heading { row-gap: 6px; }
   #followed-releases-title { font-size: 18px; line-height: 1.2; }
-  #followed-release-message { font-size: 13px; line-height: 1.4; }
+  /* Leave room above the bottom tabs when a longer title sets the height of the row. */
+  #followed-release-message { margin-block: 4px; font-size: 13px; line-height: 1.4; }
+  #followed-release-list .followed-release-info { line-height: 1.2; }
+  #followed-release-list h3 { font-size: inherit; }
   #results .artist-card { padding-inline: 10px; gap: 8px; }
   #results .card-open { gap: 8px; }
   #results .card-open :is(.avatar,.cover-art) { width: 36px; height: 36px; }
