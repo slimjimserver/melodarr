@@ -297,6 +297,26 @@ def search_release_groups(connection, title, artist_mbid="", limit=250):
     return results
 
 
+def discography_candidates(connection, titles):
+    """Read only groups still present in a saved MusicBrainz artist discography."""
+    keys = {normalize_text(title) for title in titles}
+    keys.discard("")
+    if not keys:
+        return []
+    placeholders = ",".join("?" for _ in keys)
+    return connection.execute(
+        f"""
+        SELECT release_group_mbid AS release_mbid, title, artist_name AS artist_credit,
+               first_release_date AS release_date, primary_type AS release_type
+        FROM track_search_release_groups AS g
+        WHERE normalized_title IN ({placeholders})
+          AND EXISTS (SELECT 1 FROM track_search_artist_discography_groups AS d
+                      WHERE d.release_group_mbid = g.release_group_mbid)
+        """,
+        tuple(keys),
+    ).fetchall()
+
+
 def artist_discography_albums(connection, artist_mbid):
     """Read the artist's indexed MusicBrainz albums without refreshing the catalog."""
     return connection.execute(

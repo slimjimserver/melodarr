@@ -6,6 +6,7 @@ from tests._test_environment import TEST_ROOT  # noqa: F401
 
 from datetime import date
 from unittest.mock import patch
+from uuid import NAMESPACE_URL, uuid5
 
 import requests
 
@@ -21,30 +22,27 @@ def entry(title="Chart Album", artist="Artist"):
     return {"name": title, "artistName": artist, "releaseDate": "2026-08-01"}
 
 
+def key(name):
+    return str(uuid5(NAMESPACE_URL, name))
+
+
 def group(mbid="matched", title="Chart Album", artist="Artist", released="2026-08-01"):
-    return {"id": mbid, "title": title, "primary-type": "Album", "first-release-date": released,
+    return {"id": key(mbid), "title": title, "score": 100, "primary-type": "Album", "first-release-date": released,
             "artist-credit": [{"name": artist, "artist": {"id": "artist-mbid"}}]}
 
 
 class AlbumChartTests(DatabaseTestCase):
-    @patch("backend.services.charts.chart_fallback.resolve")
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     @patch("backend.services.charts.cached_json_get")
-    def test_diagnostic_rows_reconcile_resolution_without_changing_chart_items(self, get, search, fallback):
+    def test_diagnostic_rows_reconcile_resolution_without_changing_chart_items(self, get, search):
         get.return_value = {"feed": {"updated": "today", "results": [
             {**entry(), "id": "apple-1", "url": "https://music.apple.com/album/1"},
             entry(title="Missing"), entry(title="Ambiguous"), entry(title="Wrong type"), entry(),
         ]}}
-        search.side_effect = [
-            {"release-groups": [group()]}, {"release-groups": []},
-            {"release-groups": [group("a", "Ambiguous"), group("b", "Ambiguous")]},
-            {"release-groups": [{**group(title="Wrong type"), "primary-type": "Single"}]},
-            {"release-groups": [group()]},
-        ]
-        fallback.side_effect = [(None, {}, "no_match"), (None, {}, "ambiguous"),
-                                (None, {}, "invalid_release_type")]
-        original_search = search.side_effect
-        search.side_effect = list(original_search) + [{"release-groups": []}] * 3
+        search.return_value = {"release-groups": [
+            group(), group("a", "Ambiguous"), group("b", "Ambiguous"),
+            {**group(title="Wrong type"), "primary-type": "Single"},
+        ]}
         result = charts.popular_albums()
         report = chart_diagnostics.build_report("us")
         self.assertEqual([item["chartRank"] for item in result["items"]], [1])
@@ -55,10 +53,10 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertEqual(report["summary"]["sourceRows"], 5)
         self.assertEqual(report["summary"]["musicBrainzResolutionLossPercent"], 80)
 
-    @patch("backend.services.charts.musicbrainz.lookup_urls")
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.lookup_urls")
+    @patch("backend.services.musicbrainz.search")
     @patch("backend.services.charts.cached_json_get")
-    def test_refresh_uses_exact_then_batched_url_then_release_title_then_scoring(self, get, search, lookup):
+    def test_refresh_uses_batched_urls_then_exact_then_release_title_then_scoring(self, get, search, lookup):
         def source(rank):
             return {**entry(f"Edition {rank}"), "id": str(rank),
                     "url": f"https://music.apple.com/us/album/edition-{rank}/{rank}"}
@@ -70,40 +68,41 @@ class AlbumChartTests(DatabaseTestCase):
         scored_group["score"] = 100
         lookup.return_value = {"urls": [{
             "resource": "https://music.apple.com/us/album/2",
-            "relations": [{"target-type": "release", "release": {"id": "release-2"}}],
+            "relations": [{"target-type": "release", "release": {"id": key("release-2")}}],
         }]}
 
         def search_response(query, search_type, **_kwargs):
-            if search_type == "release":
-                return {"releases": [{"id": "release-2", "title": "Edition 2",
-                                      "artist-credit": url_group["artist-credit"],
-                                      "release-group": {"id": "url-group"}}]}
-            if query.startswith("rgid:"):
-                return {"release-groups": [url_group]}
-            if query.startswith("releasegroup:"):
-                return {"release-groups": [group("exact-group", "Edition 1")] if "Edition 1" in query else []}
             if query.startswith('release:"'):
-                return {"release-groups": [title_group] if "Edition 3" in query else []}
+                return {"releases": [{"title": "Edition 3", "artist-credit": title_group["artist-credit"],
+                                      "release-group": {"id": title_group["id"]}}] if "Edition 3" in query else []}
+            if search_type == "release":
+                return {"releases": [{"id": key("release-2"), "title": "Edition 2",
+                                      "artist-credit": url_group["artist-credit"],
+                                      "release-group": {"id": key("url-group")}}]}
+            if query.startswith("rgid:"):
+                return {"release-groups": [url_group, title_group]}
+            if "releasegroup:" in query:
+                return {"release-groups": [group("exact-group", "Edition 1")] if "Edition 1" in query else []}
             return {"release-groups": [scored_group] if "Edition 4" in query else []}
 
         search.side_effect = search_response
         result = charts.popular_albums(force_refresh=True)
         report = chart_diagnostics.build_report("us")
         self.assertEqual([item["id"] for item in result["items"]],
-                         ["exact-group", "url-group", "title-group", "scored-group"])
+                         [key(name) for name in ("exact-group", "url-group", "title-group", "scored-group")])
         self.assertEqual([row["evidenceStage"] for row in report["rows"]], [
-            "exact_release_group", "apple_url_release", "release_title", "scored_fallback"])
+            "exact_release_group", "url_release", "release_title", "scored_fallback"])
         self.assertEqual(lookup.call_count, 1)
         counts = report["summary"]["requestCounts"]
         self.assertEqual([counts[stage]["logical"] for stage in (
             "exactSearch", "urlLookup", "releaseMapping", "groupHydration",
-            "releaseTitleSearch", "scoredFallbackSearch")], [4, 1, 1, 1, 2, 1])
+            "releaseTitleSearch", "scoredFallbackSearch")], [1, 1, 1, 2, 2, 1])
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_exact_identity_maps_album_and_preserves_original_chart_rank(self, search):
         search.return_value = {"release-groups": [group()]}
         item = charts.resolve_chart_album(entry(), 17, today=date(2026, 9, 6))
-        self.assertEqual(item["id"], "matched")
+        self.assertEqual(item["id"], key("matched"))
         self.assertEqual(item["artistId"], "artist-mbid")
         self.assertEqual(item["chartRank"], 17)
         self.assertTrue(item["recentRelease"])
@@ -112,7 +111,7 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertEqual(search.call_args.kwargs["priority"], "background")
         search.assert_called_once()
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_known_edition_qualifiers_use_strong_fallback_without_changing_exact_path(self, search):
         cases = [
             ("SOUR (Video Version)", "SOUR", "Olivia Rodrigo"),
@@ -129,14 +128,14 @@ class AlbumChartTests(DatabaseTestCase):
                                       {"release-groups": [candidate]}]
                 diagnostic = {}
                 item = charts.resolve_chart_album(entry(source_title, artist), 1, diagnostic=diagnostic)
-                self.assertEqual(item["id"], "base")
+                self.assertEqual(item["id"], key("base"))
                 self.assertEqual(diagnostic["exactResolution"], "no_match")
                 self.assertEqual(diagnostic["matchMethod"], "fallback")
                 self.assertEqual(diagnostic["fallback"]["decision"], "auto_matched")
                 self.assertEqual(search.call_count, 3)
                 self.assertIn(mb_title, search.call_args.args[0])
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_soundtrack_punctuation_and_complete_artist_credit(self, search):
         title = "KPop Demon Hunters (Soundtrack from the Netflix Film)"
         artist = "KPop Demon Hunters Cast, HUNTR/X & Saja Boys"
@@ -147,12 +146,12 @@ class AlbumChartTests(DatabaseTestCase):
                               {"release-groups": [candidate]}]
         diagnostic = {}
         item = charts.resolve_chart_album(entry(title, artist), 23, diagnostic=diagnostic)
-        self.assertEqual(item["id"], "soundtrack")
+        self.assertEqual(item["id"], key("soundtrack"))
         self.assertIn("K Pop Demon Hunters", search.call_args.args[0])
         self.assertEqual(diagnostic["fallback"]["candidates"][0]["titleScore"], 60)
         self.assertEqual(diagnostic["fallback"]["candidates"][0]["artistScore"], 25)
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_cast_credit_can_match_primary_artist_only_with_known_base_title(self, search):
         artist = "Lin-Manuel Miranda, Leslie Odom, Jr., Phillipa Soo, Daveed Diggs & Christopher Jackson"
         candidate = group(mbid="hamilton", title="Hamilton: An American Musical",
@@ -164,11 +163,11 @@ class AlbumChartTests(DatabaseTestCase):
         item = charts.resolve_chart_album(
             entry("Hamilton: An American Musical (Original Broadway Cast Recording)", artist),
             34, diagnostic=diagnostic)
-        self.assertEqual(item["id"], "hamilton")
+        self.assertEqual(item["id"], key("hamilton"))
         self.assertEqual(diagnostic["fallback"]["candidates"][0]["artistScore"], 18)
         self.assertEqual(diagnostic["fallback"]["candidates"][0]["titleScore"], 50)
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_apple_ep_label_can_resolve_only_to_typed_ep(self, search):
         candidate = group(mbid="alimony", title="Alimony", artist="Remy Ma")
         candidate.update({"score": 100, "primary-type": "EP"})
@@ -177,12 +176,12 @@ class AlbumChartTests(DatabaseTestCase):
         diagnostic = {}
         item = charts.resolve_chart_album(entry("Alimony - EP", "Remy Ma"), 70,
                                           diagnostic=diagnostic)
-        self.assertEqual(item["id"], "alimony")
+        self.assertEqual(item["id"], key("alimony"))
         self.assertEqual(diagnostic["fallback"]["candidates"][0]["releaseType"], "EP")
         self.assertEqual(diagnostic["fallback"]["sourceTitle"], "Alimony - EP")
         self.assertEqual(diagnostic["fallback"]["exactResolution"], "no_match")
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_fallback_never_strips_unknown_parentheses_or_accepts_wrong_artist(self, search):
         candidate = group(mbid="other", title="Blue", artist="Artist")
         candidate["score"] = 100
@@ -192,7 +191,7 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertIsNone(charts.resolve_chart_album(entry("Blue (Forever)"), 1))
         self.assertIsNone(charts.resolve_chart_album(entry("Blue", artist="Other Artist"), 1))
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_ambiguous_exact_groups_remain_ambiguous_despite_a_date_bonus(self, search):
         first = group("first", "Big Mama", "Latto", "2026-05-29")
         second = group("second", "Big Mama", "Latto", "2026-05-26")
@@ -203,11 +202,10 @@ class AlbumChartTests(DatabaseTestCase):
             {**entry("Big Mama", "Latto"), "releaseDate": "2026-05-29"}, 48,
             diagnostic=diagnostic))
         self.assertEqual(diagnostic["resolution"], "ambiguous")
-        self.assertEqual(diagnostic["fallback"]["decision"], "ambiguous")
-        self.assertLess(diagnostic["fallback"]["bestScore"]
-                        - diagnostic["fallback"]["runnerUpScore"], 15)
+        self.assertEqual(diagnostic["exactResolution"], "ambiguous")
+        search.assert_called_once()
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_single_and_untyped_groups_remain_unresolved(self, search):
         for release_type in ("Single", None):
             with self.subTest(release_type=release_type):
@@ -220,46 +218,45 @@ class AlbumChartTests(DatabaseTestCase):
                 self.assertEqual(diagnostic["resolution"], "invalid_release_type")
                 self.assertEqual(diagnostic["fallback"]["decision"], "no_acceptable_candidate")
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_wrong_artist_or_ambiguous_album_is_never_requestable(self, search):
         for results in ([group(artist="Wrong Artist")], [group(), group(mbid="ambiguous")]):
             search.return_value = {"release-groups": results}
             self.assertIsNone(charts.resolve_chart_album(entry(), 1))
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_deluxe_title_maps_without_making_an_old_album_a_new_release(self, search):
         search.return_value = {"release-groups": [group(released="2010-01-01")]}
         item = charts.resolve_chart_album(entry(title="Chart Album (Deluxe Edition)"), 1, today=date(2026, 9, 6))
         self.assertEqual(item["name"], "Chart Album")
         self.assertFalse(item["recentRelease"])
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_typographic_apostrophes_match_and_future_dates_are_not_recent(self, search):
         search.return_value = {"release-groups": [group(title="I'm Here", released="2999-01-01")]}
         item = charts.resolve_chart_album(entry(title="I’m Here"), 1, today=date(2026, 9, 6))
         self.assertIsNotNone(item)
         self.assertFalse(item["recentRelease"])
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     def test_solo_artist_does_not_match_a_collaboration_with_same_title(self, search):
         candidate = group()
         candidate["artist-credit"] = [{"name": "Artist", "joinphrase": " & "}, {"name": "Guest"}]
         search.return_value = {"release-groups": [candidate]}
         self.assertIsNone(charts.resolve_chart_album(entry(), 1))
 
-    @patch("backend.services.charts.resolve_chart_album")
+    @patch("backend.services.musicbrainz.search")
     @patch("backend.services.charts.cached_json_get")
     def test_shared_chart_cache_resolves_once_and_deduplicates_editions(self, get, resolve):
         get.return_value = {"feed": {"updated": "Sun, 6 Sep 2026 16:00:00 +0000", "results": [entry(), entry()]}}
-        resolve.side_effect = [dict(group(), kind="release-group", name="Chart Album", chartRank=1),
-                               dict(group(), kind="release-group", name="Chart Album", chartRank=2)]
+        resolve.return_value = {"release-groups": [group()]}
         first = charts.popular_albums()
         second = charts.popular_albums()
         self.assertEqual(first, second)
         self.assertEqual(len(first["items"]), 1)
         self.assertEqual(first["items"][0]["chartRank"], 1)
         get.assert_called_once()
-        self.assertEqual(resolve.call_count, 2)
+        resolve.assert_called_once()
 
     @patch("backend.services.charts.cached_json_get", side_effect=requests.Timeout())
     def test_outage_preserves_dated_chart_and_does_not_retry_for_every_user(self, get):
@@ -272,10 +269,10 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertEqual(charts.popular_albums(), result)
         get.assert_called_once()
 
-    @patch("backend.services.charts.resolve_chart_album", side_effect=requests.Timeout())
+    @patch("backend.services.musicbrainz.search", side_effect=requests.Timeout())
     @patch("backend.services.charts.cached_json_get")
     def test_mapping_outage_stops_after_three_failed_requests(self, get, resolve):
-        get.return_value = {"feed": {"results": [entry() for _ in range(100)]}}
+        get.return_value = {"feed": {"results": [entry(f"Album {rank}") for rank in range(100)]}}
         result = charts.popular_albums()
         self.assertEqual(result["status"], "unavailable")
         self.assertEqual(resolve.call_count, 3)
@@ -344,7 +341,7 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertEqual(result["popularAlbums"], [])
         self.assertEqual(trace[("us", 2)]["disposition"], "featured_elsewhere")
 
-    @patch("backend.services.charts.musicbrainz.search")
+    @patch("backend.services.musicbrainz.search")
     @patch("backend.services.charts.cached_json_get")
     def test_japan_uses_its_own_feed_cache_and_rank(self, get, search):
         get.side_effect = [
@@ -355,7 +352,7 @@ class AlbumChartTests(DatabaseTestCase):
                               {"release-groups": [group("japanese", "光", "宇多田ヒカル")]}]
         us = charts.popular_albums("us")
         japan = charts.popular_albums("jp")
-        self.assertEqual(japan["items"][0]["id"], "japanese")
+        self.assertEqual(japan["items"][0]["id"], key("japanese"))
         self.assertEqual(japan["items"][0]["chartCountry"], "jp")
         self.assertEqual(japan["items"][0]["reason"], "#1 on Apple Music’s Japan Top 100 albums")
         self.assertIn("/jp/", get.call_args_list[1].args[0])

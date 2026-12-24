@@ -224,7 +224,7 @@ def catalog_releases_on(dates):
     placeholders = ", ".join("?" for _ in dates)
     with db() as connection:
         return connection.execute(
-            f"""SELECT DISTINCT release_mbid, title, artist_credit, release_date
+            f"""SELECT DISTINCT release_mbid, title, artist_credit, release_date, release_type
                 FROM followed_artist_releases WHERE release_date IN ({placeholders})""",
             tuple(dates),
         ).fetchall()

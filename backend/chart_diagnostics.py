@@ -65,7 +65,8 @@ def build_report(country, user_id=None):
             "exactMatches": methods["exact"],
             "fallbackMatches": methods["fallback"],
             "evidenceStages": {stage: stages[stage] for stage in
-                               ("exact_release_group", "apple_url_release", "release_title", "scored_fallback")},
+                               ("url_release_group", "url_release", "catalog", "exact_release_group",
+                                "release_title", "scored_fallback", "apple_url_release")},
             "requestCounts": snapshot.get("requestCounts"),
             "mbUnmatched": resolution["no_match"],
             "mbAmbiguous": resolution["ambiguous"],

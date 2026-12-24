@@ -37,6 +37,11 @@ def page(*items):
     return "<script>window.__DZR_APP_STATE__ = " + json.dumps(state) + ";</script>"
 
 
+def mb_group(number, title=None, artist="A band"):
+    return {"id": mbid(number), "title": title or f"Record {number}", "primary-type": "Album",
+            "artist-credit": [{"name": artist}]}
+
+
 def entity(number, *targets, kind="release"):
     return {
         "resource": f"https://www.deezer.com/album/{number}",
@@ -64,6 +69,9 @@ class WeeklyAlbumTests(DatabaseTestCase):
             return {"urls": [entity(i, 1000 + i) for i in reversed(ids)]}
 
         def releases(query, resource, **kwargs):
+            if resource == "album":
+                self.assertTrue(query.startswith("rgid:("))
+                return {"release-groups": [mb_group(i) for i in range(1, 101) if mbid(i) in query]}
             self.assertEqual(resource, "release")
             self.assertEqual(kwargs["priority"], "background")
             self.assertTrue(query.startswith("reid:(") and query.endswith(")"))
@@ -81,7 +89,7 @@ class WeeklyAlbumTests(DatabaseTestCase):
         self.assertTrue(get.call_args.args[0].startswith("https://www.deezer.com/us/channels/module/"))
         self.assertFalse(get.call_args.kwargs["allow_redirects"])
         self.assertEqual(batches, [40, 40, 20])
-        self.assertEqual(search.call_count, 3)
+        self.assertEqual(search.call_count, 6)
         self.assertEqual(self.app.test_client().get(PATH).status_code, 401)
         self.assertEqual(self.client.get("/discover/albums-of-the-week").status_code, 200)
         result = self.client.get(PATH)
@@ -92,6 +100,8 @@ class WeeklyAlbumTests(DatabaseTestCase):
 
     def test_direct_release_lookups_recover_missing_parents_without_guessing_by_title(self):
         albums = weekly_albums.parse_albums(page(card(1165943522), card(1169771452), card(3)))
+        albums[0].update(name="the eternal sunshine tour live", artist="Ariana Grande")
+        albums[1].update(name="lost demos", artist="Phoebe Bridgers")
         tour = "9f46c7e4-116a-40a4-b0be-1d4626ea2611"
         demos = "9c8c692c-4b9f-4b27-9715-fe81cfb40df7"
         parents = {
@@ -102,23 +112,28 @@ class WeeklyAlbumTests(DatabaseTestCase):
         links[0]["relations"][0]["release"]["id"] = tour
         links[1]["relations"][0]["release"]["id"] = demos
 
-        def direct(path, inc, *, priority):
-            self.assertEqual(inc, "release-groups")
+        def direct(path, inc, *, priority, include_cache_status):
+            self.assertEqual(inc, "release-groups+artist-credits")
             self.assertEqual(priority, "background")
             key = path.removeprefix("/release/")
             return {"id": key, "release-group": {"id": parents[key]}}
 
         with (
             patch.object(musicbrainz, "lookup_urls", return_value={"urls": links}),
-            patch.object(musicbrainz, "search", return_value={"releases": [
-                {"id": demos}, {"id": mbid(3), "release-group": {"id": mbid(4)}},
-            ]}) as search,
+            patch.object(musicbrainz, "search", side_effect=[
+                {"releases": [{"id": demos}, {"id": mbid(3), "release-group": {"id": mbid(4)}}]},
+                {"release-groups": [
+                    {**mb_group(1, "The Eternal Sunshine Tour Live", "Ariana Grande"), "id": parents[tour]},
+                    {**mb_group(2, "Lost Demos", "Phoebe Bridgers"), "id": parents[demos]},
+                    mb_group(4, "Record 3"),
+                ]},
+            ]) as search,
             patch.object(musicbrainz, "get", side_effect=direct) as get,
         ):
             selected = weekly_albums.resolve_albums(albums)
         self.assertEqual([a["id"] for a in selected], [parents[tour], parents[demos], mbid(4)])
         self.assertEqual(get.call_count, 2)
-        self.assertEqual(search.call_count, 1)
+        self.assertEqual(search.call_count, 2)
 
     def test_unresolved_and_conflicting_edition_links_remain_hidden(self):
         albums = weekly_albums.parse_albums(page(card(1), card(2), card(3), card(4)))
@@ -130,7 +145,7 @@ class WeeklyAlbumTests(DatabaseTestCase):
             patch.object(musicbrainz, "search", return_value={"releases": [
                 {"id": mbid(12), "release-group": {"id": mbid(3)}},
                 {"id": mbid(14), "release-group": {"id": mbid(4)}},
-            ]}) as search,
+            ], "release-groups": [mb_group(4)]}) as search,
             patch.object(musicbrainz, "get", side_effect=[
                 requests.HTTPError(response=missing),
                 {"id": mbid(999), "release-group": {"id": mbid(2)}},
@@ -139,7 +154,7 @@ class WeeklyAlbumTests(DatabaseTestCase):
         ):
             selected = weekly_albums.resolve_albums(albums)
         self.assertEqual([a["id"] for a in selected], [mbid(4)])
-        search.assert_called_once()
+        self.assertEqual(search.call_count, 2)
 
     def test_refresh_is_daily_and_matching_retries_reuse_the_website_snapshot(self):
         start = time.time()
@@ -171,18 +186,17 @@ class WeeklyAlbumTests(DatabaseTestCase):
     def test_only_unmatched_albums_are_removed_and_distinct_editions_stay(self):
         albums = weekly_albums.parse_albums(page(*(card(i) for i in range(1, 8))))
 
-        def group(i, title, artist="A band"):
-            return {"id": mbid(i), "title": title, "artist-credit": [{"name": artist}]}
-
         links = {"urls": [entity(1, 1, kind="release-group"), entity(2, 10, 11), entity(4, 12, 13)]}
         releases = {"releases": [{"id": mbid(i), "release-group": {"id": mbid(g)}}
                                  for i, g in ((10, 2), (11, 3), (12, 1), (13, 1))]}
-        groups = {"release-groups": [group(2, "Record 2"), group(3, "Record 3"),
-                                     group(5, "Record 5", "Wrong artist"), group(6, "Record 6"),
-                                     group(7, "Record 6")]}
+        releases["releases"][2].update({"title": "Record 4", "artist-credit": [{"name": "A band"}]})
+        groups = {"release-groups": [mb_group(2), mb_group(3), mb_group(5, artist="Wrong artist"),
+                                     mb_group(6), mb_group(7, "Record 6")]}
         with (
             patch.object(musicbrainz, "lookup_urls", return_value=links),
-            patch.object(musicbrainz, "search", side_effect=[releases, groups]),
+            patch.object(musicbrainz, "search", return_value={
+                **releases, "release-groups": [mb_group(1), *groups["release-groups"]],
+            }),
         ):
             selected = weekly_albums.resolve_albums(albums)
         self.assertEqual([(a["name"], a["id"]) for a in selected],
@@ -190,8 +204,7 @@ class WeeklyAlbumTests(DatabaseTestCase):
 
     def test_a_truncated_search_does_not_hide_an_unrelated_match(self):
         albums = weekly_albums.parse_albums(page(card(1), card(2)))
-        groups = [{"id": mbid(i), "title": f"Record {i}", "artist-credit": [{"name": "A band"}]}
-                  for i in (1, 2)]
+        groups = [mb_group(i) for i in (1, 2)]
         with (
             patch.object(musicbrainz, "lookup_urls", return_value={"urls": []}),
             patch.object(musicbrainz, "search", side_effect=[
@@ -208,8 +221,7 @@ class WeeklyAlbumTests(DatabaseTestCase):
         busy = requests.Response()
         busy.status_code = 503
         busy.headers["Retry-After"] = "1"
-        groups = [{"id": mbid(n), "title": f"Record {n}", "artist-credit": [{"name": "A band"}]}
-                  for n in range(1, 7)]
+        groups = [mb_group(n) for n in range(1, 7)]
         with (
             patch.object(time, "sleep") as sleep,
             patch.object(musicbrainz, "lookup_urls", return_value={"urls": []}),
@@ -245,7 +257,7 @@ class WeeklyAlbumTests(DatabaseTestCase):
         with (
             patch.object(musicbrainz, "lookup_urls", return_value={"urls": []}),
             patch.object(musicbrainz, "search", return_value={"release-groups": [
-                {"id": mbid(7), "title": "Record 5", "artist-credit": [{"name": "A Band"}]},
+                mb_group(7, "Record 5", "A Band"),
             ]}),
         ):
             selected = weekly_albums.resolve_albums(albums)
@@ -309,6 +321,7 @@ class WeeklyAlbumTests(DatabaseTestCase):
             patch.object(chart_worker, "Event") as event,
             patch.object(weekly_albums, "_fetch", side_effect=[requests.Timeout, albums]),
             patch.object(musicbrainz, "lookup_urls", return_value=entity(1, 1, kind="release-group")),
+            patch.object(musicbrainz, "search", return_value={"release-groups": [mb_group(1)]}),
             self.assertLogs(chart_worker.logger, level="WARNING"),
             self.assertRaises(StopIteration),
         ):

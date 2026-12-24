@@ -17,6 +17,26 @@ Follow the [local development instructions](../README.md#local-development) to i
 | Health | `backend/health.py` holds bounded worker and request measurements. `backend/maintenance.py` combines them with saved status for `frontend/src/app/maintenance.ts`. |
 | Styles | `frontend/src/style.css` lists imports in cascade order. esbuild bundles the files under `styles/` into one public stylesheet. |
 
+## Matching external albums
+
+Apple Music charts, Deezer editorial selections and Last.fm albums without a usable
+MusicBrainz ID use [the same resolver](../backend/services/album_matching.py).
+For a new provider, build an `Album` with the title, full artist credit, optional
+ISO release date and an optional canonical album URL derived from validated provider
+data. Pass the list to `match_albums` during refresh. The resolver sends URL keys
+only to MusicBrainz. Each input gets a decision in source order, including duplicates.
+Use `match.group` for the MusicBrainz release group and `match.trace` for diagnostics.
+Keep display filtering, deduplication and refresh intervals in the provider.
+
+Linked editions must resolve to one parent. Missing search results get a direct
+ID lookup. An incomplete or conflicting link stops matching for that album.
+For unlinked albums, the resolver compares full credits and titles against
+release-group search and cached MusicBrainz discographies. Local matches also
+require the same release day. An exact edition can identify a differently named
+group. The final [scoring pass](../backend/services/album_scoring.py) recognizes
+known edition labels and rejects close ties. Automatic matches require an Album
+or EP. Test new cases in `tests/test_album_matching.py` with fixture services.
+
 ## Database upgrades
 
 The application database uses SQLite's `PRAGMA user_version`. New databases and installations from before versioning start at 0. The first migration builds or upgrades the existing schema to version 1. Version 2 adds `discover_layouts`, with one optional row per user and cascading deletion. Version 3 records explicit unfollows per user in `artist_auto_follow_exclusions`. Startup rejects newer schemas before initializing the cache. The rebuildable search index has its own schema version.

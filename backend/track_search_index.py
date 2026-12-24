@@ -37,6 +37,7 @@ __all__ = [
     "cached_recording_metadata",
     "cached_recordings_by_isrc",
     "cached_release_groups",
+    "discography_candidates",
     "exact_track_matches",
     "index_artist",
     "index_cached_release",
@@ -606,6 +607,16 @@ def search_release_groups(title, artist_mbid="", limit=250):
             return matching.search_release_groups(connection, title, artist_mbid, limit)
     except (OSError, sqlite3.Error) as exc:
         logger.warning("Local release-group lookup failed: %s", type(exc).__name__)
+        return []
+
+
+def discography_candidates(titles):
+    try:
+        initialize()
+        with cache_db() as connection:
+            return matching.discography_candidates(connection, titles)
+    except (OSError, sqlite3.Error) as exc:
+        logger.warning("Local discography lookup failed: %s", type(exc).__name__)
         return []
 
 
