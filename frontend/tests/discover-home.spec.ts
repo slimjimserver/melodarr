@@ -111,15 +111,72 @@ test("Discover shows pending albums, Plex additions and upcoming releases withou
 
 const plexampUrl = "https://listen.plex.tv/album/record?source=server-1&key=%2Flibrary%2Fmetadata%2F123";
 
-test("recent albums open their Melodarr details with a separate keyboard-accessible Plexamp action", async ({ page }) => {
+for (const theme of ["midnight", "warm"]) {
+  test(`Discover rows share player links, request labels and status colors in ${theme}`, async ({ page }) => {
+    await page.addInitScript(theme => localStorage.setItem("melodarr-theme", theme), theme);
+    const owned = { ...album, availability: "available", plexUrl: "https://app.plex.tv/desktop/#!/album", plexampUrl };
+    const requested = { ...album, id: "requested", availability: "requested" };
+    const items = [owned, requested, { ...album, id: "missing", availability: "missing" }];
+    await page.route("**/api/me/discover", route => route.fulfill({ json: {
+      layout: initial, pending: [requested], recent: [{ ...owned, addedAt: 1770000000 }],
+    } }));
+    await page.route("**/api/me/new-releases?*", route => route.fulfill({ json: {
+      items, followedCount: 1, total: items.length, page: 1, hasMore: false,
+    } }));
+    await page.route("**/api/discover/albums-of-the-week", route => route.fulfill({ json: { items } }));
+    await page.route("**/api/discover", route => route.fulfill({ json: {
+      sections: [{ id: "discovery", title: "Try something new", items }],
+      popularChart: { status: "ok" }, popularAlbums: items.map(item => ({ ...item, recentRelease: true })),
+    } }));
+    await page.route("**/api/request/release-group", route => {
+      expect(route.request().postDataJSON()).toEqual({ mbid: "missing" });
+      return route.fulfill({ json: { message: "Accepted" } });
+    });
+    await page.goto("/");
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const colors = await page.evaluate(() => {
+      const probe = document.createElement("span");
+      document.body.append(probe);
+      probe.style.color = "var(--requested)";
+      const requested = getComputedStyle(probe).color;
+      probe.style.color = "var(--foreground-muted)";
+      const neutral = getComputedStyle(probe).color;
+      probe.remove();
+      return { requested, neutral };
+    });
+    for (const selector of ["#followed-release-list", "#weekly-list", '[data-recommendation-row="discovery"]', ".popular-albums"]) {
+      const row = page.locator(selector);
+      await expect(row.getByRole("button", { name: "Request", exact: true })).toBeVisible();
+      await expect(row.getByText("Open in Plex", { exact: true })).toHaveCSS("color", colors.neutral);
+      await expect(row.getByText("Requested", { exact: true })).toHaveCSS("color", colors.requested);
+    }
+    await expect(page.locator('[data-section="recent"] .followed-release-action')).toHaveCSS("color", colors.neutral);
+    await expect(page.locator('[data-section="pending"] .followed-release-state')).toHaveCSS("color", colors.requested);
+    const action = page.locator('[data-recommendation-row="discovery"] button.followed-release-action');
+    await action.click();
+    await expect(action).toHaveText("Requested");
+    await expect(action).toHaveCSS("color", colors.requested);
+    await page.locator("#open-weekly").click();
+    // Check both the existing status and the confirmation mirrored from another row.
+    for (const id of ["requested", "missing"]) {
+      const card = page.locator(`#weekly [data-item-id="${id}"]`);
+      await expect(card.getByText("Requested", { exact: true })).toHaveCSS("color", colors.requested);
+    }
+    await expect(page.locator("#weekly").getByText("Open in Plex", { exact: true })).toHaveCSS("color", colors.neutral);
+  });
+}
+
+test("desktop recent albums open Plex in a new tab even when Plexamp is available", async ({ page, context }) => {
   await home(page, plexampUrl);
   const recent = page.getByRole("region", { name: "Recently added to Plex" });
   const details = recent.getByRole("link", { name: "Open details for On Record" });
-  const player = recent.getByRole("link", { name: "Open in Plexamp · On Record · Night Train" });
+  const player = recent.getByRole("link", { name: "Open in Plex · On Record · Night Train" });
   await expect(details).toHaveAttribute("href", recentPath);
   await expect(details).not.toHaveAttribute("target");
-  await expect(player).toHaveText("Open in Plexamp");
-  await expect(player).toHaveAttribute("href", plexampUrl);
+  const webUrl = "https://app.plex.tv/desktop/#!/album";
+  await expect(player).toHaveText("Open in Plex");
+  await expect(player).toHaveAttribute("href", webUrl);
+  await expect(player).toHaveAttribute("target", "_blank");
   const tops = await recent.locator(".followed-release-action").evaluateAll(actions =>
     actions.map(action => action.getBoundingClientRect().top));
   expect(tops).toHaveLength(2);
@@ -132,9 +189,11 @@ test("recent albums open their Melodarr details with a separate keyboard-accessi
   await details.focus();
   await page.keyboard.press("Tab");
   await expect(player).toBeFocused();
-  await page.route("https://listen.plex.tv/**", route => route.fulfill({ contentType: "text/html", body: "Plexamp" }));
+  await context.route("https://app.plex.tv/**", route => route.fulfill({ contentType: "text/html", body: "Plex" }));
+  const tab = page.waitForEvent("popup");
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(plexampUrl);
+  await expect(await tab).toHaveURL(webUrl);
+  await expect(page).toHaveURL("/");
 });
 
 test.describe("mobile recent albums", () => {

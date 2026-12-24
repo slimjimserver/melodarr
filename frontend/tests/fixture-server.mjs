@@ -221,6 +221,7 @@ const fixtureHandler = async (request, response, benchmarkHandler) => {
     layout: { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] },
     pending: [], recent: [],
   });
+  if (url.pathname === "/api/discover/albums-of-the-week") return send(response, 200, { items: [] });
   if (url.pathname === "/api/me/new-releases" || url.pathname === "/api/me/upcoming-releases" || url.pathname === "/api/me/followed-artists") {
     return send(response, 200, { items: [], page: 1, limit: 6, total: 0, hasMore: false,
       followedCount: 0, pendingCount: 0, retryingCount: 0 });

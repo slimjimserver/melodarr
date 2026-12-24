@@ -212,6 +212,20 @@
       <div data-section="pending"></div>
       <div data-section="recent"></div>
       <section class="recommendations" aria-label="Music recommendations" data-section="recommendations">
+        <div data-recommendation-row="weekly">
+          <section id="weekly-shelf" class="followed-releases discover-shelf" aria-labelledby="weekly-title" hidden>
+            <div class="followed-heading">
+              <h2 id="weekly-title">Albums of the week</h2>
+              <div class="weekly-source"><img src="/icons/deezer.svg" width="17" height="17" alt="">Deezer · <span></span></div>
+              <a id="open-weekly" href="/discover/albums-of-the-week">View all <span aria-hidden="true">→</span></a>
+              <div class="followed-release-controls">
+                <button id="weekly-previous" class="outline" type="button" aria-label="Previous albums" aria-controls="weekly-list" disabled></button>
+                <button id="weekly-next" class="outline" type="button" aria-label="Next albums" aria-controls="weekly-list"></button>
+              </div>
+            </div>
+            <div id="weekly-list" class="followed-release-list recommendation-carousel" role="group" aria-roledescription="carousel" aria-labelledby="weekly-title" tabindex="0"></div>
+          </section>
+        </div>
         <div id="recommendation-results"></div>
       </section>
       </div>
@@ -231,6 +245,12 @@
     </section>
 
     <section id="following" class="view"></section>
+
+    <section id="weekly" class="view" aria-labelledby="weekly-grid-title">
+      <a class="following-back" href="/">← Back to Discover</a>
+      <h1 id="weekly-grid-title">Albums of the week</h1>
+      <div class="weekly-source"><img src="/icons/deezer.svg" width="17" height="17" alt="">Deezer · <span>Loading albums…</span></div>
+    </section>
 
     <section id="detail" class="view">
       <div class="detail-heading">

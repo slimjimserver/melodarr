@@ -51,6 +51,18 @@
 .followed-release-card :focus-visible { outline-offset: -2px; }
 .followed-release-action img { width: 14px; height: 14px; }
 .followed-release-state { color: var(--foreground-muted); }
+.followed-release-state.release-requested,
+:root button.release-requested:disabled {
+  color: var(--requested);
+  opacity: 1;
+  cursor: default;
+}
+:root button.followed-release-action.release-requested:disabled {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
 .followed-pagination { justify-content: flex-start; margin-top: 14px; font-size: 13px; color: var(--foreground-muted); }
 .followed-text-action { min-height: 44px; border: 0; background: transparent; padding: 0 2px; color: var(--accent-bright); font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .followed-artists { margin: 14px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }

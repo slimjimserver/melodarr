@@ -1,0 +1,62 @@
+#weekly h1 { font-size: clamp(26px, 3.2vw, 40px); line-height: 1.15; letter-spacing: -.04em; }
+#weekly-shelf .followed-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  grid-template-areas: "title all controls" "source all controls";
+  gap: 6px 12px;
+  margin-bottom: 12px;
+}
+#weekly-title { grid-area: title; }
+#open-weekly { grid-area: all; justify-self: end; }
+#weekly-shelf .followed-release-controls { grid-area: controls; }
+#weekly-shelf .followed-release-controls button { border-radius: var(--radius-control); }
+#weekly-previous::before { transform: translateX(2px) rotate(-135deg); }
+.weekly-source {
+  grid-area: source;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 14px;
+  color: var(--foreground-muted);
+}
+#weekly .weekly-source { margin: 8px 0 20px; }
+#weekly-list { --weekly-columns: 6; --weekly-gap: clamp(10px, 1.4vw, 18px); }
+#weekly-list.following-grid {
+  grid-template-columns: repeat(var(--weekly-columns), minmax(0, 1fr));
+  gap: 28px var(--weekly-gap);
+}
+#weekly-list.recommendation-carousel {
+  gap: var(--weekly-gap);
+  --recommendation-art-size: calc((100% + var(--weekly-gap)) / var(--weekly-columns) - var(--weekly-gap));
+}
+#weekly-list .recommendation-art { width: 100%; height: auto; }
+#weekly-list .followed-release-date { display: none; }
+#weekly-list .followed-release-info :is(h3, span:not(.followed-release-date)) {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+@media (max-width: 1100px) {
+  #weekly-list { --weekly-columns: 5; }
+}
+@media (max-width: 900px) {
+  #weekly-list { --weekly-columns: 4; }
+}
+@media (max-width: 700px) {
+  #weekly-list { --weekly-columns: 3; }
+}
+@media (max-width: 540px) {
+  #weekly-list { --weekly-columns: 2; }
+  #weekly-shelf .followed-heading {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title all" "source controls";
+    gap: 0 6px;
+  }
+  #weekly-shelf .followed-heading h2 { font-size: 19px; }
+  #weekly-shelf #open-weekly { min-height: 44px; padding-inline: 6px; }
+  .weekly-source { font-size: 13px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #weekly-list { scroll-behavior: auto; }
+}

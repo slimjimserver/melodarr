@@ -36,7 +36,7 @@ async function signIn(page: Page, username = "ada") {
 
 test.beforeEach(async ({ request }) => { await request.post("/__reset"); });
 
-test("Discover shows just the follow rows and chart without taste or refresh controls", async ({ page }) => {
+test("Discover shows the follow rows and chart when the weekly selection is empty", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
   await fixture(page);
@@ -62,7 +62,8 @@ test("Discover shows just the follow rows and chart without taste or refresh con
   await expect(results.getByRole("button", { name: "Hide Similar to artists you follow" })).toBeVisible();
   await page.getByRole("button", { name: "Customize", exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "Similar to artists you follow", exact: true })).toBeChecked();
-  await expect(page.locator("#layout-rows input")).toHaveCount(3);
+  await expect(page.getByRole("checkbox", { name: "Albums of the week", exact: true })).toBeChecked();
+  await expect(page.locator("#layout-rows input")).toHaveCount(4);
   await expect(page.locator("#discover-layout")).not.toContainText("More from artists you love");
   await page.keyboard.press("Escape");
   expect(requests.filter(url => url === "/api/discover")).toHaveLength(1);

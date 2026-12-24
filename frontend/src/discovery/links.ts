@@ -68,6 +68,14 @@ export function createPlexIconLink({ url, plexampUrl }: PlexLink) {
     "service-icon-link", destination.openInNewTab);
 }
 
+export function createShelfPlexLink(plexUrl: string, plexampUrl = "") {
+  const destination = mobilePlexDestination(plexUrl, plexampUrl);
+  const link = createServiceIconLink(destination.url, "/icons/plex.svg", destination.label,
+    "outline followed-release-action", destination.openInNewTab);
+  link.append(destination.label);
+  return link;
+}
+
 export function plexampArtistUrl(plexArtist: PlexArtist) {
   if (plexArtist.plexampUrl) return plexArtist.plexampUrl;
   const plexGuid = [plexArtist.plexGuid, ...(plexArtist.guids || [])]

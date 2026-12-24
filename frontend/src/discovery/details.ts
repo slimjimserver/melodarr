@@ -19,7 +19,7 @@ export type DetailActionContext = {
   detail?: DetailReference;
 };
 export type DetailOrigin = {
-  view: "discover" | "following" | "library";
+  view: "discover" | "following" | "weekly" | "library";
   scrollY: number;
   searchResultId?: string;
 };

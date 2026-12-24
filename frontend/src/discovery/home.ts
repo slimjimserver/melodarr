@@ -4,7 +4,7 @@ import type { FollowedRelease } from "./catalog";
 import type { Cards } from "./cards";
 import { createCarouselArtwork } from "./artwork";
 import { createLayout, type Layout } from "./layout";
-import { createServiceIconLink } from "./links";
+import { createShelfPlexLink } from "./links";
 
 interface RecentAlbum {
   id: string;
@@ -46,12 +46,9 @@ function recentCard(album: RecentAlbum, shelfReleaseLink: Cards["shelfReleaseLin
   content.append(createCarouselArtwork(album), info);
   card.append(content);
 
-  const url = album.plexampUrl || album.plexUrl;
-  if (url) {
-    const label = album.plexampUrl ? "Open in Plexamp" : "Open in Plex";
-    const action = createServiceIconLink(url, "/icons/plex.svg", label, "outline followed-release-action", !album.plexampUrl);
-    action.setAttribute("aria-label", [label, album.name, album.artist].filter(Boolean).join(" · "));
-    action.append(label);
+  if (album.plexUrl) {
+    const action = createShelfPlexLink(album.plexUrl, album.plexampUrl);
+    action.setAttribute("aria-label", [action.title, album.name, album.artist].filter(Boolean).join(" · "));
     card.append(action);
   }
   return card;

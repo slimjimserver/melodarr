@@ -8,7 +8,7 @@ from .media_urls import release_group_cover_art
 from .services import lidarr, plex
 
 SECTIONS = ("followed", "upcoming", "pending", "recent", "recommendations")
-RECOMMENDATION_ROWS = ("requests", "discovery", "charts")
+RECOMMENDATION_ROWS = ("requests", "discovery", "charts", "weekly")
 LIMIT = 12
 
 

@@ -12,10 +12,11 @@ from ..responses import api_error, request_json_object
 from ..search import planning, service
 from ..search.identity import normalize_text
 from ..security import current_user, login_or_api_key_required, login_required
-from ..services import animethemes, charts, lastfm
+from ..services import animethemes, charts, lastfm, weekly_albums
 from ..storage import get_lastfm_api_key
 from ..workers import recommendations as recommendation_worker
 from ._safe_errors import public_exception_message
+from .music import followed_release_availability
 
 blueprint = Blueprint("discovery", __name__)
 logger = logging.getLogger(__name__)
@@ -215,6 +216,19 @@ def cached_discover():
     user_id = current_user()["id"]
     payload = charts.with_cached_charts(_personal_snapshot(user_id))
     return jsonify(recommendation_feed.current_feed(user_id, payload))
+
+
+@blueprint.get("/api/discover/albums-of-the-week")
+@login_required
+def albums_of_the_week():
+    # Editorial selections are not missing-album recommendations. Availability
+    # determines each card's action, never its membership or position.
+    data = weekly_albums.snapshot()
+    states = followed_release_availability([item["id"] for item in data["items"]])
+    items = [{**item, **states[item["id"]]} for item in data["items"]]
+    response = jsonify({**data, "items": items})
+    response.cache_control.no_store = True
+    return response
 
 
 @blueprint.get("/api/discover/charts")

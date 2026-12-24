@@ -217,6 +217,19 @@ def _feed_window(user_id, upcoming=False):
     )
 
 
+def catalog_releases_on(dates):
+    """Return public MusicBrainz credits and group IDs, independent of who follows whom."""
+    if not dates:
+        return []
+    placeholders = ", ".join("?" for _ in dates)
+    with db() as connection:
+        return connection.execute(
+            f"""SELECT DISTINCT release_mbid, title, artist_credit, release_date
+                FROM followed_artist_releases WHERE release_date IN ({placeholders})""",
+            tuple(dates),
+        ).fetchall()
+
+
 def feed_release_ids(user_id, mbids):
     """Restrict a status refresh to the listener's current feed without paging it."""
     if not mbids:

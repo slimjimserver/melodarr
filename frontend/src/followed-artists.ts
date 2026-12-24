@@ -1,4 +1,5 @@
 import { showToast } from "./ui";
+import { moveAlbums, navigateAlbums } from "./discovery/carousel";
 import type { DiscoverySession } from "./discovery/client";
 import type { FollowedRelease, MusicAvailability } from "./discovery/catalog";
 
@@ -174,18 +175,10 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
     next.disabled = releases.scrollLeft >= end - 1 && (!hasMore || loading);
   }
 
-  function move(direction: number) {
-    const first = releases.firstElementChild;
-    if (!first) return;
-    const step = first.getBoundingClientRect().width + parseFloat(getComputedStyle(releases).columnGap);
-    const count = Math.max(1, Math.floor(releases.clientWidth / step));
-    releases.scrollBy({ left: direction * step * count });
-  }
-
-  previous.addEventListener("click", () => move(-1));
+  previous.addEventListener("click", () => moveAlbums(releases, -1));
   next.addEventListener("click", async () => {
     if (releases.scrollLeft + releases.clientWidth >= releases.scrollWidth - 1) await loadFeed(true);
-    move(1);
+    moveAlbums(releases, 1);
   });
   releases.addEventListener("scroll", () => {
     updateControls();
@@ -194,19 +187,7 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
     }
   }, { passive: true });
   new ResizeObserver(updateControls).observe(releases);
-  releases.addEventListener("keydown", event => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const current = (event.target as HTMLElement).closest("article");
-    let target: Element | null | undefined;
-    if (event.key === "ArrowRight") target = current ? current.nextElementSibling : releases.firstElementChild;
-    else if (event.key === "ArrowLeft") target = current?.previousElementSibling;
-    else if (event.key === "Home") target = releases.firstElementChild;
-    else if (event.key === "End") target = releases.lastElementChild;
-    else return;
-    event.preventDefault();
-    target?.querySelector<HTMLElement>(".recommendation-open")?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  });
+  navigateAlbums(releases);
 
   async function loadFeed(append = false) {
     if (!visible() || loading || (append && !feedPages.at(-1)?.hasMore)) return;

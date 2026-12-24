@@ -13,6 +13,7 @@ export const albumRows = {
   discovery: "Try something new",
 };
 const rows: Record<string, string> = {
+  weekly: "Albums of the week",
   ...albumRows,
   charts: "Popular albums right now",
 };

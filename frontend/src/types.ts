@@ -35,7 +35,7 @@ export interface AppElement extends HTMLElement {
   fetchPriority: string;
 }
 export type AccountPage = "profile" | "requests" | "general" | "linked-accounts" | "notifications" | "invitations";
-export type AppView = "discover" | "following" | "detail" | "library" | "settings" | "account" | "rooms";
+export type AppView = "discover" | "following" | "weekly" | "detail" | "library" | "settings" | "account" | "rooms";
 export type SettingsPage = "services" | "notifications" | "requests" | "users" | "jobs";
 export type ThemeName = "midnight" | "warm";
 

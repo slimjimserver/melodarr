@@ -4,7 +4,7 @@ import { createServiceIconLink, detailPath, interceptInternalLink, releaseGroupD
 import type { DetailActions, DetailKind, DetailView } from "./details";
 import type { DiscoveryClient, DiscoverySession } from "./client";
 import type { Cards } from "./cards";
-import { animeCandidatePlexLink, requestStatusLabel, updateAnimeCandidateAction } from "./availability";
+import { animeCandidatePlexLink, setReleaseLabel, updateAnimeCandidateAction } from "./availability";
 import type { ReleaseGroup, ReleaseGroupDetail } from "./catalog";
 import type {
   AnimeAssociation,
@@ -1086,14 +1086,11 @@ export function createAnimePages(
     button.type = "button";
     function updateAction() {
       card.dataset.releaseGroupId = selected ? String(selected.id) : "";
-      button.disabled = !selected || Boolean(selected.fullyAvailableInLidarr)
-        || Boolean(selected.availabilityPending)
-        || ["queued", "downloading"].includes(String(selected.requestStatus || ""));
-      button.textContent = !selected ? "Choose release"
-        : selected.fullyAvailableInLidarr ? "Available"
-        : ["queued", "downloading"].includes(String(selected.requestStatus || "")) ? requestStatusLabel(selected)
-        : selected.availabilityPending ? "Requested"
-        : selected.availableInLidarr ? "Search missing" : "Request";
+      if (selected) updateAnimeCandidateAction(button, selected);
+      else {
+        button.disabled = true;
+        setReleaseLabel(button, "Choose release");
+      }
     }
     if (groups.length > 1) {
       const select = document.createElement("select");

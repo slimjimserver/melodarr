@@ -32,7 +32,7 @@ The browser uses the separate followed-artist endpoints for release dates.
 `PUT /api/me/discover/layout` saves a JSON object for the current account.
 Supply the session's `X-CSRF-Token`. Include each section exactly once in
 `order`. The `hidden` list can also contain recommendation rows named
-`requests`, `discovery` and `charts`. Hiding a row leaves the
+`weekly`, `requests`, `discovery` and `charts`. Hiding a row leaves the
 account's followed artists unchanged.
 
 ```json
@@ -41,6 +41,16 @@ account's followed artists unchanged.
   "hidden": ["recent", "charts"]
 }
 ```
+
+`GET /api/discover/albums-of-the-week` returns the session-only selection for
+the Discover carousel and `/discover/albums-of-the-week` grid. The worker
+matches up to 100 albums from Deezer’s public US website against MusicBrainz.
+`items` preserves source order and distinct editions, with `id` set to the
+release-group MBID and `sourceId` to the Deezer album ID. Only unmatched albums
+are omitted. Each card gets the same cached availability and request status
+as followed releases. `updated` is the last successful refresh in Unix seconds.
+`stale` marks a saved selection past its 24-hour refresh interval. With no
+saved selection, `items` is empty and `pending` indicates a refresh in progress.
 
 ## Artist follows and new releases (browser session)
 

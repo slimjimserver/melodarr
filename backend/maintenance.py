@@ -65,6 +65,7 @@ def _automatic_jobs(delivery_status, anime_status):
         *({"id": f"chart-{country}", "name": f"Album charts · {name}"}
           for country, name in CHART_COUNTRIES.items()),
         {"id": "anime-artists", "name": "Anime theme matching", **anime_status},
+        {"id": "weekly-albums", "name": "Albums of the week · Deezer"},
     ]
 
 
