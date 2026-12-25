@@ -1,6 +1,6 @@
 import { $, isPlainPrimaryClick, skeletonBlock } from "../ui";
 import { releaseShelf } from "./home";
-import { moveAlbums, navigateAlbums } from "./carousel";
+import { moveAlbums, navigateAlbums, observeAlbumScroll, syncAlbumControls } from "./carousel";
 import { albumRows } from "./layout";
 import { createCarouselArtwork } from "./artwork";
 import { detailPath, interceptInternalLink } from "./links";
@@ -260,13 +260,10 @@ export function createRecommendations(
       window.dispatchEvent(new Event("melodarr-open-popular"));
     });
     function controls() {
-      if (!list.clientWidth || list.classList.contains("following-grid")) return;
-      const end = list.scrollWidth - list.clientWidth;
-      carouselControls.hidden = end <= 1;
-      previous.disabled = list.scrollLeft <= 1;
-      next.disabled = list.scrollLeft >= end - 1;
+      if (list.classList.contains("following-grid")) return;
+      syncAlbumControls(list, carouselControls, previous, next);
     }
-    list.addEventListener("scroll", controls, { passive: true });
+    const stopScroll = observeAlbumScroll(list, controls);
     const resize = new ResizeObserver(controls);
     resize.observe(list);
     navigateAlbums(list);
@@ -328,7 +325,7 @@ export function createRecommendations(
         if (!id || (card as HTMLElement).dataset.itemId === id) rendered[index] = "";
       });
     }
-    return { section, list, open, controls, update, invalidate, reset: () => resize.disconnect() };
+    return { section, list, open, controls, update, invalidate, reset: () => { stopScroll(); resize.disconnect(); } };
   }
 
   function updateChart(data: CountryCharts) {

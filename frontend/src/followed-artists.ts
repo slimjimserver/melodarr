@@ -1,5 +1,5 @@
 import { showToast } from "./ui";
-import { moveAlbums, navigateAlbums } from "./discovery/carousel";
+import { moveAlbums, navigateAlbums, observeAlbumScroll, syncAlbumControls } from "./discovery/carousel";
 import type { DiscoverySession } from "./discovery/client";
 import type { FollowedRelease, MusicAvailability } from "./discovery/catalog";
 
@@ -168,11 +168,7 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
   }
 
   function updateControls() {
-    const end = releases.scrollWidth - releases.clientWidth;
-    const hasMore = feedPages.at(-1)?.hasMore;
-    controls.hidden = releases.hidden || (end <= 1 && !hasMore);
-    previous.disabled = releases.scrollLeft <= 1;
-    next.disabled = releases.scrollLeft >= end - 1 && (!hasMore || loading);
+    return syncAlbumControls(releases, controls, previous, next, feedPages.at(-1)?.hasMore, loading);
   }
 
   previous.addEventListener("click", () => moveAlbums(releases, -1));
@@ -180,12 +176,12 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
     if (releases.scrollLeft + releases.clientWidth >= releases.scrollWidth - 1) await loadFeed(true);
     moveAlbums(releases, 1);
   });
-  releases.addEventListener("scroll", () => {
-    updateControls();
-    if (releases.scrollLeft + releases.clientWidth * 2 >= releases.scrollWidth && feedPages.at(-1)?.hasMore) {
+  observeAlbumScroll(releases, () => {
+    const { left, width, scrollWidth } = updateControls();
+    if (left + width * 2 >= scrollWidth && feedPages.at(-1)?.hasMore) {
       void loadFeed(true);
     }
-  }, { passive: true });
+  });
   new ResizeObserver(updateControls).observe(releases);
   navigateAlbums(releases);
 

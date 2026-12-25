@@ -1,5 +1,5 @@
 import { $, isPlainPrimaryClick } from "../ui";
-import { moveAlbums, navigateAlbums } from "./carousel";
+import { moveAlbums, navigateAlbums, observeAlbumScroll, syncAlbumControls } from "./carousel";
 import type { Cards, ShelfRelease } from "./cards";
 import type { DiscoveryClient, DiscoverySession } from "./client";
 import type { createLayout } from "./layout";
@@ -12,8 +12,8 @@ export function createWeeklyAlbums(
   const shelf = $("#weekly-shelf");
   const grid = $("#weekly");
   const list = $("#weekly-list");
-  const previous = $("#weekly-previous");
-  const next = $("#weekly-next");
+  const previous = $<HTMLButtonElement>("#weekly-previous");
+  const next = $<HTMLButtonElement>("#weekly-next");
   const open = $("#open-weekly");
   let request: AbortController | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -22,11 +22,8 @@ export function createWeeklyAlbums(
   let rendered: string[] = [];
 
   function controls() {
-    if (!list.clientWidth || !shelf.contains(list)) return;
-    const end = list.scrollWidth - list.clientWidth;
-    previous.parentElement!.hidden = end <= 1;
-    previous.disabled = list.scrollLeft <= 1;
-    next.disabled = list.scrollLeft >= end - 1;
+    if (!shelf.contains(list)) return;
+    syncAlbumControls(list, previous.parentElement!, previous, next);
   }
 
   function display(data: Selection) {
@@ -145,7 +142,7 @@ export function createWeeklyAlbums(
   }, { capture: true });
   previous.addEventListener("click", () => moveAlbums(list, -1));
   next.addEventListener("click", () => moveAlbums(list, 1));
-  list.addEventListener("scroll", controls, { passive: true });
+  observeAlbumScroll(list, controls);
   new ResizeObserver(controls).observe(list);
   navigateAlbums(list);
   document.addEventListener("visibilitychange", schedule);

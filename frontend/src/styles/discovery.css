@@ -87,7 +87,9 @@
 .recommendation-carousel::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--border-hover); }
 /* Keep a visible mouse-draggable track on desktop; touch shelves retain their swipe layout. */
 @media (min-width: 701px) and (hover: hover) and (pointer: fine) {
-  .recommendation-carousel { scrollbar-color: var(--foreground-muted) var(--surface-solid); }
+  /* Direct thumb dragging should track the pointer, not snap to an album. */
+  .recommendation-carousel { scroll-snap-type: none; scrollbar-color: var(--foreground-muted) var(--surface-solid); }
+  .recommendation-carousel.followed-release-list { scroll-behavior: auto; }
   @supports selector(::-webkit-scrollbar) {
     /* Chromium's standard scrollbar-color otherwise overrides the custom track and thumb. */
     .recommendation-carousel { scrollbar-color: auto; }

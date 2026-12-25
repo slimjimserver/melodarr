@@ -86,3 +86,69 @@ test.describe("desktop Discover scrollbars", () => {
     }
   });
 });
+
+test("rapid desktop scrollbar reversals follow the thumb without snapping after release", async ({ page }) => {
+  await fixture(page, 48);
+  for (const section of sections) {
+    const shelf = page.locator(`[data-section="${section}"] .recommendation-carousel`);
+    await expect(shelf.locator("article")).toHaveCount(48);
+    await shelf.scrollIntoViewIfNeeded();
+    const geometry = await shelf.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      const thumb = el.clientWidth * el.clientWidth / el.scrollWidth;
+      return {
+        start: bounds.left + thumb / 2,
+        y: bounds.bottom - (el.offsetHeight - el.clientHeight) / 2,
+        travel: el.clientWidth - thumb,
+        end: el.scrollWidth - el.clientWidth,
+        snap: getComputedStyle(el).scrollSnapType,
+        behavior: getComputedStyle(el).scrollBehavior,
+      };
+    });
+    expect(geometry.travel, section).toBeGreaterThan(0);
+    await page.mouse.move(geometry.start, geometry.y);
+    await page.mouse.down();
+    try {
+      for (const fraction of [.85, .12, .9, .21, .75, .33]) {
+        await page.mouse.move(geometry.start + geometry.travel * fraction, geometry.y, { steps: 2 });
+        // Native scrollbars must follow the held pointer rather than animating toward
+        // a previously snapped album. The tolerance covers integer scrollbar geometry.
+        await expect.poll(async () => Math.abs(await shelf.evaluate(el => el.scrollLeft) - geometry.end * fraction), {
+          message: section + " at " + fraction,
+        }).toBeLessThan(geometry.end * .022 + 8);
+      }
+    } finally {
+      await page.mouse.up();
+    }
+    const releasedAt = await shelf.evaluate(el => el.scrollLeft);
+    // Allow any post-release smooth/snap animation to finish.
+    await page.waitForTimeout(350);
+    expect(Math.abs(await shelf.evaluate(el => el.scrollLeft) - releasedAt), section).toBeLessThanOrEqual(2);
+    expect(geometry.snap, section).toBe("none");
+    expect(geometry.behavior, section).toBe("auto");
+  }
+});
+
+test("carousel controls coalesce a burst of scroll events into one frame of layout reads", async ({ page }) => {
+  await fixture(page, 48);
+  for (const section of ["followed", "weekly", "charts"]) {
+    const shelf = page.locator(`[data-section="${section}"] .recommendation-carousel`);
+    await expect(shelf.locator("article")).toHaveCount(48);
+    await shelf.scrollIntoViewIfNeeded();
+    const reads = await shelf.evaluate(async el => {
+      const native = Object.getOwnPropertyDescriptor(Element.prototype, "scrollWidth")!.get!;
+      let geometryReads = 0;
+      Object.defineProperty(el, "scrollWidth", {
+        configurable: true, get() { geometryReads++; return native.call(this); },
+      });
+      try {
+        for (let i = 0; i < 60; i++) el.dispatchEvent(new Event("scroll"));
+        await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
+        return geometryReads;
+      } finally {
+        Reflect.deleteProperty(el, "scrollWidth");
+      }
+    });
+    expect(reads, section).toBeLessThanOrEqual(3);
+  }
+});
