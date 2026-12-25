@@ -97,6 +97,11 @@ for (const width of [1280, 390]) {
         const artwork: Route[] = [];
         await page.route("**/api/discover", route => { discover = route; });
         await page.route("**/api/artwork/**", route => { artwork.push(route); });
+        if (variant === "popular albums") {
+          await page.route("**/api/discover/albums-of-the-week", route => route.fulfill({ json: {
+            items: artworkItems().map(item => ({ ...item, id: "weekly-" + item.id, coverArt: "" })),
+          } }));
+        }
         await page.goto("/", { waitUntil: "domcontentloaded" });
 
         const skeleton = page.locator("#recommendation-results .skeleton-art");
@@ -112,12 +117,15 @@ for (const width of [1280, 390]) {
         await cards.last().scrollIntoViewIfNeeded();
         await cards.first().scrollIntoViewIfNeeded();
         await expect.poll(() => artwork.length).toBe(2);
-        const before = await expectAligned(cards, size);
-        expect(before[0].width).toBe(skeletonBox!.width);
+        const weeklyArtwork = page.locator("#weekly-list .recommendation-art").first();
+        if (variant === "popular albums") await expect(weeklyArtwork).toBeVisible();
+        const expectedSize = variant === "popular albums" ? (await weeklyArtwork.boundingBox())!.width : size;
+        const before = await expectAligned(cards, expectedSize);
+        if (variant !== "popular albums") expect(before[0].width).toBe(skeletonBox!.width);
 
         await releaseArtwork(artwork);
         await expectSettled(cards);
-        const after = await expectAligned(cards, size);
+        const after = await expectAligned(cards, expectedSize);
         expect(after).toEqual(before);
         expect(after[0].radius).toBe("12px");
         expect(after[0].overflow).toBe("hidden");

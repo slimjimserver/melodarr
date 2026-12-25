@@ -265,31 +265,11 @@ def current_feed(user_id, payload, *, chart_trace=None):
     plex_albums = plex_index.get("releaseGroupsByMbid", {})
     plex_names = {(item.get("artistName", "").casefold(), item.get("name", "").casefold())
                   for item in plex_index.get("snapshot", {}).get("releaseGroups", [])}
-    candidates = [*payload.get("candidates", []), *payload.get("popularCandidates", [])]
+    candidates = payload.get("candidates", [])
     pending = pending_lidarr_search_mbids(item["id"] for item in candidates if item["kind"] == "release-group")
     result = []
     for item in candidates:
-        is_requested = item["id"].casefold() in requested
-        if chart_trace is not None and item.get("lane") == "popular":
-            mbid = item["id"]
-            status = albums.get(mbid.casefold(), {})
-            reasons = []
-            if is_requested:
-                reasons.append("requested")
-            if status.get("fullyAvailable"):
-                reasons.append("lidarr_available")
-            if mbid.casefold() in pending:
-                reasons.append("lidarr_search_pending")
-            if mbid.casefold() in downloads:
-                reasons.append("download_pending")
-            if mbid in plex_albums:
-                reasons.append("plex_mbid")
-            if (item.get("artist", "").casefold(), item["name"].casefold()) in plex_names:
-                reasons.append("plex_name")
-            chart_trace[(item.get("chartCountry", "us"), item.get("chartRank"))] = {
-                "exclusions": reasons, "disposition": reasons[0] if reasons else "candidate",
-            }
-        if is_requested or item["kind"] != "release-group":
+        if item["id"].casefold() in requested or item["kind"] != "release-group":
             continue
         if item.get("lane") == "discovery" and item.get("artistId") in artists:
             continue
@@ -301,24 +281,24 @@ def current_feed(user_id, payload, *, chart_trace=None):
             or (item.get("artist", "").casefold(), item["name"].casefold()) in plex_names
         ):
             continue
-        availability = "partial" if status.get("trackFileCount") else "missing"
-        if not status and item.get("lane") == "popular":
-            availability = "unknown"
-        result.append({**item, "availability": availability})
+        result.append({**item, "availability": "partial" if status.get("trackFileCount") else "missing"})
     sections = select_sections(item for item in result if item.get("lane") != "popular")
-    featured = {(item["kind"], item["id"]) for section in sections for item in section["items"]}
-    popular = [item for item in result if item.get("lane") == "popular"
-               and (item["kind"], item["id"]) not in featured]
+
+    # Like the editorial selection, chart membership is determined by provider
+    # rank and matching, not by this listener's library or request history.
+    # Use the same cached availability and exact-release request semantics.
+    from .routes.music import followed_release_availability
+
+    chart_items = [item for item in payload.get("popularCandidates", []) if item["kind"] == "release-group"]
+    states = followed_release_availability(list(dict.fromkeys(item["id"] for item in chart_items)), lidarr_groups=albums)
+    popular = [{**item, **states[item["id"]]} for item in chart_items]
     if chart_trace is not None:
-        for item in result:
-            if item.get("lane") != "popular":
-                continue
-            outcome = chart_trace[(item.get("chartCountry", "us"), item.get("chartRank"))]
-            if (item["kind"], item["id"]) in featured:
-                outcome["exclusions"].append("featured_elsewhere")
-                outcome["disposition"] = "featured_elsewhere"
-            else:
-                outcome["disposition"] = "final_requestable"
+        for item in popular:
+            availability = item["availability"]
+            chart_trace[(item.get("chartCountry", "us"), item.get("chartRank"))] = {
+                "exclusions": [], "availability": availability,
+                "disposition": "final_requestable" if availability in ("missing", "partial") else "visible_" + availability,
+            }
     return {**{key: value for key, value in payload.items() if key not in {"candidates", "popularCandidates", "followedIds"}},
             "sections": sections,
             "popularAlbums": [item for item in popular if item.get("chartCountry", "us") == "us"],

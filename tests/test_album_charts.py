@@ -13,8 +13,8 @@ import requests
 from backend import chart_diagnostics
 from backend import recommendation_feed as feed
 from backend.api_cache import set_cache_document
-from backend.services import charts
-from backend.storage import record_request, save_recommendation_cache
+from backend.services import charts, lidarr, plex
+from backend.storage import enqueue_lidarr_search, record_request, save_recommendation_cache, save_service
 from tests.helpers import DatabaseTestCase
 
 
@@ -302,18 +302,20 @@ class AlbumChartTests(DatabaseTestCase):
         }, charts.CHART_TTL)
         trace = {}
         feed.current_feed(user_id, charts.with_cached_charts({"candidates": []}), chart_trace=trace)
-        self.assertEqual(trace[("us", 1)]["disposition"], "lidarr_available")
-        self.assertEqual(trace[("us", 2)]["disposition"], "requested")
+        self.assertEqual(trace[("us", 1)]["disposition"], "visible_available")
+        self.assertEqual(trace[("us", 2)]["disposition"], "visible_requested")
         self.assertEqual(trace[("us", 3)]["disposition"], "final_requestable")
         summary = chart_diagnostics.build_report("us", user_id)["summary"]
-        self.assertEqual(summary["personallyExcluded"], 2)
+        self.assertEqual(summary["personallyExcluded"], 0)
+        self.assertEqual(summary["finalVisible"], 3)
         self.assertEqual(summary["finalRequestable"], 1)
-        self.assertEqual(summary["primaryExclusionReasons"]["lidarr_available"], 1)
-        self.assertEqual(summary["primaryExclusionReasons"]["requested"], 1)
+        self.assertEqual(summary["primaryExclusionReasons"]["lidarr_available"], 0)
+        self.assertEqual(summary["primaryExclusionReasons"]["requested"], 0)
         result = self.client.get("/api/discover").get_json()
         self.assertTrue(result["pending"])
         self.assertEqual(result["sections"], [])
-        self.assertEqual([item["id"] for item in result["popularAlbums"]], ["fresh"])
+        self.assertEqual([(item["id"], item["availability"]) for item in result["popularAlbums"]],
+                         [("owned", "available"), ("requested", "requested"), ("fresh", "missing")])
         self.assertNotIn("popularCandidates", result)
         self.assertNotIn("feedback", result["popularAlbums"][0])
         self.assertNotIn("dismissed", summary["primaryExclusionReasons"])
@@ -329,7 +331,7 @@ class AlbumChartTests(DatabaseTestCase):
         self.assertEqual(result["popularAlbums"][0]["id"], "chart")
         self.assertEqual(payload["candidates"], [])
 
-    def test_an_album_already_featured_personally_is_not_repeated_in_the_chart(self):
+    def test_an_album_featured_personally_keeps_its_chart_rank(self):
         self.register()
         with self.client.session_transaction() as session:
             user_id = session["user_id"]
@@ -338,8 +340,8 @@ class AlbumChartTests(DatabaseTestCase):
         trace = {}
         result = feed.current_feed(user_id, payload, chart_trace=trace)
         self.assertEqual(result["sections"][0]["items"][0]["id"], "same")
-        self.assertEqual(result["popularAlbums"], [])
-        self.assertEqual(trace[("us", 2)]["disposition"], "featured_elsewhere")
+        self.assertEqual([item["id"] for item in result["popularAlbums"]], ["same"])
+        self.assertEqual(trace[("us", 2)]["disposition"], "final_requestable")
 
     @patch("backend.services.musicbrainz.search")
     @patch("backend.services.charts.cached_json_get")
@@ -388,7 +390,7 @@ class AlbumChartTests(DatabaseTestCase):
         get.assert_not_called()
 
     @patch("backend.services.charts.cached_popular_albums")
-    def test_both_charts_filter_requested_albums(self, popular):
+    def test_both_charts_keep_requested_albums(self, popular):
         self.register()
         with self.client.session_transaction() as session:
             user_id = session["user_id"]
@@ -404,8 +406,44 @@ class AlbumChartTests(DatabaseTestCase):
         save_recommendation_cache(user_id, payload)
         record_request(user_id, "release-group", "shared", "shared")
         data = self.client.get("/api/discover").get_json()
-        self.assertEqual([item["id"] for item in data["popularAlbumsByCountry"]["us"]], ["us-only"])
-        self.assertEqual([item["id"] for item in data["popularAlbumsByCountry"]["jp"]], ["jp-only"])
+        self.assertEqual([(item["id"], item["availability"]) for item in data["popularAlbumsByCountry"]["us"]],
+                         [("shared", "requested"), ("us-only", "missing")])
+        self.assertEqual([(item["id"], item["availability"]) for item in data["popularAlbumsByCountry"]["jp"]],
+                         [("shared", "requested"), ("jp-only", "missing")])
         self.assertNotIn("popularCandidates", data)
         self.assertEqual(self.client.get("/api/discover/charts").get_json()["popularAlbumsByCountry"],
                          data["popularAlbumsByCountry"])
+
+    def test_chart_membership_and_availability_match_weekly_selection(self):
+        self.register()
+        with self.client.session_transaction() as session:
+            user_id = session["user_id"]
+        ids = [key(name) for name in ("plex", "lidarr", "requested", "queued", "downloading", "partial", "monitored")]
+        items = [{"id": mbid, "name": str(rank), "artist": "Artist", "kind": "release-group",
+                  "lane": "popular", "chartRank": rank} for rank, mbid in enumerate(ids, 1)]
+        set_cache_document(charts.CACHE_NAMESPACE, "current", {"items": items, "status": "ok"}, charts.CHART_TTL)
+        save_service("plex", {"url": "http://plex", "machineIdentifier": "fixture"})
+        record_request(user_id, "release-group", ids[2], "Requested")
+        record_request(user_id, "artist", "tracked-artist", "Artist")
+        enqueue_lidarr_search(user_id, ids[3], 1, 1, "Queued")
+        with (
+            patch.object(plex, "cached_library_index", return_value={
+                "releaseGroupsByMbid": {ids[0]: [{"url": "https://app.plex.tv/album"}]},
+            }),
+            patch.object(lidarr, "cached_library_availability", return_value={
+                ids[1]: {"fullyAvailable": True}, ids[5]: {"trackFileCount": 1, "monitored": True},
+                ids[6]: {"trackFileCount": 0, "monitored": True, "artistMbid": "tracked-artist"},
+            }),
+            patch.object(lidarr, "cached_download_availability", return_value={
+                ids[4]: {"status": "downloading", "progress": 60},
+            }),
+        ):
+            full = self.client.get("/api/discover").get_json()["popularAlbums"]
+            chart_only = self.client.get("/api/discover/charts").get_json()["popularAlbums"]
+        self.assertEqual(full, chart_only)
+        self.assertEqual([item["id"] for item in full], ids)
+        self.assertEqual([item["chartRank"] for item in full], list(range(1, 8)))
+        self.assertEqual([item["availability"] for item in full],
+                         ["available", "available", "requested", "queued", "downloading", "partial", "missing"])
+        self.assertEqual(full[0]["plexUrl"], "https://app.plex.tv/album")
+        self.assertIsNone(full[-1]["requestStatus"])

@@ -376,11 +376,11 @@ def _followed_availability(state, album):
     return "missing"
 
 
-def followed_release_availability(mbids):
+def followed_release_availability(mbids, *, lidarr_groups=None):
     """Use the same card state for the initial feed and incremental updates."""
     if not mbids:
         return {}
-    albums = lidarr.cached_library_availability()
+    albums = lidarr.cached_library_availability() if lidarr_groups is None else lidarr_groups
     states = _release_group_availability(mbids, include_plex_releases=True, lidarr_groups=albums)
     for mbid, state in states.items():
         availability = _followed_availability(state, albums.get(mbid.casefold()) or {})

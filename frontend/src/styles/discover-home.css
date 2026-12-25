@@ -4,7 +4,7 @@
   flex-wrap: wrap;
   gap: 8px 14px;
 }
-main:has(> :is(#discover, #weekly).active) {
+main:has(> :is(#discover, #weekly, #popular).active) {
   max-width: calc(1400px + 56px);
   padding-top: clamp(16px, 3vw, 40px);
   /* Restore scroll against the final card widths, even under reduced motion. */

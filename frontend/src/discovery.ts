@@ -138,10 +138,19 @@ export function setupDiscovery(session: DiscoverySession) {
     if (history.state?.fromDiscover) history.back();
     else returnToDiscover();
   });
+  interceptInternalLink($("#popular .following-back"), () => {
+    if (history.state?.fromDiscover) history.back();
+    else returnToDiscover();
+  });
   let recommendationsLoaded = false;
 
   function syncSections() {
     weekly.onView();
+    recommendations.onView(home.layout.hidden("recommendations") || home.layout.hidden("charts"));
+    if ($("#popular").classList.contains("active") && session.active) {
+      if (!recommendationsLoaded) { recommendationsLoaded = true; void loadRecommendations(); }
+      return;
+    }
     if (!home.layout.ready()) return;
     artistFollows.onView();
     if (home.layout.hidden("recommendations")) {
@@ -232,7 +241,7 @@ export function setupDiscovery(session: DiscoverySession) {
     document.querySelectorAll(".view, .nav-link").forEach((element) => element.classList.remove("active"));
     $(`#${id}`).classList.add("active");
     const origin = id === "detail" ? detailOrigin.view : id;
-    const currentNavigationView = origin === "following" || origin === "weekly" ? "discover" : origin;
+    const currentNavigationView = origin === "following" || origin === "weekly" || origin === "popular" ? "discover" : origin;
     document.querySelectorAll<HTMLElement>("[data-view]").forEach((button) => {
       const isCurrent = button.dataset.view === currentNavigationView;
       button.classList.toggle("active", isCurrent);
@@ -520,7 +529,7 @@ export function setupDiscovery(session: DiscoverySession) {
     } else if (addToHistory) {
       detailHistory.length = 0;
       detailOrigin = {
-        view: activeView === "library" || activeView === "following" || activeView === "weekly" ? activeView : "discover",
+        view: activeView === "library" || activeView === "following" || activeView === "weekly" || activeView === "popular" ? activeView : "discover",
         scrollY: window.scrollY,
         searchResultId: openingResultId,
       };
@@ -547,6 +556,7 @@ export function setupDiscovery(session: DiscoverySession) {
       ? `← Back to ${previousLabel}`
       : detailOrigin.view === "following" ? "← Back to Following"
       : detailOrigin.view === "weekly" ? "← Back to Albums of the week"
+      : detailOrigin.view === "popular" ? "← Back to Popular albums right now"
       : detailOrigin.view === "library" ? "← Back to library" : "← Back to search";
     showView("detail");
     const detailResults = $("#detail-results");
@@ -686,9 +696,10 @@ export function setupDiscovery(session: DiscoverySession) {
       .map(card => card.querySelector<HTMLButtonElement>(".release-group-request"))
       .filter((peer): peer is HTMLButtonElement => Boolean(peer && peer !== button));
     const weeklyCards = $("#weekly-list").querySelectorAll<HTMLElement>(`[data-item-id="${CSS.escape(releaseGroup.id)}"]`);
-    weeklyCards.forEach(card => {
+    const popularCards = document.querySelectorAll<HTMLElement>('#popular-list [data-item-id="' + CSS.escape(releaseGroup.id) + '"]');
+    [...weeklyCards, ...popularCards].forEach(card => {
       const peer = card.querySelector("button");
-      if (peer && peer !== button) peerButtons.push(peer);
+      if (peer && peer !== button && !peerButtons.includes(peer)) peerButtons.push(peer);
     });
     const buttons = [button, ...peerButtons];
     const previous = buttons.map(target => ({ target, label: target.textContent, disabled: target.disabled }));
@@ -707,6 +718,7 @@ export function setupDiscovery(session: DiscoverySession) {
       const confirmation = result.alreadyExists ? "Available" : result.pending ? "Queued" : "Requested";
       buttons.forEach(target => setReleaseLabel(target, confirmation));
       if (weeklyCards.length) weekly.invalidate();
+      if (popularCards.length) recommendations.invalidateChart(releaseGroup.id);
       // The same album may also appear in New from artists you follow.
       // Keep the clicked card's confirmation and refresh any duplicate pick.
       const picks = $("#recommendation-results");
@@ -1048,6 +1060,7 @@ export function setupDiscovery(session: DiscoverySession) {
   window.addEventListener("melodarr-requests-deleted", () => {
     recommendationsLoaded = false;
     weekly.invalidate();
+    recommendations.invalidateChart();
     home.refresh();
   });
   window.addEventListener("melodarr-recommendations-changed", () => {
@@ -1101,7 +1114,7 @@ export function setupDiscovery(session: DiscoverySession) {
       window.history.replaceState(
         { view: origin.view },
         "",
-        origin.view === "following" ? "/discover/following" : origin.view === "weekly" ? "/discover/albums-of-the-week"
+        origin.view === "following" ? "/discover/following" : origin.view === "weekly" ? "/discover/albums-of-the-week" : origin.view === "popular" ? "/discover/popular-albums"
           : origin.view === "library" ? "/library" : "/",
       );
       restoreOrigin(origin);
@@ -1131,7 +1144,7 @@ export function setupDiscovery(session: DiscoverySession) {
     };
     const kind = routes[match[1]];
     const stateOrigin = window.history.state?.detailOrigin as DetailOrigin | undefined;
-    detailOrigin = stateOrigin?.view === "library" || stateOrigin?.view === "following" || stateOrigin?.view === "weekly"
+    detailOrigin = stateOrigin?.view === "library" || stateOrigin?.view === "following" || stateOrigin?.view === "weekly" || stateOrigin?.view === "popular"
       ? { view: stateOrigin.view, scrollY: Number(stateOrigin.scrollY) || 0 }
       : { view: "discover", scrollY: Number(stateOrigin?.scrollY) || 0, searchResultId: stateOrigin?.searchResultId };
     const stateHistory = window.history.state?.detailHistory;
@@ -1152,7 +1165,7 @@ export function setupDiscovery(session: DiscoverySession) {
 
   window.addEventListener("popstate", () => {
     if (session.active && showDetailFromLocation()) return;
-    if (currentDetail && (detailOrigin.view === "weekly" || detailOrigin.searchResultId)) {
+    if (currentDetail && (detailOrigin.view === "weekly" || detailOrigin.view === "popular" || detailOrigin.searchResultId)) {
       restoreOrigin(detailOrigin);
     }
     invalidateDetailNavigation();

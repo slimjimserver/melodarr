@@ -255,7 +255,8 @@ class PersonalFeedTests(DatabaseTestCase):
         rows = {item["id"]: item["availability"] for section in data["sections"] for item in section["items"]}
         self.assertEqual(rows, {"related": "missing", "discovery": "missing"})
         self.assertEqual([(item["id"], item["availability"]) for item in data["popularAlbums"]], [("popular", "missing")])
-        self.assertEqual(data["popularAlbumsByCountry"]["jp"], [])
+        self.assertEqual([(item["id"], item["availability"]) for item in data["popularAlbumsByCountry"]["jp"]],
+                         [("actual-request", "requested")])
 
     def test_artist_requests_do_not_displace_old_album_exclusions(self):
         self.cache(album("old"), album("other"))

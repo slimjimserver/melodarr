@@ -49,7 +49,7 @@ function isDetailPath(pathname: string) {
 
 export function pathNeedsDiscovery(pathname = window.location.pathname) {
   return pathname === "/" || pathname === "/discover" || pathname === "/discover/following"
-    || pathname === "/discover/albums-of-the-week" || isDetailPath(pathname);
+    || pathname === "/discover/albums-of-the-week" || pathname === "/discover/popular-albums" || isDetailPath(pathname);
 }
 
 export function startDiscovery() {

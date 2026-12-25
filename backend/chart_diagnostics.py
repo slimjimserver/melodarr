@@ -54,7 +54,7 @@ def build_report(country, user_id=None):
         raise RuntimeError("Chart diagnostic rows do not reconcile with the source count.")
     if user_id is not None and sum(charted_country == country for charted_country, _ in outcomes) != unique_matched:
         raise RuntimeError("Chart candidates and diagnostic rows are from different refreshes.")
-    excluded = sum(count for reason, count in personal.items() if reason != "final_requestable")
+    excluded = sum(personal[reason] for reason in EXCLUSION_REASONS)
     return {
         "country": country, "updated": snapshot["updated"], "sourceUrl": snapshot["sourceUrl"],
         "userId": user_id,
@@ -90,6 +90,9 @@ def build_report(country, user_id=None):
             "personalFilteringLossPercent": round(100 * excluded / unique_matched, 2)
                                             if user_id is not None and unique_matched else None,
             "finalRequestable": personal["final_requestable"] if user_id is not None else None,
+            "finalVisible": sum(personal.values()) - excluded if user_id is not None else None,
+            "visibleAvailability": dict(Counter(outcome["availability"] for (charted_country, _), outcome in outcomes.items()
+                                                if charted_country == country)) if user_id is not None else None,
         },
         "rows": rows,
     }
@@ -123,6 +126,7 @@ def format_report(report):
         lines.extend(f"  {reason}: {count}" for reason, count in summary["primaryExclusionReasons"].items())
         lines.extend([f"  excluded total: {summary['personallyExcluded']}",
                       f"Personal filtering loss: {summary['personalFilteringLossPercent']}%",
+                      f"Final visible: {summary['finalVisible']}",
                       f"Final requestable: {summary['finalRequestable']}"])
     lines.extend(["", "Rank | Apple title | Apple artist | MBID | Evidence stage | Resolution | Final disposition",
                   "--- | --- | --- | --- | --- | --- | ---"])
@@ -137,7 +141,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--country", choices=charts.CHART_COUNTRIES, default="us")
     parser.add_argument("--refresh", action="store_true", help="fetch Apple and resolve this chart now")
-    parser.add_argument("--user-id", type=int, help="apply cached personal exclusions for this user")
+    parser.add_argument("--user-id", type=int, help="report cached availability for this user")
     parser.add_argument("--json", help="write full row diagnostics to this local JSON path")
     args = parser.parse_args()
     init_cache_db()
