@@ -102,13 +102,19 @@ class ArtistFollowRouteTests(DatabaseTestCase):
                 INSERT INTO automation_request_history(source,kind,mbid,name,created_at)
                 VALUES ('automation','release-group',?,'Previously requested',0)
             """, (requested.upper(),))
+            connection.execute("""
+                INSERT INTO request_history(user_id,kind,mbid,name,created_at)
+                SELECT id,'artist',?,'Catalog Artist',0 FROM users
+            """, (ARTIST,))
         url = "https://app.plex.tv/desktop/#!/server/server/details?key=%2Flibrary%2Fmetadata%2F123"
         mobile = "https://listen.plex.tv/album/album-id?source=server&key=%2Flibrary%2Fmetadata%2F123"
         self.enterContext(patch("backend.routes.music._plex_release_group_inventory", return_value={
             plex_id: [{"name": "Digital", "url": url, "plexampUrl": mobile, "accessToken": "fixture-secret"}],
         }))
         self.enterContext(patch.object(routes.lidarr, "cached_library_availability", return_value={
-            downloaded: {"fullyAvailable": True}, partial: {"trackFileCount": 1},
+            downloaded: {"fullyAvailable": True},
+            partial: {"trackFileCount": 1, "monitored": True},
+            missing: {"monitored": True, "trackFileCount": 0, "artistMbid": ARTIST},
         }))
         self.enterContext(patch.object(routes.lidarr, "cached_download_availability", return_value={
             queued: {"progress": 42, "status": "downloading", "downloadClientId": "fixture-secret"},
@@ -130,6 +136,11 @@ class ArtistFollowRouteTests(DatabaseTestCase):
         self.assertNotIn("fixture-secret", batch.get_data(as_text=True))
         updates = batch.get_json()["releaseGroups"]
         self.assertEqual(set(updates), set(ids))
+        self.assertTrue(updates[missing]["availableInLidarr"])
+        self.assertIsNone(updates[missing]["requestStatus"])
+        ordinary = self.client.get(AVAILABILITY, query_string={"releaseGroup": ids}).get_json()["releaseGroups"]
+        self.assertIsNone(ordinary[missing]["requestStatus"])
+        self.assertEqual(ordinary[requested]["requestStatus"], "requested")
         for mbid, status in updates.items():
             self.assertNotIn("coverArt", status)
             self.assertNotIn("artist", status)

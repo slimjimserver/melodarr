@@ -8,7 +8,8 @@ const releases = [
 ].map(([name, availability, type], i) => ({
   id: `group-${i}`, name, artist: artist.name, artistId: artist.id,
   date: `2026-12-${String(11 - i).padStart(2, "0")}`, type: type || (i === 1 ? "EP" : "Album"), availability,
-  requestStatus: availability, downloadStatus: availability === "downloading" ? { progress: 36 } : null,
+  requestStatus: availability === "missing" ? null : availability,
+  availableInLidarr: i === 0, downloadStatus: availability === "downloading" ? { progress: 36 } : null,
   plexUrl: i === 1 ? "https://app.plex.tv/desktop/#!/details?key=123" : "",
   plexampUrl: i === 1 ? "plexamp://play/?key=123" : "",
 }));

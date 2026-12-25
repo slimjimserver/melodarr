@@ -7,6 +7,7 @@ const items = Array.from({ length: 100 }, (_, index) => ({
   date: "2026-12-01", coverArt: "/icons/melodarr.svg?cover=" + index,
   availability: ["available", "available", "requested", "missing", "partial", "downloading"][index] || "missing",
   ...(index === 0 ? { availableInPlex: true, plexUrl: "https://app.plex.tv/album" } : {}),
+  ...(index === 3 ? { availableInLidarr: true, requestStatus: null } : {}),
   ...(index === 5 ? { requestStatus: "downloading", downloadStatus: { progress: 76 } } : {}),
 }));
 
@@ -51,6 +52,7 @@ test("the full ordered shelf and grid share availability, requests, position and
   await expect(cards.first().getByRole("link", { name: /Open in Plex/ })).toHaveAttribute("href", "https://app.plex.tv/album");
   await expect(cards.nth(1)).toContainText("Available");
   await expect(cards.nth(2)).toContainText("Requested");
+  await expect(cards.nth(3).getByRole("button", { name: "Request", exact: true })).toBeEnabled();
   await expect(cards.nth(4)).toContainText("Request missing tracks");
   await expect(cards.nth(5)).toContainText("Downloading 76%");
   await expect(page.locator("#weekly-previous")).toBeDisabled();

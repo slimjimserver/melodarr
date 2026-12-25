@@ -53,6 +53,17 @@ class FollowedReleasesTests(DatabaseTestCase):
     def feed(self, user=None, **page_options):
         return follows.list_new_releases(self.users[0] if user is None else user, **page_options)
 
+    def test_exact_release_history_lookup_supports_large_catalogs(self):
+        ids = [str(UUID(int=i)) for i in range(1000, 1801)]
+        with db() as connection:
+            connection.execute("INSERT INTO request_history(user_id,kind,mbid,name,created_at) "
+                               "VALUES (?,'artist',?,'Artist',0)", (self.users[0], ids[0]))
+            connection.execute("INSERT INTO request_history(user_id,kind,mbid,name,created_at) "
+                               "VALUES (?,'release-group',?,'Album',0)", (self.users[0], ids[400].upper()))
+            connection.execute("INSERT INTO automation_request_history(source,kind,mbid,name,created_at) "
+                               "VALUES ('automation','release-group',?,'Automation album',0)", (ids[-1],))
+        self.assertEqual(follows.requested_release_ids([*ids, ids[400].upper()]), {ids[400], ids[-1]})
+
     def test_idempotence_isolation_shared_scan_and_cascade_cleanup(self):
         self.assertTrue(self.follow())
         self.assertFalse(self.follow())

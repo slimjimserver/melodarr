@@ -247,18 +247,25 @@ def feed_release_ids(user_id, mbids):
 
 def requested_release_ids(mbids):
     """Check for requests without returning household or automation identities."""
-    if not mbids:
+    ids = sorted({str(mbid).casefold() for mbid in mbids if mbid})
+    if not ids:
         return set()
-    placeholders = ", ".join("?" for _ in mbids)
+    requested = set()
     with db() as connection:
-        rows = connection.execute(
-            f"""SELECT mbid FROM request_history
-                WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})
-                UNION SELECT mbid FROM automation_request_history
-                WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})""",
-            (*mbids, *mbids),
-        )
-        return {row["mbid"].casefold() for row in rows}
+        # Large artist discographies also use this lookup. Each ID is bound
+        # twice, so keep each query below SQLite's traditional 999-variable limit.
+        for offset in range(0, len(ids), 400):
+            batch = ids[offset:offset + 400]
+            placeholders = ", ".join("?" for _ in batch)
+            rows = connection.execute(
+                f"""SELECT mbid FROM request_history
+                    WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})
+                    UNION SELECT mbid FROM automation_request_history
+                    WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})""",
+                (*batch, *batch),
+            )
+            requested.update(row["mbid"].casefold() for row in rows)
+    return requested
 
 
 def list_new_releases(user_id, *, limit=24, offset=0, upcoming=False, release_type="", query=""):

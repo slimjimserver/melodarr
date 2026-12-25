@@ -129,9 +129,33 @@ def _availability_response(payload):
     return response
 
 
+def _release_group_lifecycles(mbids, albums, downloads, pending):
+    """Browse-state statuses require exact album request evidence.
+
+    The underlying Lidarr lifecycle is also used for already-recorded request
+    history and assumes a request exists. Browsing arbitrary catalog albums
+    must not turn that fallback (or Lidarr monitoring) into a request.
+    """
+    states = {}
+    for mbid in mbids:
+        key = str(mbid).casefold()
+        states[mbid] = lidarr.release_group_lifecycle(
+            albums.get(key), downloads.get(key), key in pending,
+        )
+    requested = artist_follows.requested_release_ids([
+        mbid for mbid, (status, _) in states.items() if status == "requested"
+    ])
+    return {
+        mbid: (None if status == "requested" and str(mbid).casefold() not in requested else status, download)
+        for mbid, (status, download) in states.items()
+    }
+
+
 def _release_group_lifecycle(mbid, lidarr_album=None, download=None, pending=False):
-    """Apply imported > queue > durable follow-up > request lifecycle precedence."""
-    return lidarr.release_group_lifecycle(lidarr_album, download, pending)
+    key = str(mbid).casefold()
+    return _release_group_lifecycles(
+        [mbid], {key: lidarr_album}, {key: download}, {key} if pending else set(),
+    )[mbid]
 
 
 def _download_snapshot():
@@ -316,13 +340,12 @@ def _release_group_availability(release_group_ids, *, include_plex_releases=Fals
         lidarr_groups = lidarr.cached_library_availability() if release_group_ids else {}
     downloads = _download_snapshot() if release_group_ids else {}
     pending = pending_lidarr_search_mbids(release_group_ids)
+    lifecycles = _release_group_lifecycles(release_group_ids, lidarr_groups, downloads, pending)
     result = {}
     for release_group_id in release_group_ids:
         key = release_group_id.casefold()
         lidarr_group = lidarr_groups.get(key)
-        request_status, download_status = _release_group_lifecycle(
-            release_group_id, lidarr_group, downloads.get(key), key in pending,
-        )
+        request_status, download_status = lifecycles[release_group_id]
         status = {
             "availableInPlex": release_group_id in plex_groups,
             "availableInLidarr": key in lidarr_groups,
@@ -341,14 +364,14 @@ def _release_group_availability(release_group_ids, *, include_plex_releases=Fals
     return result
 
 
-def _followed_availability(state, album, requested):
+def _followed_availability(state, album):
     if state["availableInPlex"] or state["fullyAvailableInLidarr"]:
         return "available"
     if state["requestStatus"] in ("downloading", "queued"):
         return state["requestStatus"]
     if album.get("trackFileCount"):
         return "partial"
-    if requested or album.get("monitored"):
+    if state["requestStatus"] == "requested":
         return "requested"
     return "missing"
 
@@ -359,16 +382,8 @@ def followed_release_availability(mbids):
         return {}
     albums = lidarr.cached_library_availability()
     states = _release_group_availability(mbids, include_plex_releases=True, lidarr_groups=albums)
-    # Ordinary polling of active downloads needs no request-history lookup.
-    # The detail lifecycle uses "requested" as a fallback even for missing
-    # albums, so check for evidence only when that fallback is returned.
-    requested = artist_follows.requested_release_ids([
-        mbid for mbid, state in states.items() if state["requestStatus"] == "requested"
-    ])
     for mbid, state in states.items():
-        availability = _followed_availability(state, albums.get(mbid) or {}, mbid in requested)
-        if state["requestStatus"] == "requested" and mbid not in requested and availability != "requested":
-            state["requestStatus"] = None
+        availability = _followed_availability(state, albums.get(mbid.casefold()) or {})
         copy = next((release for release in state["plexReleases"] if release.get("url")), {})
         state.update(
             availability=availability,
@@ -449,6 +464,7 @@ def artist_track_search(mbid):
     lidarr_groups = lidarr.cached_library_availability() if group_ids else {}
     download_groups = _download_snapshot() if group_ids else {}
     pending_groups = pending_lidarr_search_mbids(group_ids)
+    lifecycles = _release_group_lifecycles(group_ids, lidarr_groups, download_groups, pending_groups)
     anime_names = anime_theme_links.anime_names_for_release_groups(group_ids)
     results = []
     for group_id in group_ids:
@@ -456,12 +472,7 @@ def artist_track_search(mbid):
         if not group:
             continue
         lidarr_group = lidarr_groups.get(group_id.casefold())
-        request_status, download_status = _release_group_lifecycle(
-            group_id,
-            lidarr_group,
-            download_groups.get(group_id.casefold()),
-            group_id.casefold() in pending_groups,
-        )
+        request_status, download_status = lifecycles[group_id]
         results.append({
             "id": group_id,
             "title": group.get("title") or "Untitled",
@@ -809,12 +820,10 @@ def _artist_detail_payload(mbid, priority, force_refresh=False, cache_only=False
     plex_groups = _plex_release_group_inventory()
     lidarr_groups = lidarr.cached_library_availability()
     download_groups = _download_snapshot()
-    pending_groups = pending_lidarr_search_mbids(
-        group.get("id") for group in raw_groups
-    )
-    anime_names = anime_theme_links.anime_names_for_release_groups(
-        group.get("id") for group in raw_groups
-    )
+    group_ids = [group["id"] for group in raw_groups]
+    pending_groups = pending_lidarr_search_mbids(group_ids)
+    lifecycles = _release_group_lifecycles(group_ids, lidarr_groups, download_groups, pending_groups)
+    anime_names = anime_theme_links.anime_names_for_release_groups(group_ids)
     groups = [
         {
             "animeNames": anime_names.get(str(group["id"]).casefold(), []),
@@ -830,16 +839,8 @@ def _artist_detail_payload(mbid, priority, force_refresh=False, cache_only=False
             "fullyAvailableInLidarr": bool(
                 lidarr_groups.get(str(group["id"]).casefold(), {}).get("fullyAvailable")
             ),
-            "requestStatus": _release_group_lifecycle(
-                group["id"], lidarr_groups.get(str(group["id"]).casefold()),
-                download_groups.get(str(group["id"]).casefold()),
-                str(group["id"]).casefold() in pending_groups,
-            )[0],
-            "downloadStatus": _release_group_lifecycle(
-                group["id"], lidarr_groups.get(str(group["id"]).casefold()),
-                download_groups.get(str(group["id"]).casefold()),
-                str(group["id"]).casefold() in pending_groups,
-            )[1],
+            "requestStatus": lifecycles[group["id"]][0],
+            "downloadStatus": lifecycles[group["id"]][1],
             "plexReleases": [
                 _plex_release_summary(item) for item in plex_groups.get(group["id"], [])
             ] or group.get("plexReleases", []),
@@ -1392,15 +1393,14 @@ def artist_anime(mbid):
         library = lidarr.cached_library_availability() if group_ids else {}
         downloads = _download_snapshot() if group_ids else {}
         pending = pending_lidarr_search_mbids(group_ids) if group_ids else set()
+        lifecycles = _release_group_lifecycles(group_ids, library, downloads, pending)
         for performance in performances:
             groups = targets.get((performance["animeSlug"], performance["themeId"]), [])
             performance["releaseGroups"] = []
             for group in groups:
                 group_id = group["id"].casefold()
                 album = library.get(group_id)
-                status, download = _release_group_lifecycle(
-                    group_id, album, downloads.get(group_id), group_id in pending,
-                )
+                status, download = lifecycles[group["id"]]
                 performance["releaseGroups"].append({
                     **group, "availableInLidarr": bool(album),
                     "fullyAvailableInLidarr": bool(album and album.get("fullyAvailable")),

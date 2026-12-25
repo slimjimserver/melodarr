@@ -67,6 +67,8 @@ class DiscoverHomeTests(DatabaseTestCase):
             """, (owner, str(UUID(int=number)), f"Album {number}", timestamp))
         with storage.db() as conn:
             insert(conn, self.other, 90, 500)
+            conn.execute("INSERT INTO request_history(user_id,kind,mbid,name,created_at) "
+                         "VALUES (?,'artist',?,'Requested Artist',600)", (self.user, str(UUID(int=91))))
             insert(conn, self.user, 1, 10)
             insert(conn, self.user, 2, 12)
             insert(conn, self.user, 2, 13)
@@ -76,7 +78,8 @@ class DiscoverHomeTests(DatabaseTestCase):
         with (
             patch.object(plex, "cached_library_index", return_value={"releaseGroupsByMbid": {str(UUID(int=3)): [{}]}}),
             patch.object(lidarr, "cached_library_availability", return_value={
-                str(UUID(int=i)): {"fullyAvailable": True} for i in range(4, 21)
+                **{str(UUID(int=i)): {"fullyAvailable": True} for i in range(4, 21)},
+                str(UUID(int=92)): {"monitored": True, "artistMbid": str(UUID(int=91))},
             }),
             patch.object(lidarr, "cached_download_availability", return_value={
                 str(UUID(int=1)): {"progress": 72, "status": "downloading", "path": "/private"},

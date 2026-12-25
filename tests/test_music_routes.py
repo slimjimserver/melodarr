@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import requests
 
-from backend import track_search_index
+from backend import storage, track_search_index
 from backend.services import (
     anime_theme_links,
     musicbrainz,
@@ -555,6 +555,38 @@ class MusicRoutesTests(DatabaseTestCase):
             payload["plexReleases"][0]["url"],
             "https://app.plex.tv/album",
         )
+
+    def test_monitored_album_without_exact_request_has_no_requested_status(self):
+        headers = {"X-CSRF-Token": self.register()}
+        with self.client.session_transaction() as session:
+            user_id = session["user_id"]
+        album_id = "11111111-1111-4111-8111-111111111111"
+        other_id = "22222222-2222-4222-8222-222222222222"
+        url = f"/api/music/release-group/{album_id}/availability"
+        # Even an artist history row with the same ID cannot prove an album request.
+        storage.record_request(user_id, "artist", album_id, "Artist")
+        storage.record_request(user_id, "release-group", other_id, "Another album")
+        with (
+            patch("backend.routes.music._plex_release_group_inventory", return_value={}),
+            patch("backend.routes.music.lidarr.cached_library_availability", return_value={
+                album_id: {"monitored": True, "trackFileCount": 0},
+            }),
+            patch("backend.routes.music.lidarr.cached_download_availability", return_value={}),
+        ):
+            initial = self.client.get(url).get_json()
+            self.assertTrue(initial["availableInLidarr"])
+            self.assertIsNone(initial["requestStatus"])
+            self.assertIsNone(initial["ownRequestId"])
+            storage.record_request(user_id, "release-group", album_id.upper(), "Exact album")
+            requested = self.client.get(url).get_json()
+            self.assertEqual(requested["requestStatus"], "requested")
+            self.assertIsNotNone(requested["ownRequestId"])
+            response = self.client.delete(f"/api/requests/{requested['ownRequestId']}", headers=headers)
+            self.assertEqual(response.status_code, 200)
+            removed = self.client.get(url).get_json()
+            self.assertIsNone(removed["requestStatus"])
+            self.assertIsNone(removed["ownRequestId"])
+            self.assertTrue(removed["availableInLidarr"])
 
     def test_release_group_availability_uses_safe_lifecycle_precedence(self):
         self.register()

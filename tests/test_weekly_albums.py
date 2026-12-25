@@ -271,12 +271,17 @@ class WeeklyAlbumTests(DatabaseTestCase):
         with storage.db() as conn:
             conn.execute("INSERT INTO request_history(user_id,kind,mbid,name,created_at) "
                          "SELECT id,'release-group',?,'Record 3',1 FROM users", (mbid(3),))
+            conn.execute("INSERT INTO request_history(user_id,kind,mbid,name,created_at) "
+                         "SELECT id,'artist',?,'A Band',2 FROM users", (mbid(99),))
         with (
             patch.object(plex, "cached_library_index", return_value={
                 "releaseGroupsByMbid": {mbid(1): [{"url": "https://app.plex.tv/album"}]},
             }),
             patch.object(lidarr, "cached_library_availability", return_value={
-                mbid(2): {"fullyAvailable": True}, mbid(5): {"trackFileCount": 1},
+                mbid(2): {"fullyAvailable": True}, mbid(3): {"monitored": True},
+                mbid(5): {"trackFileCount": 1, "monitored": True},
+                # Requesting an artist may monitor every album in Lidarr.
+                mbid(6): {"monitored": True, "trackFileCount": 0, "artistMbid": mbid(99)},
             }),
             patch.object(lidarr, "cached_download_availability", return_value={
                 mbid(4): {"status": "downloading", "progress": 60},
@@ -287,6 +292,9 @@ class WeeklyAlbumTests(DatabaseTestCase):
         self.assertEqual([a["availability"] for a in data["items"]],
                          ["available", "available", "requested", "downloading", "partial", "missing"])
         self.assertEqual(data["items"][0]["plexUrl"], "https://app.plex.tv/album")
+        self.assertTrue(data["items"][5]["availableInLidarr"])
+        self.assertIsNone(data["items"][5]["requestStatus"])
+        self.assertIsNone(data["items"][4]["requestStatus"])
         layout = self.client.get("/api/me/discover").get_json()["layout"]
         layout["hidden"].append("weekly")
         self.assertEqual(self.client.put("/api/me/discover/layout", json=layout, headers=self.headers).status_code, 200)
