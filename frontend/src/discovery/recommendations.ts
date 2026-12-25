@@ -203,8 +203,14 @@ export function createRecommendations(
     section.classList.add("popular-albums");
     list.id = "popular-list";
     list.setAttribute("aria-roledescription", "carousel");
-    const description = document.createElement("p");
-    description.className = "followed-message popular-albums-source";
+    const description = document.createElement("div");
+    description.className = "weekly-source popular-albums-source";
+    const icon = document.createElement("img");
+    icon.src = "/icons/apple-music.svg";
+    icon.width = icon.height = 17;
+    icon.alt = "";
+    const sourceLabel = document.createElement("span");
+    description.append(icon, sourceLabel);
     const countryLabel = document.createElement("label");
     countryLabel.className = "popular-albums-filter";
     countryLabel.append("Country ");
@@ -273,12 +279,10 @@ export function createRecommendations(
     const render = (resetPosition = false) => {
       const chart: ChartState = data.popularCharts?.[country.value] || (country.value === "us" ? data.popularChart : null) || {};
       const countryName = country.value === "jp" ? "Japan" : "US";
-      const updated = chart.updated ? new Date(chart.updated) : null;
       const albums = data.popularAlbumsByCountry?.[country.value]
         || (country.value === "us" ? data.popularAlbums : []) || [];
       const items = albums.filter(item => filter.value === "all" || item.recentRelease);
-      description.textContent = "Apple Music · " + countryName + " Top 100 · " + items.length + (items.length === 1 ? " album" : " albums")
-        + (updated && !Number.isNaN(updated.getTime()) ? " · Updated " + updated.toLocaleDateString() : "")
+      sourceLabel.textContent = "Apple Music · " + items.length + (items.length === 1 ? " album" : " albums")
         + (chart.stale ? " · Last saved chart" : chart.status === "partial" ? " · Some albums are still being matched" : "");
       items.forEach((item, index) => {
         const signature = JSON.stringify(item);
@@ -318,7 +322,8 @@ export function createRecommendations(
     const selectors = document.createElement("div");
     selectors.className = "popular-albums-controls";
     selectors.append(countryLabel, filterLabel);
-    heading.after(description, selectors);
+    heading.insertBefore(description, open);
+    heading.after(selectors);
     section.append(message);
     decorateRow(section, "charts");
     function update(nextData: CountryCharts) { data = nextData; render(); }

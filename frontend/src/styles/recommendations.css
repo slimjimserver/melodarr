@@ -3,13 +3,9 @@
 .popular-albums-filter { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--foreground-muted); }
 .popular-albums-filter select { width: auto; min-width: 0; max-width: 100%; min-height: 44px; }
 
-.popular-albums .followed-heading { display: flex; flex-wrap: wrap !important; gap: 6px 12px; align-items: center; }
-.popular-albums .followed-heading h2 { flex: 1 1 auto; }
-.popular-albums .followed-release-controls button { border-radius: var(--radius-control); }
-#popular .popular-albums .followed-heading { display: none; }
+.popular-albums-source { min-width: 0; margin: 0; overflow-wrap: anywhere; }
+.popular-albums-source img { flex: none; }
+#popular .popular-albums .followed-heading { display: block; }
+#popular .popular-albums .followed-heading :is(h2, #open-popular, .followed-release-controls) { display: none; }
 #popular .popular-albums { margin-top: 8px; }
 #popular .popular-albums-source { margin: 8px 0 16px; }
-@media (max-width: 540px) {
-  .popular-albums .followed-heading h2 { font-size: 19px; flex-basis: 100%; }
-  #open-popular { min-height: 44px; padding-inline: 6px; }
-}

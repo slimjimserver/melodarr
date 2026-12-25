@@ -55,11 +55,9 @@ export function createLayout(session: DiscoverySession, reload: () => void) {
         body: JSON.stringify(value), signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      const refocus = document.activeElement?.classList.contains("hide-recommendation");
       apply(value);
-      if (refocus) customize.focus({ preventScroll: true });
       if (dialog.open) dialog.close();
-      else showToast("Section hidden. Restore it in Customize.");
+      else showToast("Discover layout saved.");
       reload();
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -77,17 +75,6 @@ export function createLayout(session: DiscoverySession, reload: () => void) {
     if (!key || !Object.hasOwn(rows, key)) return;
     row.dataset.recommendationRow = key;
     row.hidden = layout.hidden.includes(key);
-    const button = document.createElement("button");
-    button.className = "hide-recommendation";
-    button.type = "button";
-    button.textContent = "Hide";
-    button.setAttribute("aria-label", "Hide " + rows[key]);
-    button.addEventListener("click", () => {
-      if (!saving) void save({ ...layout, hidden: [...layout.hidden, key] });
-    });
-    const heading = row.querySelector(".followed-heading");
-    if (heading) heading.append(button);
-    else row.prepend(button);
   }
 
   function toggle(key: string, text: string) {

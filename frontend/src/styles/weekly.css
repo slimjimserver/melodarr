@@ -1,15 +1,15 @@
 :is(#weekly, #popular) h1 { font-size: clamp(26px, 3.2vw, 40px); line-height: 1.15; letter-spacing: -.04em; }
-#weekly-shelf .followed-heading {
+:is(#weekly-shelf, .popular-albums) .followed-heading {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto auto;
   grid-template-areas: "title all controls" "source all controls";
   gap: 6px 12px;
   margin-bottom: 12px;
 }
-#weekly-title { grid-area: title; }
-#open-weekly { grid-area: all; justify-self: end; }
-#weekly-shelf .followed-release-controls { grid-area: controls; }
-#weekly-shelf .followed-release-controls button { border-radius: var(--radius-control); }
+:is(#weekly-title, #recommendation-charts-title) { grid-area: title; min-width: 0; overflow-wrap: anywhere; }
+:is(#open-weekly, #open-popular) { grid-area: all; justify-self: end; white-space: nowrap; }
+:is(#weekly-shelf, .popular-albums) .followed-release-controls { grid-area: controls; }
+:is(#weekly-shelf, .popular-albums) .followed-release-controls button { border-radius: var(--radius-control); }
 :is(#weekly-previous, #popular-previous)::before { transform: translateX(2px) rotate(-135deg); }
 .weekly-source {
   grid-area: source;
@@ -48,14 +48,14 @@
 }
 @media (max-width: 540px) {
   :is(#weekly-list, #popular-list) { --weekly-columns: 2; }
-  #weekly-shelf .followed-heading {
+  :is(#weekly-shelf, .popular-albums) .followed-heading {
     grid-template-columns: minmax(0, 1fr) auto;
     grid-template-areas: "title all" "source controls";
     gap: 0 6px;
   }
-  #weekly-shelf .followed-heading h2 { font-size: 19px; }
-  #weekly-shelf #open-weekly { min-height: 44px; padding-inline: 6px; }
-  .weekly-source { font-size: 13px; }
+  :is(#weekly-shelf, .popular-albums) .followed-heading h2 { font-size: 19px; }
+  :is(#weekly-shelf, .popular-albums) :is(#open-weekly, #open-popular) { min-height: 44px; padding-inline: 6px; }
+  :is(.weekly-source, .popular-albums-source) { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) {
   :is(#weekly-list, #popular-list) { scroll-behavior: auto; }

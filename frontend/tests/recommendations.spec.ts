@@ -59,10 +59,12 @@ test("Discover shows the follow rows and chart when the weekly selection is empt
     await expect(card.getByRole("button")).toHaveText("Request");
     await expect(card.getByRole("link")).toHaveAttribute("href", `/albums/${id}-0`);
   }
-  await expect(results.getByRole("button", { name: "Hide Similar to artists you follow" })).toBeVisible();
+  await expect(results.getByRole("button", { name: /^Hide/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Customize", exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "Similar to artists you follow", exact: true })).toBeChecked();
-  await expect(page.getByRole("checkbox", { name: "Albums of the week", exact: true })).toBeChecked();
+  for (const name of ["Albums of the week", "Try something new", "Popular albums right now"]) {
+    await expect(page.getByRole("checkbox", { name, exact: true })).toBeChecked();
+  }
   await expect(page.locator("#layout-rows input")).toHaveCount(4);
   await expect(page.locator("#discover-layout")).not.toContainText("More from artists you love");
   await page.keyboard.press("Escape");
@@ -319,8 +321,10 @@ test("popular albums keep chart ranks, filter recent releases, and request match
   await expect(page.getByRole("heading", { name: "Popular albums right now" })).toBeVisible();
   await expect(page.getByText("A new hit", { exact: true })).toBeVisible();
   await expect(page.getByText("An older hit", { exact: true })).toBeVisible();
+  await expect(page.locator(".popular-albums-source")).toHaveText("Apple Music · 2 albums");
   await page.getByLabel("Popular album selection").selectOption("recent");
   await expect(page.getByText("An older hit", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".popular-albums-source")).toHaveText("Apple Music · 1 album");
   const match = page.locator('[data-item-id="new-chart"]');
   await expect(match.getByText("Artist · #8", { exact: true })).toBeVisible();
   await expect(match.getByRole("link")).toHaveAccessibleDescription("#8 on Apple Music’s US Top 100 albums");
@@ -744,3 +748,87 @@ test("popular full chart shares its shelf and grid, retains rank and availabilit
   await page.locator("#logout").click();
   await expect(grid.locator("article")).toHaveCount(0);
 });
+
+test("recommendation rows are controlled only through Customize", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await fixture(page);
+  let layout = { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] as string[] };
+  await page.route("**/api/me/discover", route => route.fulfill({ json: { layout, pending: [], recent: [] } }));
+  await page.route("**/api/me/discover/layout", route => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().headers()["x-csrf-token"]).toBe("csrf-ada");
+    layout = route.request().postDataJSON();
+    return route.fulfill({ json: layout });
+  });
+  await page.route("**/api/discover/albums-of-the-week", route => route.fulfill({ json: {
+    items: [{ id: "weekly-album", name: "Weekly album", artist: "Artist", type: "Album", availability: "missing" }],
+  } }));
+  await page.goto("/");
+  const rows = ["weekly", "requests", "discovery", "charts"];
+  const names = ["Albums of the week", "Similar to artists you follow", "Try something new", "Popular albums right now"];
+  for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeVisible();
+  await expect(page.locator(".recommendations").getByRole("button", { name: /^Hide/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Customize", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Customize Discover" });
+  for (const name of names) await dialog.getByRole("checkbox", { name, exact: true }).uncheck();
+  await dialog.getByRole("button", { name: "Save layout" }).click();
+  for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeHidden();
+  await page.reload();
+  for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeHidden();
+  await page.getByRole("button", { name: "Customize", exact: true }).click();
+  for (const name of names) {
+    const checkbox = dialog.getByRole("checkbox", { name, exact: true });
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.check();
+  }
+  await dialog.getByRole("button", { name: "Save layout" }).click();
+  for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeVisible();
+});
+
+for (const width of [320, 390, 1280]) {
+  test("weekly and popular View all align at " + width + "px", async ({ page, request }) => {
+    await request.post("/api/auth/login", { data: { username: "ada" } });
+    await fixture(page);
+    const albums = Array.from({ length: 88 }, (_, i) => ({
+      id: "album-" + i, name: "Album " + (i + 1), artist: "Artist", kind: "release-group",
+      type: "Album", availability: "missing", recentRelease: true,
+    }));
+    await page.route("**/api/discover/albums-of-the-week", route => route.fulfill({ json: { items: albums } }));
+    await page.route("**/api/discover", route => route.fulfill({ json: {
+      sections: [], popularChart: { status: "ok", updated: "2026-12-24" }, popularAlbums: albums,
+    } }));
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/");
+    const weekly = page.locator("#weekly-shelf");
+    const popular = page.locator(".popular-albums");
+    const source = popular.locator(".popular-albums-source");
+    await expect(source).toHaveText("Apple Music · 88 albums");
+    await expect(source.locator("img")).toHaveAttribute("src", "/icons/apple-music.svg");
+    await expect(source.locator("img")).toHaveAttribute("alt", "");
+    await expect.poll(() => source.locator("img").evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    expect((await source.locator("img").boundingBox())!.width).toBe(17);
+    for (const shelf of [weekly, popular]) {
+      const title = shelf.getByRole("heading", { level: 2 });
+      const all = shelf.getByRole("link", { name: "View all" });
+      await expect(title).toBeVisible();
+      await expect(all).toBeVisible();
+      const [t, a, next] = await Promise.all([title.boundingBox(), all.boundingBox(),
+        shelf.getByRole("button", { name: "Next albums" }).boundingBox()]);
+      expect(a!.x).toBeGreaterThanOrEqual(t!.x + t!.width - 1);
+      expect(a!.y).toBeLessThan(t!.y + t!.height);
+      expect(a!.y + a!.height).toBeGreaterThan(t!.y);
+      if (width <= 540) {
+        expect(next!.y).toBeGreaterThanOrEqual(a!.y + a!.height - 1);
+        expect(Math.abs((next!.x + next!.width) - (a!.x + a!.width))).toBeLessThanOrEqual(1);
+      }
+    }
+    const weeklyLink = (await weekly.getByRole("link", { name: "View all" }).boundingBox())!;
+    const popularLink = (await popular.getByRole("link", { name: "View all" }).boundingBox())!;
+    expect(weeklyLink.x + weeklyLink.width).toBeCloseTo(popularLink.x + popularLink.width, 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await popular.getByRole("link", { name: "View all" }).click();
+    await expect(page.locator("#popular .popular-albums-source")).toHaveText("Apple Music · 88 albums");
+    await expect(page.locator("#popular .popular-albums-source")).toBeVisible();
+    await expect(page.locator("#open-popular")).toBeHidden();
+  });
+}

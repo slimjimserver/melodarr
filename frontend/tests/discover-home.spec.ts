@@ -246,12 +246,12 @@ test("an unmatched Plex album never opens a different album or the external play
   await expect(card).toBeVisible();
 });
 
-test("listeners can dismiss, reorder and restore sections on a small screen", async ({ page }) => {
+test("listeners can hide, reorder and restore sections through Customize on a small screen", async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 750 });
   await home(page);
   const row = page.locator('[data-recommendation-row="discovery"]');
-  await row.getByRole("button", { name: "Hide Try something new" }).click();
-  await expect(row).toBeHidden();
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("button", { name: /^Hide/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Customize", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Customize Discover" });
   for (const name of ["New from artists you follow", "Upcoming releases", "Your pending requests", "Recently added to Plex"]) {
@@ -259,12 +259,14 @@ test("listeners can dismiss, reorder and restore sections on a small screen", as
     await expect(dialog.getByRole("button", { name: "Move " + name + " up" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Move " + name + " down" })).toBeVisible();
   }
-  await expect(dialog.getByLabel("Try something new")).not.toBeChecked();
+  await expect(dialog.getByLabel("Try something new")).toBeChecked();
+  await dialog.getByRole("checkbox", { name: "Try something new" }).uncheck();
   await dialog.getByRole("button", { name: "Move Upcoming releases up" }).click();
   await dialog.getByRole("checkbox", { name: "Your pending requests" }).uncheck();
   await expect.poll(() => dialog.evaluate(d => d.scrollWidth <= d.clientWidth)).toBe(true);
   await dialog.getByRole("button", { name: "Save layout" }).click();
   await expect(dialog).toBeHidden();
+  await expect(row).toBeHidden();
   await page.reload();
   await expect(page.locator("#discover-sections > :first-child")).toHaveAttribute("data-section", "upcoming");
   await expect(page.locator('[data-section="pending"]')).toBeHidden();
