@@ -47,7 +47,9 @@ _critical_operation_deadlines = {}
 _CRITICAL_OPERATION_PAUSE_SECONDS = 30.0
 _CRITICAL_BURST_LIMIT = 2
 _BACKGROUND_COOLDOWN_INITIAL_SECONDS = 30.0
+_BACKGROUND_THROTTLE_COOLDOWN_INITIAL_SECONDS = 5.0
 _BACKGROUND_COOLDOWN_MAX_SECONDS = 60.0
+_THROTTLE_STATUSES = frozenset({429, 503})
 _background_lock = Lock()
 _background_failure_streak = 0
 _background_resume_at = 0.0
@@ -190,25 +192,41 @@ def _wait_for_background_circuit():
         time.sleep(delay)
 
 
-def _record_background_failure(exc):
+def _pause_background_requests(initial_seconds, reason):
+    """Pause all background work, doubling the wait while failures continue."""
     global _background_failure_streak, _background_resume_at
     with _background_lock:
         _background_failure_streak += 1
         delay = min(
             _BACKGROUND_COOLDOWN_MAX_SECONDS,
-            _BACKGROUND_COOLDOWN_INITIAL_SECONDS
-            * (2 ** (_background_failure_streak - 1)),
+            initial_seconds * (2 ** (_background_failure_streak - 1)),
         )
         _background_resume_at = max(
             _background_resume_at,
             time.monotonic() + delay,
         )
     logger.warning(
-        "MusicBrainz background requests paused for %.0f seconds after "
-        "a transport failure: %s",
+        "MusicBrainz background requests paused for %.0f seconds after %s",
         delay,
-        exc,
+        reason,
     )
+
+
+def _record_background_failure(exc):
+    _pause_background_requests(
+        _BACKGROUND_COOLDOWN_INITIAL_SECONDS, f"a transport failure: {exc}"
+    )
+
+
+def _background_http_get(*args, **kwargs):
+    """Slow all background work down when MusicBrainz says it is overloaded."""
+    response = _http_get(*args, **kwargs)
+    if response.status_code in _THROTTLE_STATUSES:
+        _pause_background_requests(
+            _BACKGROUND_THROTTLE_COOLDOWN_INITIAL_SECONDS,
+            f"HTTP {response.status_code}",
+        )
+    return response
 
 
 def _record_background_success():
@@ -334,7 +352,9 @@ def _cached_get(
             max_attempts=max_attempts,
             retry_backoff=1.0,
             request_timeout=20 if priority == "critical" else 15,
-            request_get=_http_get,
+            request_get=(
+                _background_http_get if priority == "background" else _http_get
+            ),
             after_response=after_response,
             # A critical operation pauses speculative requests. Sharing their
             # miss lock would deadlock if a paused owner held this cache key.
@@ -566,12 +586,13 @@ def artist_entity_counts(mbid, priority="background"):
     url = f"{config['baseUrl']}/artist/{mbid}"
     retry_statuses = {429, 500, 502, 503, 504}
     attempts = 5 if priority == "critical" else 3
+    http_get = _background_http_get if priority == "background" else _http_get
     for attempt in range(attempts):
         if priority == "background":
             _wait_for_background_circuit()
         _wait_for_request_slot(priority, config["requestIntervalMs"] / 1000)
         try:
-            response = _http_get(
+            response = http_get(
                 url,
                 params={
                     "inc": "release-groups+releases+recordings",
