@@ -85,6 +85,18 @@
 .recommendation-carousel { --recommendation-art-size: 154px; display: flex; width: 100%; max-width: 100%; gap: 13px; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 14px; scroll-snap-type: x proximity; scrollbar-color: var(--border-hover) transparent; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x pan-y pinch-zoom; }
 .recommendation-carousel::-webkit-scrollbar { height: 7px; }
 .recommendation-carousel::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--border-hover); }
+/* Keep a visible mouse-draggable track on desktop; touch shelves retain their swipe layout. */
+@media (min-width: 701px) and (hover: hover) and (pointer: fine) {
+  .recommendation-carousel { scrollbar-color: var(--foreground-muted) var(--surface-solid); }
+  @supports selector(::-webkit-scrollbar) {
+    /* Chromium's standard scrollbar-color otherwise overrides the custom track and thumb. */
+    .recommendation-carousel { scrollbar-color: auto; }
+    .recommendation-carousel::-webkit-scrollbar { height: 12px; }
+    .recommendation-carousel::-webkit-scrollbar-track { border-radius: 999px; background: var(--surface-solid); }
+    .recommendation-carousel::-webkit-scrollbar-thumb { border: 2px solid var(--surface-solid); background: var(--foreground-muted); }
+    .recommendation-carousel::-webkit-scrollbar-thumb:hover { background: var(--foreground); }
+  }
+}
 .recommendation-card { position: relative; display: grid; flex: 0 0 var(--recommendation-art-size, 154px); gap: 8px; scroll-snap-align: start; cursor: pointer; }
 .recommendation-open { display: grid; position: relative; min-width: 0; gap: 8px; border: 0; background: transparent; color: inherit; padding: 0; cursor: pointer; text-align: left; text-decoration: none; }
 .recommendation-open:focus-visible .recommendation-art { border-color: var(--accent-bright); box-shadow: 0 10px 25px rgba(68, 50, 38, .16), 0 0 0 2px rgba(168, 68, 45, .18); transform: translateY(-2px); }
