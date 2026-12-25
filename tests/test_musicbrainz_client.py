@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import requests
 
+from backend import api_cache
 from backend.services import (
     musicbrainz,
 )
@@ -262,6 +263,62 @@ class MusicBrainzClientTests(unittest.TestCase):
         with self.assertRaises(requests.exceptions.SSLError):
             musicbrainz.get("/artist/artist-id", "", priority="background")
         record_failure.assert_called_once_with(error)
+
+    @patch("backend.services.musicbrainz.time.monotonic", return_value=100.0)
+    @patch("backend.services.musicbrainz._http_get")
+    def test_background_throttling_backs_off_until_a_request_succeeds(
+        self, http_get, _monotonic
+    ):
+        http_get.side_effect = [Response(503), Response(429), Response(503)]
+
+        resume_times = []
+        with self.assertLogs("backend.services.musicbrainz", level="WARNING"):
+            for _ in range(3):
+                musicbrainz._background_http_get("https://musicbrainz.test")
+                resume_times.append(musicbrainz._background_resume_at)
+
+        self.assertEqual(resume_times, [105.0, 110.0, 120.0])
+
+        musicbrainz._record_background_success()
+        self.assertEqual(musicbrainz._background_failure_streak, 0)
+        self.assertEqual(musicbrainz._background_resume_at, 0.0)
+
+    @patch("backend.services.musicbrainz._http_get")
+    def test_other_background_responses_do_not_pause_requests(self, http_get):
+        for status in (200, 404, 500):
+            with self.subTest(status=status):
+                http_get.return_value = Response(status)
+                musicbrainz._background_http_get("https://musicbrainz.test")
+                self.assertEqual(musicbrainz._background_failure_streak, 0)
+
+    @patch("backend.api_cache.time.sleep")
+    @patch("backend.services.musicbrainz._wait_for_request_slot")
+    @patch("backend.services.musicbrainz._wait_for_background_circuit")
+    @patch("backend.services.musicbrainz._http_get")
+    def test_only_background_searches_pause_after_throttling(
+        self, http_get, wait_for_circuit, _wait_for_slot, _sleep
+    ):
+        api_cache.init_cache_db()
+        for priority, pauses, circuit_waits in (
+            ("interactive", 0, 0),
+            ("background", 1, 2),
+        ):
+            with self.subTest(priority=priority):
+                wait_for_circuit.reset_mock()
+                http_get.side_effect = [Response(503), Response(200, {"artists": []})]
+                with patch.object(
+                    musicbrainz,
+                    "_pause_background_requests",
+                    wraps=musicbrainz._pause_background_requests,
+                ) as pause:
+                    result = musicbrainz.search(
+                        f"throttle {priority}", "artist", priority=priority
+                    )
+
+                self.assertEqual(result, {"artists": []})
+                self.assertEqual(pause.call_count, pauses)
+                self.assertEqual(wait_for_circuit.call_count, circuit_waits)
+                self.assertEqual(musicbrainz._background_resume_at, 0.0)
 
     @patch("backend.services.musicbrainz.time.sleep")
     @patch("backend.services.musicbrainz.time.monotonic")
