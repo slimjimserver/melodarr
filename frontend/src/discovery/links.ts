@@ -133,6 +133,6 @@ export function updateDetailPlexLink(kind: "artist" | "release-group", data: Mus
     existing.replaceWith(updated);
     return;
   }
-  const nextLink = links.querySelector(".external-link-lidarr, .notification-mute");
+  const nextLink = links.querySelector(".external-link-lidarr, .album-detail-controls, .notification-mute");
   links.insertBefore(updated, nextLink);
 }

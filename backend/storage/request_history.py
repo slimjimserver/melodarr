@@ -26,6 +26,18 @@ def requested_album_ids(user_id):
         )}
 
 
+def latest_release_group_request_id(user_id, mbid):
+    """Find the newest exact album request belonging to this listener."""
+    with storage.db() as connection:
+        row = connection.execute(
+            "SELECT id FROM request_history WHERE user_id = ? "
+            "AND kind = 'release-group' AND mbid = ? COLLATE NOCASE "
+            "ORDER BY created_at DESC, id DESC LIMIT 1",
+            (user_id, mbid),
+        ).fetchone()
+        return row["id"] if row else None
+
+
 def count_request_history(user_id, query="", *, status="all", availability=None):
     """Return the number of private request-history rows for one user."""
     with storage.db() as connection:

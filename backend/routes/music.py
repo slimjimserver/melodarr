@@ -35,6 +35,7 @@ from ..services import (
 )
 from ..storage import (
     get_service,
+    latest_release_group_request_id,
     pending_lidarr_search_mbids,
 )
 from ..workers import artist_metadata as artist_metadata_worker
@@ -653,6 +654,9 @@ def release_group_availability(mbid):
         "plexReleases": [
             _plex_release_summary(item) for item in plex_releases
         ],
+        # This response is private and no-store; never put user-specific
+        # request identifiers into the shared, cached album metadata.
+        "ownRequestId": latest_release_group_request_id(current_user()["id"], mbid),
         "ownedReleaseIds": sorted({
             item["musicbrainzReleaseId"]
             for item in plex_releases

@@ -106,7 +106,7 @@ export function setupDiscovery(session: DiscoverySession) {
   const { resetSearch, findArtists, resetTrackActions } = setupSearch(client, actions, cards, () => home.refresh());
   const recommendations = createRecommendations(client, actions, cards, home.layout.decorateRow);
   const { loadRecommendations, resetRecommendations } = recommendations;
-  const availability = createAvailability(view, client);
+  const availability = createAvailability(view, client, updateAlbumRequestDelete);
   const { startDetailAvailability, stopDetailAvailability } = availability;
   const anime = createAnimePages(session, view, client, actions, cards, detailNavigationState, invalidateAssociations);
   const { createReleaseAnimeThemes, renderAnimeDetail, renderAnimeSeriesDetail, startAnimeResolution, stopAnimeResolution } = anime;
@@ -644,7 +644,7 @@ export function setupDiscovery(session: DiscoverySession) {
     getLidarrExternalUrl().then((externalUrl) => {
       if (!externalUrl) return;
       const resource = kind === "artist" ? "artist" : "album";
-      const bell = links.querySelector(".notification-mute");
+      const bell = links.querySelector(".album-detail-controls, .notification-mute");
       links.insertBefore(createServiceIconLink(
         `${externalUrl}/${resource}/${encodeURIComponent(id)}`,
         "/icons/lidarr.svg",
@@ -802,6 +802,35 @@ export function setupDiscovery(session: DiscoverySession) {
     });
   }
 
+  function updateAlbumRequestDelete(requestId: number | null) {
+    if (loadedDetail?.kind !== "release-group" || currentDetail?.kind !== "release-group"
+      || !$("#detail").classList.contains("active")) return;
+    const controls = $("#detail-results").querySelector<HTMLElement>(".album-detail-controls");
+    if (!controls) return;
+    const existing = controls.querySelector<HTMLButtonElement>(".album-request-delete");
+    if (requestId === null || !Number.isSafeInteger(requestId) || requestId <= 0) {
+      existing?.remove();
+      return;
+    }
+    if (existing?.dataset.requestId === String(requestId)) return;
+    const action = captureDetailActionContext();
+    const { data } = loadedDetail;
+    const label = [releaseGroupDisplayTitle(data), data.artist, data.type].filter(Boolean).join(" · ");
+    const button = session.deleteRequestButton({ id: requestId, label }, () => {
+      if (!isCurrentDetailAction(action) || loadedDetail?.kind !== "release-group") return;
+      // Deleting history doesn't cancel acquisition or remove files. Refresh
+      // the live private request ID and retain the album page and its state.
+      updateAlbumRequestDelete(null);
+      const bell = $("#detail-results").querySelector<HTMLButtonElement>(".notification-mute:not(:disabled)");
+      (bell || $("#back-to-search")).focus({ preventScroll: true });
+      startDetailAvailability(loadedDetail, 0);
+    });
+    button.classList.add("album-request-delete");
+    button.dataset.requestId = String(requestId);
+    if (existing) existing.replaceWith(button);
+    else controls.prepend(button);
+  }
+
   function renderDetail(detail: LoadedDetail) {
     const { kind, data } = detail;
     const results = $("#detail-results");
@@ -914,7 +943,10 @@ export function setupDiscovery(session: DiscoverySession) {
       }
       [data.type, data.date].filter(Boolean).forEach((value) => subtitle.append(` · ${value}`));
       const meta = createMeta("release-group", data);
-      addMuteButton(requiredDescendant<HTMLElement>(meta, ".external-icons"), "release-group", String(data.id));
+      const controls = document.createElement("div");
+      controls.className = "album-detail-controls";
+      requiredDescendant<HTMLElement>(meta, ".external-icons").append(controls);
+      addMuteButton(controls, "release-group", String(data.id));
       results.append(meta);
       const animeThemes = data.animeThemes || [];
       if (animeThemes.length) results.append(createReleaseAnimeThemes(animeThemes));
@@ -956,7 +988,9 @@ export function setupDiscovery(session: DiscoverySession) {
         if (release.availableInPlex) addPlexAvailability(card, "This edition is in Plex");
         results.append(card);
       });
-      startDetailAvailability(detail);
+      // The first private request lookup should be immediate, even for an
+      // album whose library availability was already settled.
+      startDetailAvailability(detail, 0);
       return;
     }
 

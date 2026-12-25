@@ -219,3 +219,119 @@ test.describe("touch request management", () => {
     await expect(confirm).toHaveCSS("outline-style", "solid");
   });
 });
+
+const albumDetail = {
+  id: "22d05a74-fe32-4779-aa7a-4e262c66e1c9",
+  title: "FIRST DROP", artist: "halca", type: "Single", date: "2020-08-23", releases: [],
+};
+const albumPath = "/albums/" + albumDetail.id;
+const albumAvailabilityPath = "**/api/music/release-group/" + albumDetail.id + "/availability";
+
+async function mockAlbumDetail(page: Page, viewer = listener) {
+  await page.route("**/api/auth/me", route => route.fulfill({ json: viewer }));
+  await page.route("**/api/music/release-group/" + albumDetail.id, route => route.fulfill({
+    json: { ...albumDetail, availableInLidarr: true, requestStatus: "requested" },
+  }));
+  await page.route("**/api/account/notifications/mutes/release-group/" + albumDetail.id, route => route.fulfill({
+    json: { muted: false },
+  }));
+}
+
+for (const [width, theme] of [[320, "midnight"], [1280, "midnight"], [320, "warm"], [1280, "warm"]] as const) {
+  test(`album request deletion is immediately left of the bell at ${width}px in ${theme}`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 850 });
+    await page.addInitScript(value => localStorage.setItem("melodarr-theme", value), theme);
+    await mockAlbumDetail(page, admin);
+    await page.route("**/api/settings", route => route.fulfill({ json: { lidarr: { externalUrl: "https://lidarr.example" } } }));
+    let ownRequestId: number | null = 41;
+    let deletes = 0;
+    await page.route(albumAvailabilityPath, route => route.fulfill({ json: {
+      ownRequestId, settled: true, availableInLidarr: true, availableInPlex: true,
+      fullyAvailableInLidarr: true, requestStatus: "available",
+      plexReleases: [{ url: "https://app.plex.tv/album/fixture" }],
+    } }));
+    await page.route("**/api/requests/41", route => {
+      deletes++;
+      expect(route.request().method()).toBe("DELETE");
+      expect(route.request().headers()["x-csrf-token"]).toBe("csrf-ada");
+      if (deletes === 1) return route.fulfill({ status: 503, json: { error: "Try later" } });
+      ownRequestId = null;
+      return route.fulfill({ json: { deleted: 1 } });
+    });
+    await page.goto(albumPath);
+    const remove = page.getByRole("button", { name: /Delete request for FIRST DROP/ });
+    const bell = page.getByRole("button", { name: "Mute availability notifications" });
+    await expect(remove).toBeVisible();
+    await expect(bell).toBeEnabled();
+    await expect(page.locator(".external-link-plex")).toBeVisible();
+    await expect(page.locator(".external-link-lidarr")).toBeVisible();
+    const [left, right] = await Promise.all([remove.boundingBox(), bell.boundingBox()]);
+    expect(left).not.toBeNull();
+    expect(right).not.toBeNull();
+    await expect(remove).toHaveCSS("width", "44px");
+    await expect(remove).toHaveCSS("height", "44px");
+    // getBoundingClientRect may round by a fraction of a CSS pixel.
+    expect(left!.width).toBeGreaterThanOrEqual(43.99);
+    expect(left!.height).toBeGreaterThanOrEqual(43.99);
+    expect(Math.abs(left!.y - right!.y)).toBeLessThan(2);
+    expect(right!.x - (left!.x + left!.width)).toBeGreaterThanOrEqual(0);
+    expect(right!.x - (left!.x + left!.width)).toBeLessThanOrEqual(12);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await remove.click();
+    await expect(dialog(page)).toContainText("FIRST DROP");
+    await expect(dialog(page)).toHaveAccessibleDescription("This will remove the request from Melodarr.");
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+    await expect(remove).toBeFocused();
+    expect(deletes).toBe(0);
+    await remove.click();
+    await dialog(page).getByRole("button", { name: "Delete request" }).click();
+    await expect(dialog(page).getByRole("alert")).toHaveText("Try later");
+    await dialog(page).getByRole("button", { name: "Delete request" }).click();
+    await expect(remove).toHaveCount(0);
+    await expect(bell).toBeFocused();
+    await expect(page).toHaveURL(albumPath);
+    await expect(page.locator("#detail-title")).toHaveText("FIRST DROP");
+    await expect(page.getByRole("button", { name: "Available", exact: true })).toBeDisabled();
+    expect(deletes).toBe(2);
+  });
+}
+
+test("album request icon is not shown for library availability without a private request", async ({ page }) => {
+  await mockAlbumDetail(page);
+  await page.route(albumAvailabilityPath, route => route.fulfill({ json: {
+    ownRequestId: null, settled: true, availableInLidarr: true, fullyAvailableInLidarr: true,
+  } }));
+  await page.goto(albumPath);
+  await expect(page.getByRole("button", { name: "Available", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: /Delete request for/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Mute availability notifications" })).toBeVisible();
+});
+
+test("album request icon appears after requesting and uses the new exact request ID", async ({ page }) => {
+  await mockAlbumDetail(page);
+  let ownRequestId: number | null = null;
+  await page.route("**/api/music/release-group/" + albumDetail.id, route => route.fulfill({ json: albumDetail }));
+  await page.route(albumAvailabilityPath, route => route.fulfill({ json: {
+    ownRequestId, settled: true, availableInLidarr: ownRequestId !== null,
+    requestStatus: ownRequestId === null ? null : "queued",
+  } }));
+  await page.route("**/api/request/release-group", route => {
+    expect(route.request().postDataJSON().mbid).toBe(albumDetail.id);
+    ownRequestId = 72;
+    return route.fulfill({ json: { message: "Requested", pending: true } });
+  });
+  await page.route("**/api/requests/72", route => {
+    expect(route.request().headers()["x-csrf-token"]).toBe("csrf-bea");
+    ownRequestId = null;
+    return route.fulfill({ json: { deleted: 1 } });
+  });
+  await page.goto(albumPath);
+  await expect(page.getByRole("button", { name: /Delete request for/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Request release group", exact: true }).click();
+  const remove = page.getByRole("button", { name: /Delete request for FIRST DROP/ });
+  await expect(remove).toBeVisible();
+  await remove.click();
+  await dialog(page).getByRole("button", { name: "Delete request" }).click();
+  await expect(remove).toHaveCount(0);
+  await expect(page).toHaveURL(albumPath);
+});

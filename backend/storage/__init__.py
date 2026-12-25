@@ -48,6 +48,7 @@ from .request_history import (
     delete_request_history,
     enqueue_lidarr_search,
     get_request_history,
+    latest_release_group_request_id,
     record_request,
     requested_album_ids,
 )
@@ -72,6 +73,7 @@ __all__ = [
     "get_recommendation_cache",
     "get_request_history",
     "get_service",
+    "latest_release_group_request_id",
     "init_db",
     "insert_plex_listens",
     "load_settings_file",

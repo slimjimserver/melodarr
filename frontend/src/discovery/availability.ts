@@ -8,6 +8,7 @@ import type { AnimeDetail } from "./anime-types";
 interface AvailabilityResponse extends MusicAvailability {
   releaseGroups?: Record<string, MusicAvailability>;
   settled?: boolean;
+  ownRequestId?: number | null;
 }
 
 type DetailAvailabilityWatcher = WatchableDetail & {
@@ -215,7 +216,11 @@ export function updateAnimeCandidateAction(button: HTMLButtonElement, candidate:
       : candidate.availableInLidarr ? "Search missing" : "Request");
 }
 
-export function createAvailability(view: DetailView, { getJson }: DiscoveryClient) {
+export function createAvailability(
+  view: DetailView,
+  { getJson }: DiscoveryClient,
+  updateAlbumRequest: (requestId: number | null) => void,
+) {
   let detailAvailabilityWatcher: DetailAvailabilityWatcher | undefined;
 
   function stopDetailAvailability() {
@@ -233,7 +238,9 @@ export function createAvailability(view: DetailView, { getJson }: DiscoveryClien
       applyAnimeReleaseGroupAvailability(watcher.data, availability.releaseGroups || {});
       return;
     }
-    Object.assign(watcher.data, availability);
+    const { ownRequestId, ...libraryAvailability } = availability;
+    Object.assign(watcher.data, libraryAvailability);
+    if (watcher.kind === "release-group") updateAlbumRequest(ownRequestId ?? null);
     updateDetailPlexLink(watcher.kind, watcher.data);
     const action = $("#detail-results")
       .querySelector<HTMLButtonElement>(".detail-availability-action");
