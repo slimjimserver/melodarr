@@ -23,7 +23,8 @@ test("library survives direct navigation, refresh, and browser history", async (
     });
   });
   await page.goto("/library");
-  await expect(page.locator("#library-copy")).toContainText("0 artists available");
+  await expect(page.getByRole("heading", { name: "Plex library", exact: true })).toBeVisible();
+  await expect(page.locator("#library-copy")).toHaveText("0 artists");
   await expect(page.locator("#library")).toBeVisible();
   await page.reload();
   await expect(page.locator("#library")).toBeVisible();

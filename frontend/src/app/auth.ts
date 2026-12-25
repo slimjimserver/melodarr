@@ -128,9 +128,8 @@ export async function showAuth({ resetPath = false } = {}) {
       setupWizard.hidden = false;
       showSetupPanel("choice");
     } else if (invitationToken && status.invitationValid) {
-      $("#auth-title").innerHTML = "You’re<br><em>invited.</em>";
-      $("#auth-intro").textContent = "Create your account using this one-time invitation.";
-      $("#register-title").textContent = "Create invited account";
+      $("#auth-title").textContent = "Create account";
+      $("#auth-intro").textContent = "This invitation can only be used once.";
       registerForm.hidden = false;
     } else {
       if (window.location.pathname === "/setup" || window.location.pathname === "/register") {
@@ -138,8 +137,8 @@ export async function showAuth({ resetPath = false } = {}) {
       }
       $("#auth-title").textContent = "Sign in";
       $("#auth-intro").textContent = invitationToken
-        ? "That invitation is invalid, expired, or already used. Ask an administrator for a new link."
-        : "Browse your shared library and request new music.";
+        ? "Invitation invalid, expired, or already used. Ask an administrator for a new link."
+        : "";
       invitationToken = "";
       loginForm.hidden = false;
       plexLoginOption.hidden = !status.plexConfigured;

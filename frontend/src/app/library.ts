@@ -202,7 +202,7 @@ export function setupLibrary() {
       : libraryArtists;
     filterCount.textContent = query
       ? `${visibleArtists.length} of ${libraryArtists.length} artists`
-      : `${libraryArtists.length} artists`;
+      : "";
     setMessage(
       $("#library-message"),
       query && !visibleArtists.length ? `No Plex artists match “${search.value.trim()}”.` : "",
@@ -277,15 +277,15 @@ export function setupLibrary() {
         ),
       }));
       const artistLabel = library.artistCount === 1 ? "artist" : "artists";
-      $("#library-copy").textContent = `${library.artistCount} ${artistLabel} available in your Plex music libraries.`;
+      $("#library-copy").textContent = `${library.artistCount} ${artistLabel}`;
       setMessage($("#library-message"), "");
       filter.hidden = libraryArtists.length === 0;
       if (libraryArtists.length) {
         filterArtists();
       } else {
         results.append(emptyState(
-          "No music has arrived yet",
-          "Plex did not return any artists from the selected music libraries. Check the Plex library selection, then use Reload to try again.",
+          "No artists found",
+          "Check your Plex library selection and reload.",
         ));
       }
       loadState = "loaded";
@@ -294,7 +294,7 @@ export function setupLibrary() {
       results.replaceChildren();
       loadState = "error";
       loadButton.textContent = "Retry";
-      setMessage($("#library-message"), `We couldn’t load your Plex library. ${error.message}`, true);
+      setMessage($("#library-message"), `Could not load Plex library: ${error.message}`, true);
     } finally {
       if (version === sessionVersion) {
         results.removeAttribute("aria-busy");

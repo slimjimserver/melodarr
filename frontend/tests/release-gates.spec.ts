@@ -179,7 +179,7 @@ test("an admin alias collision keeps the canonical target separate from the sign
     window.history.pushState({}, "", "/target-user/settings/general");
     window.dispatchEvent(new PopStateEvent("popstate"));
   });
-  await expect(page.locator("#account-content h2")).toHaveText("General");
+  await expect(page.locator("#account-title")).toHaveText("General");
   await expect(page.locator("[data-account-self-only]")).toBeHidden();
   const username = page.locator("#account-content input[name='username']");
   await expect(username).toHaveValue("target-user");
@@ -195,7 +195,7 @@ test("linked-account partial success refreshes the authoritative account state",
   await signIn(page, "ada");
   await page.getByLabel("Open settings for ada").click();
   await page.getByRole("link", { name: "Linked accounts" }).click();
-  await expect(page.locator("#account-content h2")).toHaveText("Linked accounts");
+  await expect(page.locator("#account-title")).toHaveText("Linked Accounts");
   await page.getByPlaceholder("your-listenbrainz-name").fill("stale-listen");
   await page.getByPlaceholder("your-lastfm-name").fill("stale-last");
   const updates = Promise.all([
@@ -271,7 +271,7 @@ test("library page describes artist holdings only", async ({ page }) => {
   await page.getByRole("link", { name: "Your library" }).click();
 
   const summary = page.locator("#library-copy");
-  await expect(summary).toHaveText("0 artists available in your Plex music libraries.");
+  await expect(summary).toHaveText("0 artists");
   await expect(summary).not.toContainText("releases");
 });
 

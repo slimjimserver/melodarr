@@ -496,7 +496,7 @@ test("signing out while the feed loads cannot reveal the previous user's release
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   oldAccount = false;
   await signIn(page, "bea");
-  await expect(page.locator("#followed-releases")).toContainText("Follow an artist");
+  await expect(page.locator("#followed-releases")).toContainText("Follow artists to see new releases.");
   release();
   await expect(page.locator("#followed-release-list article")).toHaveCount(0);
 });

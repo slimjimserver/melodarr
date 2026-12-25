@@ -470,7 +470,7 @@ export function createAnimePages(
     if (!isAdmin && myProposal && ["pending", "submitted", "review"].includes(proposalStatus)) {
       save.remove();
       input.disabled = true;
-      message.textContent = "Pending admin review. Your suggestion is only visible to you and administrators.";
+      message.textContent = "Pending admin review. Visible only to you and admins.";
     }
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -982,7 +982,7 @@ export function createAnimePages(
     if (!(data.themes || []).length) {
       const empty = document.createElement("p");
       empty.className = "message";
-      empty.textContent = "No opening or ending themes are listed for this anime yet.";
+      empty.textContent = "No opening or ending themes listed.";
       results.append(empty);
     }
     observeAnimeThemeCards();
@@ -1005,9 +1005,6 @@ export function createAnimePages(
 
     const meta = document.createElement("section");
     meta.className = "artist-meta anime-meta anime-series-meta";
-    const copy = document.createElement("p");
-    copy.textContent = "Related productions and their opening and ending catalogs.";
-    meta.append(copy);
     const slug = String(data.slug || view.currentDetail?.id || "");
     if (slug) {
       appendAnimeExternalLinks(meta, [{
@@ -1020,7 +1017,7 @@ export function createAnimePages(
     if (!anime.length) {
       const empty = document.createElement("p");
       empty.className = "message";
-      empty.textContent = "No related anime are listed for this series yet.";
+      empty.textContent = "No related anime listed.";
       results.append(empty);
       return;
     }

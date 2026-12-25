@@ -356,7 +356,7 @@ export function stopMaintenanceRefresh() {
   for (const id of ["health-overview", "jobs-table", "cache-table", "health-workers", "health-providers", "health-deliveries"]) {
     $("#" + id).replaceChildren();
   }
-  $("#health-updated").textContent = "Checking local job and cache information…";
+  $("#health-updated").textContent = "Loading status…";
   $("#maintenance-message").textContent = "";
   $("#metadata-cache-size").textContent = "Metadata DB · —";
 }

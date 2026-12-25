@@ -379,16 +379,13 @@ export function setupDiscovery(session: DiscoverySession) {
         if (!storeSettledDetail(key, data, false, generation)) return;
         if (currentDetail?.kind !== kind || currentDetail.id !== id) return;
         renderDetail(data);
-        $("#detail-message").textContent = kind === "artist"
-          ? "Complete discography loaded from MusicBrainz."
-          : "Complete release information loaded from MusicBrainz.";
       })
       .catch((error) => {
         if (generation !== detailSessionGeneration) return;
         if (currentDetail?.kind !== kind || currentDetail.id !== id) return;
         $("#detail-message").textContent = error.name === "AbortError"
-          ? "The Lidarr metadata is shown. MusicBrainz is still taking too long to complete this page."
-          : `The Lidarr metadata is shown. MusicBrainz enrichment failed: ${error.message}`;
+          ? "MusicBrainz timed out. Showing Lidarr metadata."
+          : `Showing Lidarr metadata. MusicBrainz: ${error.message}`;
       })
       .finally(() => {
         if (detailUpgrades.get(key) === upgrade) detailUpgrades.delete(key);
@@ -404,7 +401,7 @@ export function setupDiscovery(session: DiscoverySession) {
     if (Date.now() >= watcher.expiresAt) {
       if (artistRevalidation === watcher) artistRevalidation = undefined;
       if (currentDetail?.kind === "artist" && currentDetail.id === watcher.artistId) {
-        $("#detail-message").textContent = "The cached discography remains available while its background update continues.";
+        $("#detail-message").textContent = "Showing cached discography. Refresh continues in the background.";
       }
       return;
     }
@@ -425,11 +422,10 @@ export function setupDiscovery(session: DiscoverySession) {
       if (!storeSettledDetail(key, data, false, watcher.generation)) return;
       if (currentDetail?.kind !== "artist" || currentDetail.id !== watcher.artistId) return;
       renderDetail(data);
-      $("#detail-message").textContent = "Discography and artist metadata updated from MusicBrainz.";
     } catch (error) {
       if (watcher.generation !== detailSessionGeneration) return;
       if (currentDetail?.kind === "artist" && currentDetail.id === watcher.artistId) {
-        $("#detail-message").textContent = `The cached discography is still shown: ${error.message}`;
+        $("#detail-message").textContent = `Showing cached discography: ${error.message}`;
       }
     }
   }
@@ -449,7 +445,7 @@ export function setupDiscovery(session: DiscoverySession) {
       );
       if (artistRevalidation !== watcher || watcher.generation !== detailSessionGeneration) return;
       if (state.status === "refreshing") {
-        $("#detail-message").textContent = "MusicBrainz found a discography change; updating metadata…";
+        $("#detail-message").textContent = "Updating discography from MusicBrainz…";
       }
       if (state.polling) {
         scheduleArtistRevalidationPoll(watcher);
@@ -464,7 +460,7 @@ export function setupDiscovery(session: DiscoverySession) {
         && currentDetail?.kind === "artist"
         && currentDetail.id === watcher.artistId
       ) {
-        $("#detail-message").textContent = "The cached discography is shown; its background update will retry later.";
+        $("#detail-message").textContent = "Showing cached discography. Refresh will retry.";
       }
     } catch {
       if (artistRevalidation === watcher) artistRevalidation = undefined;
@@ -582,8 +578,8 @@ export function setupDiscovery(session: DiscoverySession) {
         renderDetail(data);
         if ((data.kind === "artist" || data.kind === "release-group") && data.data.provisional) {
           $("#detail-message").textContent = kind === "artist"
-            ? "Showing Lidarr's catalog while MusicBrainz completes the discography…"
-            : "Showing Lidarr's album metadata while MusicBrainz loads every release…";
+            ? "Showing Lidarr catalog. Loading MusicBrainz discography…"
+            : "Showing Lidarr metadata. Loading MusicBrainz releases…";
           upgradeProvisionalDetail(data.kind, id);
         }
       })
@@ -592,8 +588,8 @@ export function setupDiscovery(session: DiscoverySession) {
         if (currentDetail?.kind !== kind || currentDetail?.id !== id) return;
         const provider = kind === "anime" || kind === "series" ? "AnimeThemes" : "MusicBrainz";
         $("#detail-message").textContent = error.name === "AbortError"
-          ? `${provider} is taking a little longer than usual. Please try again in a moment.`
-          : `We couldn’t load this page just now. ${error.message}`;
+          ? `${provider} timed out. Try again.`
+          : `Could not load page: ${error.message}`;
         const retry = document.createElement("button");
         retry.className = "outline";
         retry.type = "button";
@@ -876,7 +872,7 @@ export function setupDiscovery(session: DiscoverySession) {
       const meta = createMeta("artist", data);
       addMuteButton(requiredDescendant<HTMLElement>(meta, ".external-icons"), "artist", String(data.id));
       const facts = [data.type, data.gender, data.area, data.lifeSpan?.begin].filter(Boolean).join(" · ");
-      if (facts) meta.append(document.createElement("br"), `Artist information: ${facts}`);
+      if (facts) meta.append(document.createElement("br"), facts);
       results.append(meta);
       const requestButton = document.createElement("button");
       requestButton.className = "request-artist detail-availability-action";
@@ -898,7 +894,7 @@ export function setupDiscovery(session: DiscoverySession) {
         refreshButton.textContent = "Refreshing…";
         $("#detail-message").textContent = data.libraryOnly
           ? "Refreshing albums from your libraries…"
-          : "Refreshing the complete discography from MusicBrainz…";
+          : "Refreshing from MusicBrainz…";
         const action = captureDetailActionContext();
         try {
           const refreshed = await postJson<ArtistDetail>(

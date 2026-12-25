@@ -150,7 +150,7 @@ export function createArtistPage(
         }
 
         if (data.configured === false) {
-          status.textContent = "Similar artists are unavailable because Last.fm is not configured.";
+          status.textContent = "Similar artists require Last.fm.";
           more.hidden = true;
           return;
         }
@@ -421,7 +421,7 @@ export function createArtistPage(
         }
       } catch (error) {
         if (!element.isConnected || !isCurrentDetailAction(action) || view.signal.aborted) return;
-        status.textContent = biography.childElementCount || rows.size ? "" : "Summary is unavailable right now. ";
+        status.textContent = biography.childElementCount || rows.size ? "" : "Summary unavailable. ";
         const retry = document.createElement("button");
         retry.className = "secondary-action";
         retry.textContent = "Retry";
@@ -744,7 +744,7 @@ export function createArtistPage(
           });
         }
         if (!performances.length) {
-          animeBody.textContent = "No linked anime appearances yet. Match an anime theme to this artist's release to connect their appearances.";
+          animeBody.textContent = "No linked anime appearances. Match a theme to one of this artist's releases.";
         } else {
           const sort = animeSort;
           if (!rows.isConnected) animeBody.replaceChildren(animeFilter, rows);

@@ -224,13 +224,13 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
       }
       message.replaceChildren();
       if (!data.followedCount) {
-        message.append("Follow an artist to see their new albums, EPs, and singles here. ",
+        message.append("Follow artists to see new releases. ",
           button("Find an artist", options.findArtists, "followed-text-action"));
       } else if (!items.length && !data.pendingCount && !data.retryingCount) {
-        message.textContent = "Your artists have no albums, EPs, or singles from the past 90 days.";
+        message.textContent = "No releases from followed artists in the past 90 days.";
       }
       if (data.pendingCount) message.append(" Checking the latest releases for your artists…");
-      if (data.retryingCount) message.append(" Some artist catalogs are temporarily unavailable. Melodarr will check again.");
+      if (data.retryingCount) message.append(" Some catalogs are temporarily unavailable. Retrying automatically.");
       releases.hidden = items.length === 0;
       renderReleases(items);
       for (const id of requestedIds) if (!releaseCards.has(id)) requestedIds.delete(id);

@@ -38,7 +38,7 @@ test("host route shows startup instructions and actionable playback failure", as
   await page.route("**/api/rooms", route => route.fulfill({ status: 502, json: { error: "No compatible active Plex music playback found. Start playing music in Plex and make sure there is another song in Up Next, then retry." } }));
   await page.goto("/rooms");
   await expect(page.locator("#rooms")).toHaveClass(/active/);
-  await expect(page.locator(".room-panel > .intro")).toHaveText("The system will detect your current Plex music sessions to connect to.");
+  await expect(page.locator(".room-panel > .intro")).toHaveText("Start a room from an active Plex music session.");
   await page.getByRole("button", { name: "Start Room", exact: true }).click();
   await expect(page.getByText(/No compatible active Plex music playback found/)).toBeVisible();
 });
@@ -98,7 +98,7 @@ test("stale device selection refreshes choices without automatically starting an
   await page.getByRole("button", { name: "Refresh players" }).click();
   await expect(page.getByRole("radio")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Start Room on selected player" })).toBeDisabled();
-  await expect(page.getByText(/No compatible active Plex music playback found/)).toBeVisible();
+  await expect(page.getByText(/No compatible Plex player found/)).toBeVisible();
   expect(starts).toBe(2);
 });
 
@@ -451,7 +451,8 @@ test("guest realtime completion and closure remove request controls", async ({ p
   await page.evaluate(state => (window as Window & { roomSource?: EventSource }).roomSource?.dispatchEvent(
     new MessageEvent("room", { data: JSON.stringify(state) }),
   ), { ...room, version: 5, status: "closed" });
-  await expect(page.getByText(/This Room has ended/)).toBeVisible();
+  await expect(page.locator(".room-connection")).toHaveText("Room ended");
+  await expect(page.getByText("Plex continues playing its queue.")).toBeVisible();
   await expect(page.locator("body")).toHaveAttribute("data-search-cancelled", "yes");
   await finishCatalog(page, JSON.stringify({ phase: "catalog", results: [extraChoice] }));
   await expect(page.getByLabel("Track or artist")).toBeHidden();

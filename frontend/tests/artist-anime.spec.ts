@@ -52,7 +52,7 @@ test("Anime errors can be retried and empty results are explicit", async ({ page
   await page.locator("#artist-anime summary").click();
   await page.locator("#artist-anime").getByRole("button", { name: "Retry" }).click();
   await expect(page.locator("#artist-anime summary")).toHaveText("Anime (0)");
-  await expect(page.getByText(/No linked anime appearances yet/)).toBeVisible();
+  await expect(page.getByText(/No linked anime appearances/)).toBeVisible();
 });
 
 test("new artist matches appear without opening anime or losing the selected release", async ({ page }) => {

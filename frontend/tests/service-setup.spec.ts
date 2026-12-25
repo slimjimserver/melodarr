@@ -38,8 +38,8 @@ test("the setup progress follows the selected owner account path", async ({ page
   await expect(page.locator(".skip-link")).toBeHidden();
   const local = page.getByRole("button", { name: "Create local administrator" });
   const plex = page.getByRole("button", { name: "Connect Plex" });
-  await expect(local).toHaveAccessibleDescription(/connect Plex later/);
-  await expect(plex).toHaveAccessibleDescription(/owns your music server/);
+  await expect(local).toHaveAccessibleDescription(/connect Plex later/i);
+  await expect(plex).toHaveAccessibleDescription(/Plex server owner account/);
   await local.click();
   await expect(progress.getByRole("listitem")).toHaveCount(2);
   await expect(current).toContainText("Admin account");

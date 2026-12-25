@@ -534,7 +534,7 @@ export function createAccountPages(
         if (!isCurrentRender()) return;
         content.replaceChildren();
         const form = document.createElement("form") as AppForm; form.className = "service-card account-form";
-        form.innerHTML = '<h2>General</h2><label>Username<input name="username" autocomplete="username" required></label><label>New password<small>Leave blank to keep your current password.</small><input name="password" type="password" autocomplete="new-password" minlength="12"></label><div class="form-actions"><p class="form-message"></p><button>Save general settings</button></div>';
+        form.innerHTML = '<label>Username<input name="username" autocomplete="username" required></label><label>New password<small>Leave blank to keep your current password.</small><input name="password" type="password" autocomplete="new-password" minlength="12"></label><div class="form-actions"><p class="form-message"></p><button>Save general settings</button></div>';
         form.username.value = accountSettings.username;
         form.addEventListener("submit", async (event) => {
           event.preventDefault();
@@ -576,7 +576,6 @@ export function createAccountPages(
         content.replaceChildren();
         const form = document.createElement("form") as AppForm; form.className = "service-card account-form";
         form.innerHTML = `
-          <h2>Linked accounts</h2>
           <fieldset>
             <legend>Plex</legend>
             <div class="linked-account-summary">
@@ -593,11 +592,11 @@ export function createAccountPages(
           </fieldset>
           <fieldset>
             <legend>ListenBrainz</legend>
-            <label>Username<small>Leave blank to disconnect your ListenBrainz account.</small><input name="listenbrainzUsername" autocomplete="username" placeholder="your-listenbrainz-name"></label>
+            <label>Username<small>Leave blank to disconnect.</small><input name="listenbrainzUsername" autocomplete="username" placeholder="your-listenbrainz-name"></label>
           </fieldset>
           <fieldset>
             <legend>Last.fm</legend>
-            <label>Username<small>Leave blank to disconnect your Last.fm account. An administrator manages the shared API key.</small><input name="lastfmUsername" autocomplete="username" placeholder="your-lastfm-name"></label>
+            <label>Username<small>Leave blank to disconnect. The API key is managed by an administrator.</small><input name="lastfmUsername" autocomplete="username" placeholder="your-lastfm-name"></label>
           </fieldset>
           <div class="form-actions"><p class="form-message"></p><button>Save linked accounts</button></div>
         `;
@@ -613,11 +612,11 @@ export function createAccountPages(
         const renderPlexLinkStatus = () => {
           if (plexLinked) {
             plexStatus.textContent = plexUsername || plexEmail || "Plex account linked";
-            plexDetail.textContent = "You can sign in with either your local credentials or Plex.";
+            plexDetail.textContent = "Sign in with Plex or your local account.";
             plexButton.hidden = true;
           } else if (accountSettings.plexConfigured) {
             plexStatus.textContent = "Not linked";
-            plexDetail.textContent = "Link a Plex account that has access to this server.";
+            plexDetail.textContent = "Use a Plex account with server access.";
             plexButton.hidden = false;
             plexButton.disabled = false;
           } else {
@@ -724,25 +723,24 @@ export function createAccountPages(
         if (!isCurrentRender()) return;
         content.replaceChildren();
         const form = document.createElement("form"); form.className = "account-form notification-preferences";
-        form.innerHTML = `<h2>Notifications</h2>
-          <fieldset class="notification-preference-card notification-master-card">
-            <legend>Music alerts</legend>
-            <label class="notification-toggle"><input name="enabled" type="checkbox"><span><strong>Enable music notifications</strong><small>Receive music alerts using the preferences below.</small></span></label>
+        form.innerHTML = `<fieldset class="notification-preference-card notification-master-card">
+            <legend>General</legend>
+            <label class="notification-toggle"><input name="enabled" type="checkbox"><span><strong>Enable music notifications</strong></span></label>
           </fieldset>
           <fieldset class="notification-preference-card">
-            <legend>Music Notifications</legend>
+            <legend>Music alerts</legend>
             <label>When music becomes available in your library<select name="musicNotifications"><option value="requested">Requested Music</option><option value="all">All Music</option><option value="none">Off</option></select></label>
-            <label class="notification-toggle"><input name="followedReleases" type="checkbox"><span><strong>New releases from followed artists</strong><small>Alert me when an artist I follow releases an album, EP, or single.</small></span></label>
+            <label class="notification-toggle"><input name="followedReleases" type="checkbox"><span><strong>New releases from followed artists</strong></span></label>
           </fieldset>
           ${user.role === "admin" ? `<fieldset class="notification-preference-card admin-request-notifications">
             <legend>Administrator alerts</legend>
-            <label class="notification-toggle"><input name="adminRequestNotifications" type="checkbox"><span><strong>New music requests</strong><small>Notify me when another user requests a release group. Your own requests are excluded.</small></span></label>
+            <label class="notification-toggle"><input name="adminRequestNotifications" type="checkbox"><span><strong>New music requests</strong><small>Release-group requests from other users only.</small></span></label>
           </fieldset>` : ""}
           <fieldset class="notification-preference-card">
             <legend>Delivery methods</legend>
             <label>Notification email<input name="notificationEmail" type="email" autocomplete="email"></label>
-            <label class="notification-toggle"><input name="emailEnabled" type="checkbox"><span><strong>Email</strong><small>Send music alerts to this email address.</small></span></label>
-            <label class="notification-toggle"><input name="webPushEnabled" type="checkbox"><span><strong>Web Push</strong><small>Show music alerts on registered browsers.</small></span></label>
+            <label class="notification-toggle"><input name="emailEnabled" type="checkbox"><span><strong>Email</strong></span></label>
+            <label class="notification-toggle"><input name="webPushEnabled" type="checkbox"><span><strong>Web Push</strong><small>Requires a registered browser.</small></span></label>
             <div class="push-device-row"><p class="push-state" aria-live="polite"></p><button type="button" class="outline enable-push">Enable this device</button></div>
           </fieldset>
           <div class="form-actions"><p class="form-message" aria-live="polite"></p><button>Save notification preferences</button></div>`;
@@ -794,7 +792,7 @@ export function createAccountPages(
           if (!subscription) subscription = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytes });
           await api("/api/account/notifications/subscriptions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...subscription.toJSON(), ...pushDeviceMetadata() }) });
           await api("/api/account/notifications", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ enabled: input("enabled").checked, emailEnabled: input("emailEnabled").checked, webPushEnabled: true, ...musicPreferencePayload(), ...adminRequestPreferencePayload(), notificationEmail: notificationEmailPayload() }) });
-          input("webPushEnabled").checked = true; setMessage(formMessage, "This device is registered and Web Push notifications are enabled.");
+          input("webPushEnabled").checked = true; setMessage(formMessage, "Web Push enabled on this device.");
           showAccountPage("notifications", false, targetUsername);
         } catch (error) { setMessage(formMessage, error.message, true); } });
         const devices = document.createElement("section"); devices.className = "account-section notification-devices";
@@ -825,7 +823,7 @@ export function createAccountPages(
       } else if (page === "invitations") {
         content.replaceChildren();
         const form = document.createElement("form") as AppForm; form.className = "service-card account-form";
-        form.innerHTML = '<h2>Account invitations</h2><p class="intro">Create a private, one-time signup link. Each link expires after seven days.</p><div class="form-actions"><p class="form-message"></p><button>Create invitation link</button></div><div class="invitation-result" hidden><label>Invitation link<input name="invitationLink" readonly></label><button class="outline" type="button">Copy link</button></div>';
+        form.innerHTML = '<p class="intro">One-time signup links expire after seven days.</p><div class="form-actions"><p class="form-message"></p><button>Create invitation link</button></div><div class="invitation-result" hidden><label>Invitation link<input name="invitationLink" readonly></label><button class="outline" type="button">Copy link</button></div>';
         const formMessage = requiredDescendant<HTMLElement>(form, ".form-message");
         const result = requiredDescendant<HTMLElement>(form, ".invitation-result");
         const linkInput = form.invitationLink;

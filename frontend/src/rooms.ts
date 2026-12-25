@@ -208,7 +208,7 @@ function createPlayer() {
   const label = element("p", "NOW PLAYING", "eyebrow"), title = element("h2", "", "room-now-title");
   const artist = element("p", "", "room-now-artist"), album = element("p", "", "room-now-album");
   metadata.append(label, title, artist, album); hero.append(artwork.frame, metadata);
-  const warning = element("p", "Room queue is almost empty. Add another playable song before playback ends.", "room-warning");
+  const warning = element("p", "Queue almost empty. Add a playable track before playback ends.", "room-warning");
   const syncError = element("p");
   const queueHeading = element("div", "", "room-queue-heading"), count = element("span");
   queueHeading.append(element("h2", "Up Next"), count);
@@ -305,7 +305,7 @@ function render(state: RoomState) {
   if (state.status === "closed") {
     stop(); connection.textContent = "Room ended";
     player = undefined; queueRows.clear();
-    roomPanel.replaceChildren(element("h2", `Room ${state.code}`), element("p", "This Room has ended. Plex music playback continues with its current queue."));
+    roomPanel.replaceChildren(element("h2", `Room ${state.code}`), element("p", "Plex continues playing its queue."));
     searchPanel.hidden = true;
     if (host) roomPanel.append(button("Start another Room", () => showHostRooms(csrf)));
     return;
@@ -422,7 +422,7 @@ export async function showHostRooms(token: string) {
     const { room } = await call<{room: RoomState | null}>("/api/rooms/active");
     if (generation !== requestGeneration) return;
     if (room) { render(room); setupSearch(); watch(); return; }
-    roomPanel.append(element("p", "The system will detect your current Plex music sessions to connect to.", "intro"));
+    roomPanel.append(element("p", "Start a room from an active Plex music session.", "intro"));
     const startRoom = async (sessionId?: string) => {
       connection.textContent = "Detecting active Plex music playback…";
       try {
@@ -466,7 +466,7 @@ export async function showHostRooms(token: string) {
         const response = await call<{sessions: RoomSession[]}>("/api/rooms/sessions");
         if (generation === requestGeneration) showDevices(response.sessions);
       }));
-      if (!sessions.length) picker.append(element("p", "No compatible active Plex music playback found. Start playing music in Plex and make sure there is another song in Up Next, then refresh players."));
+      if (!sessions.length) picker.append(element("p", "No compatible Plex player found. Play music in Plex with another track in Up Next, then refresh players."));
       roomPanel.append(picker);
     };
     roomPanel.append(button("Start Room", () => startRoom()));
