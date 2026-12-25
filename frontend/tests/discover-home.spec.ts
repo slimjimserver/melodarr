@@ -1,6 +1,6 @@
 import { devices, expect, test, type Page } from "@playwright/test";
 
-const initial = { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] as string[] };
+const initial = { order: ["followed", "upcoming", "pending", "recent", "weekly", "requests", "discovery", "charts"], hidden: [] as string[] };
 const album = { id: "fixture-album", name: "Third Light", artist: "Night Train", type: "Album", date: "2026-01-01" };
 const recentAlbum = { ...album, id: "bda9a952-275a-483c-8bca-cb649f045717", name: "On Record" };
 const recentPath = "/albums/" + recentAlbum.id;
@@ -259,7 +259,7 @@ test("listeners can hide, reorder and restore sections through Customize on a sm
     await expect(dialog.getByRole("button", { name: "Move " + name + " up" })).toBeVisible();
     await expect(dialog.getByRole("button", { name: "Move " + name + " down" })).toBeVisible();
   }
-  await expect(dialog.getByLabel("Try something new")).toBeChecked();
+  await expect(dialog.getByRole("checkbox", { name: "Try something new", exact: true })).toBeChecked();
   await dialog.getByRole("checkbox", { name: "Try something new" }).uncheck();
   await dialog.getByRole("button", { name: "Move Upcoming releases up" }).click();
   await dialog.getByRole("checkbox", { name: "Your pending requests" }).uncheck();
@@ -295,7 +295,7 @@ test("a listener can retry a failed layout read without saving over hidden secti
   await page.route("**/api/me/discover", route => {
     reads++;
     if (reads === 1) return route.fulfill({ status: 503, json: { error: "Retry" } });
-    return route.fulfill({ json: { layout: { ...initial, hidden: ["recommendations"] }, pending: [], recent: [] } });
+    return route.fulfill({ json: { layout: { ...initial, hidden: ["weekly", "requests", "discovery", "charts"] }, pending: [], recent: [] } });
   });
   await page.route("**/api/me/discover/layout", route => { writes++; return route.fulfill({ json: {} }); });
   await page.goto("/");
@@ -304,7 +304,9 @@ test("a listener can retry a failed layout read without saving over hidden secti
   await expect(page.locator("#search-input")).toBeEnabled();
   await page.locator("#retry-discover").click();
   await expect(page.locator("#customize-discover")).toBeEnabled();
-  await expect(page.locator(".recommendations")).toBeHidden();
+  for (const key of ["weekly", "requests", "discovery", "charts"]) {
+    await expect(page.locator('[data-section="' + key + '"]')).toBeHidden();
+  }
   expect(writes).toBe(0);
 });
 

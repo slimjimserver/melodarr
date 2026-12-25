@@ -104,7 +104,7 @@ export function setupDiscovery(session: DiscoverySession) {
   const home = createDiscoverHome(session, cards, syncSections);
   const weekly = createWeeklyAlbums(session, client, cards, home.layout);
   const { resetSearch, findArtists, resetTrackActions } = setupSearch(client, actions, cards, () => home.refresh());
-  const recommendations = createRecommendations(client, actions, cards, home.layout.decorateRow);
+  const recommendations = createRecommendations(client, actions, cards);
   const { loadRecommendations, resetRecommendations } = recommendations;
   const availability = createAvailability(view, client, updateAlbumRequestDelete);
   const { startDetailAvailability, stopDetailAvailability } = availability;
@@ -146,14 +146,14 @@ export function setupDiscovery(session: DiscoverySession) {
 
   function syncSections() {
     weekly.onView();
-    recommendations.onView(home.layout.hidden("recommendations") || home.layout.hidden("charts"));
+    recommendations.onView(home.layout.hidden("charts"));
     if ($("#popular").classList.contains("active") && session.active) {
       if (!recommendationsLoaded) { recommendationsLoaded = true; void loadRecommendations(); }
       return;
     }
     if (!home.layout.ready()) return;
     artistFollows.onView();
-    if (home.layout.hidden("recommendations")) {
+    if (["requests", "discovery", "charts"].every(key => home.layout.hidden(key))) {
       if (recommendationsLoaded) resetRecommendations();
       recommendationsLoaded = false;
     } else if (!recommendationsLoaded && session.active && $("#discover").classList.contains("active")) {
@@ -721,8 +721,8 @@ export function setupDiscovery(session: DiscoverySession) {
       if (popularCards.length) recommendations.invalidateChart(releaseGroup.id);
       // The same album may also appear in New from artists you follow.
       // Keep the clicked card's confirmation and refresh any duplicate pick.
-      const picks = $("#recommendation-results");
-      if (!picks.contains(button) && picks.querySelector(`[data-item-id="${CSS.escape(releaseGroup.id)}"]`)) {
+      const picks = Array.from(document.querySelectorAll<HTMLElement>('#discover-sections > :is([data-section="requests"], [data-section="discovery"], [data-section="charts"])'));
+      if (!picks.some(row => row.contains(button)) && picks.some(row => row.querySelector(`[data-item-id="${CSS.escape(releaseGroup.id)}"]`))) {
         recommendationsLoaded = false;
         syncSections();
       }

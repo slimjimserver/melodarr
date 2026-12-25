@@ -30,14 +30,15 @@ Plex albums without an addition timestamp stay out of the recent list.
 The browser uses the separate followed-artist endpoints for release dates.
 
 `PUT /api/me/discover/layout` saves a JSON object for the current account.
-Supply the session's `X-CSRF-Token`. Include each section exactly once in
-`order`. The `hidden` list can also contain recommendation rows named
-`weekly`, `requests`, `discovery` and `charts`. Hiding a row leaves the
-account's followed artists unchanged.
+Supply the session's `X-CSRF-Token`. Include each of the eight independent
+sections exactly once in `order`. The `hidden` list can contain any of these
+same section keys. Existing layouts with the former recommendations group are
+expanded in place, preserving hidden rows; legacy writes are normalized too.
+Hiding a row leaves the account's followed artists unchanged.
 
 ```json
 {
-  "order": ["followed", "upcoming", "pending", "recent", "recommendations"],
+  "order": ["followed", "upcoming", "pending", "recent", "weekly", "requests", "discovery", "charts"],
   "hidden": ["recent", "charts"]
 }
 ```

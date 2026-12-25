@@ -75,7 +75,7 @@ test("returning to Discover refreshes the pending shelf immediately after deleti
   await page.route("**/api/auth/me", route => route.fulfill({ json: listener }));
   let deleted = false;
   await page.route("**/api/me/discover", route => route.fulfill({ json: {
-    layout: { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] },
+    layout: { order: ["followed", "upcoming", "pending", "recent", "weekly", "requests", "discovery", "charts"], hidden: [] },
     pending: deleted ? [] : [{
       id: single.mbid, name: single.name, artist: single.artist_name, type: "Single", date: "", availability: "requested",
     }],

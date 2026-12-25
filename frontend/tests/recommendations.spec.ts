@@ -31,7 +31,7 @@ async function signIn(page: Page, username = "ada") {
   await page.locator("#login-form").getByLabel("Password").fill("fixture-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.locator("body")).toHaveClass(/authenticated/);
-  await expect(page.locator("#recommendation-results .followed-release-card")).toHaveCount(12);
+  await expect(page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) .followed-release-card")).toHaveCount(12);
 }
 
 test.beforeEach(async ({ request }) => { await request.post("/__reset"); });
@@ -42,8 +42,8 @@ test("Discover shows the follow rows and chart when the weekly selection is empt
   await fixture(page);
   await page.goto("/");
   await signIn(page);
-  const results = page.locator(".recommendations");
-  await expect(results.getByRole("heading", { level: 2 })).toHaveText([...sections.map(([, title]) => title), "Popular albums right now"]);
+  const results = page.locator("#discover-sections");
+  await expect(results.locator("[data-recommendation-row]").getByRole("heading", { level: 2 })).toHaveText([...sections.map(([, title]) => title), "Popular albums right now"]);
   await expect(results).not.toContainText(/Recommended for you|Refresh picks|Last refreshed|Shape Your Recommendations|Because you requested|Your recommendation activity/);
   await expect(results.locator("#recommendations-message, #recommendation-preferences, #load-recommendations")).toHaveCount(0);
   await expect(results).not.toContainText(/More like this|Not interested|You follow Favorite artist/i);
@@ -65,12 +65,14 @@ test("Discover shows the follow rows and chart when the weekly selection is empt
   for (const name of ["Albums of the week", "Try something new", "Popular albums right now"]) {
     await expect(page.getByRole("checkbox", { name, exact: true })).toBeChecked();
   }
-  await expect(page.locator("#layout-rows input")).toHaveCount(4);
+  await expect(page.locator("#layout-sections input")).toHaveCount(8);
+  await expect(page.locator("#discover-layout")).not.toContainText("Recommended for you");
+  await expect(page.locator("#discover-layout")).not.toContainText("Recommendation rows");
   await expect(page.locator("#discover-layout")).not.toContainText("More from artists you love");
   await page.keyboard.press("Escape");
   expect(requests.filter(url => url === "/api/discover")).toHaveLength(1);
   expect(requests.filter(url => /discover\/(activity|preferences|refresh|metrics|request-influence)|release-popularity|\/similar$/.test(url))).toEqual([]);
-  await results.scrollIntoViewIfNeeded();
+  await page.locator("[data-section=requests]").scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(__dirname, "../../data/test-artifacts/playwright/homepage-desktop.jpg"), type: "jpeg", quality: 65 });
 });
 
@@ -84,8 +86,8 @@ test("a stale Discover response cannot bring back the retired album row", async 
     })),
   } }));
   await page.goto("/");
-  await expect(page.locator("#recommendation-results h2")).toHaveText(["Similar to artists you follow"]);
-  await expect(page.locator("#recommendation-results article")).toHaveCount(1);
+  await expect(page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) h2")).toHaveText(["Similar to artists you follow"]);
+  await expect(page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) article")).toHaveCount(1);
 });
 
 test("album search reveals cached candidates without another request", async ({ page }) => {
@@ -517,7 +519,7 @@ test("charts stay usable as the first follow-based picks arrive automatically", 
   } }));
   await page.goto("/");
   await expect(page.getByText("Chart before personal", { exact: true })).toBeVisible();
-  await expect(page.locator(".recommendations").getByRole("heading", { level: 2 })).toHaveText(["Popular albums right now"]);
+  await expect(page.locator("[data-recommendation-row]").getByRole("heading", { level: 2 })).toHaveText(["Popular albums right now"]);
   await page.getByLabel("Chart country").selectOption("jp");
   await page.clock.fastForward(15_001);
   await expect(page.getByText("First preview", { exact: true })).toBeVisible();
@@ -749,10 +751,10 @@ test("popular full chart shares its shelf and grid, retains rank and availabilit
   await expect(grid.locator("article")).toHaveCount(0);
 });
 
-test("recommendation rows are controlled only through Customize", async ({ page, request }) => {
+test("all eight Discover rows can be independently sorted, hidden, and restored through Customize", async ({ page, request }) => {
   await request.post("/api/auth/login", { data: { username: "ada" } });
   await fixture(page);
-  let layout = { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] as string[] };
+  let layout = { order: ["followed", "upcoming", "pending", "recent", "weekly", "requests", "discovery", "charts"], hidden: [] as string[] };
   await page.route("**/api/me/discover", route => route.fulfill({ json: { layout, pending: [], recent: [] } }));
   await page.route("**/api/me/discover/layout", route => {
     expect(route.request().method()).toBe("PUT");
@@ -767,14 +769,29 @@ test("recommendation rows are controlled only through Customize", async ({ page,
   const rows = ["weekly", "requests", "discovery", "charts"];
   const names = ["Albums of the week", "Similar to artists you follow", "Try something new", "Popular albums right now"];
   for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeVisible();
-  await expect(page.locator(".recommendations").getByRole("button", { name: /^Hide/ })).toHaveCount(0);
+  await expect(page.locator("[data-recommendation-row]").getByRole("button", { name: /^Hide/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Customize", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Customize Discover" });
+  const editor = dialog.locator("#layout-sections");
+  await expect(editor.getByRole("checkbox")).toHaveCount(8);
+  await expect(dialog.getByRole("checkbox", { name: "Recommended for you" })).toHaveCount(0);
+  for (const name of names) {
+    await expect(dialog.getByRole("button", { name: "Move " + name + " up" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Move " + name + " down" })).toBeVisible();
+  }
+  // Move the chart to the very top and weekly above pending. The original
+  // personal-row grouping no longer limits any of these moves.
+  for (let i = 0; i < 7; i++) await dialog.getByRole("button", { name: "Move Popular albums right now up" }).click();
+  for (let i = 0; i < 2; i++) await dialog.getByRole("button", { name: "Move Albums of the week up" }).click();
+  const expectedOrder = ["charts", "followed", "upcoming", "weekly", "pending", "recent", "requests", "discovery"];
   for (const name of names) await dialog.getByRole("checkbox", { name, exact: true }).uncheck();
   await dialog.getByRole("button", { name: "Save layout" }).click();
   for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeHidden();
+  expect(layout.order).toEqual(expectedOrder);
+  expect(await page.locator("#discover-sections > [data-section]").evaluateAll(elements => elements.map(el => (el as HTMLElement).dataset.section))).toEqual(expectedOrder);
   await page.reload();
   for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeHidden();
+  expect(await page.locator("#discover-sections > [data-section]").evaluateAll(elements => elements.map(el => (el as HTMLElement).dataset.section))).toEqual(expectedOrder);
   await page.getByRole("button", { name: "Customize", exact: true }).click();
   for (const name of names) {
     const checkbox = dialog.getByRole("checkbox", { name, exact: true });

@@ -44,7 +44,7 @@ main:has(> :is(#discover, #weekly, #popular).active) {
 [data-section="recent"] .followed-release-card { row-gap: 0; }
 [data-section="recent"] .recommendation-open:not(:only-child) { padding-bottom: clamp(8px, 1.5vw, 12px); }
 [data-section="recent"] div.recommendation-open { cursor: default; }
-.discover-shelf[data-recommendation-row] .followed-heading { flex-wrap: nowrap; margin-bottom: 8px; }
+[data-recommendation-row] .discover-shelf .followed-heading { flex-wrap: nowrap; margin-bottom: 8px; }
 #discover-layout { width: min(510px, calc(100% - 28px)); padding: clamp(16px, 4vw, 26px); }
 #discover-layout h2 { font-size: 24px; letter-spacing: -.035em; margin: 0; }
 #discover-layout h3 { font-size: 16px; margin: 22px 0 6px; }

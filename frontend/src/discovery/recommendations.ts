@@ -54,7 +54,6 @@ export function createRecommendations(
   { getJson }: DiscoveryClient,
   { showDetail, addDetailPrefetch, openRequestDialog }: DetailActions,
   { followedReleaseCard }: Cards,
-  decorateRow: (row: HTMLElement, key?: string) => void,
 ) {
   let chartPoll: ReturnType<typeof setTimeout> | undefined;
   let recommendationPoll: ReturnType<typeof setTimeout> | undefined;
@@ -68,6 +67,10 @@ export function createRecommendations(
   let chartDirty = false;
   let chartReturnPosition: { left: number; top: number } | undefined;
   let nextCardId = 0;
+  const personalKeys = Object.keys(albumRows);
+  const feedKeys = [...personalKeys, "charts"];
+  const host = (key: string) => $<HTMLElement>('#discover-sections > [data-section="' + key + '"]');
+
 
   function createSimilarArtistCard(item: SimilarArtist) {
     const card = document.createElement("article");
@@ -152,7 +155,6 @@ export function createRecommendations(
       description.textContent = section.description;
       heading.after(description);
     }
-    decorateRow(row, section.id);
     return row;
   }
 
@@ -325,7 +327,6 @@ export function createRecommendations(
     heading.insertBefore(description, open);
     heading.after(selectors);
     section.append(message);
-    decorateRow(section, "charts");
     function update(nextData: CountryCharts) { data = nextData; render(); }
     render();
     function invalidate(id?: string) {
@@ -357,15 +358,13 @@ export function createRecommendations(
     if (asGrid) {
       list.removeAttribute("aria-roledescription");
       list.removeAttribute("tabindex");
-      delete section.dataset.recommendationRow;
       section.hidden = false;
       if (!wasGrid) grid.append(section);
     } else {
       list.setAttribute("aria-roledescription", "carousel");
       list.tabIndex = 0;
-      section.dataset.recommendationRow = "charts";
-      section.hidden = chartHidden;
-      const results = $("#recommendation-results");
+      section.hidden = false;
+      const results = host("charts");
       if (!results.contains(section)) results.append(section);
       const position = chartReturnPosition;
       if (wasGrid) {
@@ -406,12 +405,20 @@ export function createRecommendations(
     clearTimeout(recommendationPoll);
     clearTimeout(chartPoll);
     chartPoll = undefined;
-    const results = $("#recommendation-results");
-    results.setAttribute("aria-busy", "true");
+    const hosts = feedKeys.map(host);
+    const chartHost = host("charts");
     const placeholder = document.createElement("div");
     placeholder.className = "recommendation-carousel followed-release-list recommendation-loading";
     placeholder.append(skeletonBlock("skeleton-art", 8));
-    results.replaceChildren(placeholder, ...(chartView && results.contains(chartView.section) ? [chartView.section] : []));
+    // A single loading shelf follows the first enabled feed section in the
+    // user's chosen order; independent hosts never change that order.
+    for (const key of personalKeys) host(key).replaceChildren();
+    if (!chartView) chartHost.replaceChildren();
+    const loadingHost = Array.from($("#discover-sections").children)
+      .find(el => el instanceof HTMLElement && feedKeys.includes(el.dataset.section || "")
+        && !el.hidden && !(chartView && el === chartHost));
+    loadingHost?.append(placeholder);
+    hosts.forEach(el => el.setAttribute("aria-busy", "true"));
 
     async function readFeed() {
       try {
@@ -425,23 +432,25 @@ export function createRecommendations(
         const hadChart = Boolean(chartView);
         if (data.popularChart) { updateChart(data); pollCountryCharts(data); }
         if (data.pending && hadChart) {
-          if (!data.sections?.length || results.querySelector(".discover-shelf:not(.popular-albums)")) return;
+          if (!data.sections?.length || personalKeys.some(key => host(key).querySelector(".discover-shelf"))) return;
         }
         if (data.catalogStatus === "partial" || data.catalogStatus === "unavailable") {
           recommendationPoll = setTimeout(readFeed, 300_000);
         }
-        const rows = document.createDocumentFragment();
-        for (const section of data.sections || []) {
-          if (Object.hasOwn(albumRows, section.id) && section.items.length) rows.append(albumRow(section));
+        for (const key of personalKeys) {
+          const row = data.sections?.find(section => section.id === key);
+          host(key).replaceChildren(...(row?.items.length ? [albumRow(row)] : []));
         }
-        if (chartView && !$("#popular").contains(chartView.section)) rows.append(chartView.section);
-        results.replaceChildren(rows);
+        // The chart is mounted separately and can remain open in its grid
+        // while the personal recommendations are being refreshed.
+        if (chartView && !$("#popular").contains(chartView.section)
+          && !chartHost.contains(chartView.section)) chartHost.append(chartView.section);
       } catch {
         if (version !== recommendationRequestVersion) return;
         placeholder.remove();
         recommendationPoll = setTimeout(readFeed, 30_000);
       } finally {
-        if (version === recommendationRequestVersion) results.removeAttribute("aria-busy");
+        if (version === recommendationRequestVersion) hosts.forEach(el => el.removeAttribute("aria-busy"));
       }
     }
 
@@ -461,7 +470,7 @@ export function createRecommendations(
     chartDirty = false;
     recommendationAbort?.abort();
     clearTimeout(recommendationPoll);
-    $("#recommendation-results").replaceChildren();
+    feedKeys.forEach(key => { host(key).replaceChildren(); host(key).removeAttribute("aria-busy"); });
   }
 
   return { loadRecommendations, resetRecommendations, createSimilarArtistCard, onView, invalidateChart };

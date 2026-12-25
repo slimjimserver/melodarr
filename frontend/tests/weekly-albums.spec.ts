@@ -177,7 +177,7 @@ test("pending selection retries independently, and hiding the row skips the requ
   await page.clock.fastForward(16_000);
   await expect(page.locator("#weekly-shelf .weekly-source")).toContainText("3 albums · Last saved selection");
   await page.route("**/api/me/discover", route => route.fulfill({ json: {
-    layout: { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: ["weekly"] },
+    layout: { order: ["followed", "upcoming", "pending", "recent", "weekly", "requests", "discovery", "charts"], hidden: ["weekly"] },
     pending: [], recent: [],
   } }));
   await page.reload();

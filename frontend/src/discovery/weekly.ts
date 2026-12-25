@@ -56,7 +56,7 @@ export function createWeeklyAlbums(
   function visible() {
     return session.active && !document.hidden && (grid.classList.contains("active")
       || ($("#discover").classList.contains("active") && layout.ready()
-        && !layout.hidden("recommendations") && !layout.hidden("weekly")));
+        && !layout.hidden("weekly")));
   }
 
   async function refresh() {

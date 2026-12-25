@@ -211,8 +211,7 @@
       <div data-section="upcoming"></div>
       <div data-section="pending"></div>
       <div data-section="recent"></div>
-      <section class="recommendations" aria-label="Music recommendations" data-section="recommendations">
-        <div data-recommendation-row="weekly">
+      <div data-section="weekly" data-recommendation-row="weekly">
           <section id="weekly-shelf" class="followed-releases discover-shelf" aria-labelledby="weekly-title" hidden>
             <div class="followed-heading">
               <h2 id="weekly-title">Albums of the week</h2>
@@ -225,16 +224,15 @@
             </div>
             <div id="weekly-list" class="followed-release-list recommendation-carousel" role="group" aria-roledescription="carousel" aria-labelledby="weekly-title" tabindex="0"></div>
           </section>
-        </div>
-        <div id="recommendation-results"></div>
-      </section>
+      </div>
+      <div data-section="requests" data-recommendation-row="requests"></div>
+      <div data-section="discovery" data-recommendation-row="discovery"></div>
+      <div data-section="charts" data-recommendation-row="charts"></div>
       </div>
       <dialog id="discover-layout" aria-labelledby="layout-title">
         <h2 id="layout-title">Customize Discover</h2>
         <p>Choose which sections appear and move your favorites up. Empty sections stay hidden.</p>
         <div id="layout-sections"></div>
-        <h3>Recommendation rows</h3>
-        <div id="layout-rows"></div>
         <p id="layout-error" role="alert"></p>
         <div class="layout-actions">
           <button type="button" id="layout-defaults" class="outline">Reset</button>

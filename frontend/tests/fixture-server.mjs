@@ -218,7 +218,7 @@ const fixtureHandler = async (request, response, benchmarkHandler) => {
     return send(response, 200, { message: "Signed out" });
   }
   if (url.pathname === "/api/me/discover") return send(response, 200, {
-    layout: { order: ["followed", "upcoming", "pending", "recent", "recommendations"], hidden: [] },
+    layout: { order: ["followed", "upcoming", "pending", "recent", "weekly", "requests", "discovery", "charts"], hidden: [] },
     pending: [], recent: [],
   });
   if (url.pathname === "/api/discover/albums-of-the-week") return send(response, 200, { items: [] });

@@ -104,7 +104,7 @@ for (const width of [1280, 390]) {
         }
         await page.goto("/", { waitUntil: "domcontentloaded" });
 
-        const skeleton = page.locator("#recommendation-results .skeleton-art");
+        const skeleton = page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) .skeleton-art");
         await expect(skeleton).toHaveCount(8);
         const skeletonBox = await skeleton.first().boundingBox();
         const size = width * (width > 700 ? 0.16 : 0.41);
@@ -112,7 +112,7 @@ for (const width of [1280, 390]) {
         expect(skeletonBox!.height).toBe(skeletonBox!.width);
         await discover!.fulfill({ json: feed(variant) });
 
-        const cards = page.locator("#recommendation-results .recommendation-card");
+        const cards = page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) .recommendation-card");
         await expect(cards).toHaveCount(3);
         await cards.last().scrollIntoViewIfNeeded();
         await cards.first().scrollIntoViewIfNeeded();

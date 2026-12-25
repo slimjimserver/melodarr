@@ -59,6 +59,28 @@ class DiscoverHomeTests(DatabaseTestCase):
         self.assertEqual(self.client.get(HOME).get_json()["layout"], layout)
         self.assertEqual(self.client.put(LAYOUT, json=saved, headers=self.headers).status_code, 400)
 
+    def test_legacy_group_expands_in_place_and_preserves_hidden_rows(self):
+        legacy_order = ["recent", "recommendations", "followed", "upcoming", "pending"]
+        with storage.db() as conn:
+            conn.execute("INSERT INTO discover_layouts VALUES (?, ?)", (self.user, json.dumps({
+                "order": legacy_order, "hidden": ["discovery", "upcoming", "familiar"],
+            })))
+        expanded = ["recent", "weekly", "requests", "discovery", "charts", "followed", "upcoming", "pending"]
+        self.assertEqual(self.client.get(HOME).get_json()["layout"], {
+            "order": expanded, "hidden": ["discovery", "upcoming"],
+        })
+        legacy_hidden = {"order": legacy_order, "hidden": ["recommendations", "weekly", "pending"]}
+        self.assertEqual(self.client.put(LAYOUT, json=legacy_hidden, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.get(HOME).get_json()["layout"], {
+            "order": expanded, "hidden": ["weekly", "requests", "discovery", "charts", "pending"],
+        })
+        custom = {"order": ["charts", "recent", "requests", "pending", "weekly", "upcoming", "discovery", "followed"],
+                  "hidden": ["weekly"]}
+        self.assertEqual(self.client.put(LAYOUT, json=custom, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.get(HOME).get_json()["layout"], custom)
+        self.assertEqual(self.client.put(LAYOUT, json={**custom, "hidden": ["recommendations"]},
+                                        headers=self.headers).status_code, 400)
+
     def test_pending_is_filtered_before_limit_and_excludes_other_people(self):
         def insert(conn, owner, number, timestamp):
             conn.execute("""
