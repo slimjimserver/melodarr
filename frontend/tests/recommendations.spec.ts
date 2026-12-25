@@ -11,7 +11,9 @@ async function fixture(page: Page) {
   await page.route("**/api/discover", (route) => route.fulfill({ json: {
     feedVersion: 8, refreshedAt: 1788652800,
     sections: sections.map(([id, title]) => ({
-      id, title, description: "Popular albums missing from your library.",
+      id, title, description: id === "requests"
+        ? "Albums from the three closest matches for each artist you follow."
+        : "Popular albums missing from your library.",
       items: Array.from({ length: 6 }, (_, i) => ({
         id: `${id}-${i}`, kind: "release-group", name: `${id} album ${i + 1}`,
         artist: `Artist ${i + 1}`, type: "Album", lane: id, date: "2024-09-04",
@@ -59,6 +61,8 @@ test("Discover shows the follow rows and chart when the weekly selection is empt
     await expect(card.getByRole("button")).toHaveText("Request");
     await expect(card.getByRole("link")).toHaveAttribute("href", `/albums/${id}-0`);
   }
+  await expect(results.locator("[data-section=requests] .followed-message")).toHaveCount(0);
+  await expect(results.locator("[data-section=discovery] .followed-message")).toHaveCount(0);
   await expect(results.getByRole("button", { name: /^Hide/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Customize", exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "Similar to artists you follow", exact: true })).toBeChecked();
@@ -74,6 +78,22 @@ test("Discover shows the follow rows and chart when the weekly selection is empt
   expect(requests.filter(url => /discover\/(activity|preferences|refresh|metrics|request-influence)|release-popularity|\/similar$/.test(url))).toEqual([]);
   await page.locator("[data-section=requests]").scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(__dirname, "../../data/test-artifacts/playwright/homepage-desktop.jpg"), type: "jpeg", quality: 65 });
+});
+
+test("personal recommendation shelves have no explanatory subtitles on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  await page.goto("/");
+  await signIn(page);
+  const row = page.locator("[data-section=requests]");
+  await expect(row.getByRole("heading", { name: "Similar to artists you follow" })).toBeVisible();
+  await expect(row.locator(".followed-message")).toHaveCount(0);
+  await expect(row.getByRole("link").first()).toBeVisible();
+  const discovery = page.locator("[data-section=discovery]");
+  await expect(discovery.getByRole("heading", { name: "Try something new" })).toBeVisible();
+  await expect(discovery.locator(".followed-message")).toHaveCount(0);
+  await expect(discovery.getByRole("link").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test("a stale Discover response cannot bring back the retired album row", async ({ page, request }) => {

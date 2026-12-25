@@ -90,7 +90,8 @@ for (const mobile of [false, true]) {
       const geometry = await carousel.locator("article").evaluateAll(cards =>
         cards.map(card => card.getBoundingClientRect().top));
       expect(new Set(geometry).size).toBe(1);
-      await expect(shelf).toContainText("Albums, EPs, and singles");
+      await expect(shelf.locator("#followed-release-message")).toBeEmpty();
+      await expect(shelf.locator("#followed-release-message")).toBeHidden();
       await next.click();
       await expect.poll(() => carousel.evaluate(row => row.scrollLeft)).toBeGreaterThan(5);
       await previous.click();

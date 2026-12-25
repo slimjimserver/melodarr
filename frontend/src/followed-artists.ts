@@ -226,9 +226,7 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
       if (!data.followedCount) {
         message.append("Follow an artist to see their new albums, EPs, and singles here. ",
           button("Find an artist", options.findArtists, "followed-text-action"));
-      } else if (items.length) {
-        message.textContent = "Albums, EPs, and singles released in the past 90 days.";
-      } else if (!data.pendingCount && !data.retryingCount) {
+      } else if (!items.length && !data.pendingCount && !data.retryingCount) {
         message.textContent = "Your artists have no albums, EPs, or singles from the past 90 days.";
       }
       if (data.pendingCount) message.append(" Checking the latest releases for your artists…");

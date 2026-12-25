@@ -146,16 +146,10 @@ export function createRecommendations(
   }
 
   function albumRow(section: AlbumRow) {
-    const { section: row, heading } = releaseShelf(
+    // Recommendation headings provide enough context; source credits belong to source-specific shelves.
+    return releaseShelf(
       "recommendation-" + section.id, section.title, section.items.map(albumCard),
-    );
-    if (section.description) {
-      const description = document.createElement("p");
-      description.className = "followed-message";
-      description.textContent = section.description;
-      heading.after(description);
-    }
-    return row;
+    ).section;
   }
 
   function chartVisible() {
