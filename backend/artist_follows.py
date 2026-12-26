@@ -106,11 +106,11 @@ def _insert_follow(connection, user_id, mbid, name, now, *, automatic):
 
 
 def follow_plex_artists(user_id, candidates, now):
-    """Insert ranked auto-follows without undoing a concurrent manual unfollow."""
+    """Insert eligible auto-follows without undoing a concurrent manual unfollow."""
     with db() as connection:
         connection.execute("BEGIN IMMEDIATE")
         linked = connection.execute(
-            "SELECT 1 FROM users WHERE id = ? AND plex_id IS NOT NULL", (user_id,),
+            "SELECT plex_auto_follow_days FROM users WHERE id = ? AND plex_id IS NOT NULL", (user_id,),
         ).fetchone()
         if not linked:
             return 0
@@ -121,10 +121,10 @@ def follow_plex_artists(user_id, candidates, now):
             "SELECT artist_mbid FROM artist_auto_follow_exclusions WHERE user_id = ?", (user_id,),
         )}
         added = 0
-        for mbid, name in candidates:
+        for mbid, name, listening_days in candidates:
             if len(existing) >= MAX_FOLLOWS:
                 break
-            if mbid in existing or mbid in excluded:
+            if listening_days < linked[0] or mbid in existing or mbid in excluded:
                 continue
             _insert_follow(connection, user_id, mbid, name, now, automatic=True)
             existing.add(mbid)

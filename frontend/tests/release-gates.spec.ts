@@ -183,8 +183,15 @@ test("an admin alias collision keeps the canonical target separate from the sign
   await expect(page.locator("[data-account-self-only]")).toBeHidden();
   const username = page.locator("#account-content input[name='username']");
   await expect(username).toHaveValue("target-user");
+  const threshold = page.getByRole("spinbutton", { name: /Plex auto-follow listening days/ });
+  await expect(threshold).toHaveValue("10");
+  await expect(threshold).toHaveAttribute("min", "1");
+  await expect(threshold).toHaveAttribute("max", "30");
+  await threshold.fill("15");
   await username.fill("target-user-renamed");
+  const save = page.waitForRequest(request => request.url().includes("/api/account/general?") && request.method() === "POST");
   await page.getByRole("button", { name: "Save general settings" }).click();
+  expect((await save).postDataJSON()).toMatchObject({ username: "target-user-renamed", plexAutoFollowDays: 15 });
   await expect(page.locator("#account-content .form-message")).toContainText("Target account saved");
   await expect(page.getByLabel("Open settings for ada")).toBeVisible();
   await expect(page.locator("#status")).toContainText("Signed in as ada");

@@ -534,8 +534,10 @@ export function createAccountPages(
         if (!isCurrentRender()) return;
         content.replaceChildren();
         const form = document.createElement("form") as AppForm; form.className = "service-card account-form";
-        form.innerHTML = '<label>Username<input name="username" autocomplete="username" required></label><label>New password<small>Leave blank to keep your current password.</small><input name="password" type="password" autocomplete="new-password" minlength="12"></label><div class="form-actions"><p class="form-message"></p><button>Save general settings</button></div>';
+        form.innerHTML = '<label>Username<input name="username" autocomplete="username" required></label><label>New password<small>Leave blank to keep your current password.</small><input name="password" type="password" autocomplete="new-password" minlength="12"></label><label>Plex auto-follow listening days<small>Distinct days within the last 30 days.</small><input name="plexAutoFollowDays" type="number" inputmode="numeric" min="1" max="30" step="1" required></label><div class="form-actions"><p class="form-message"></p><button>Save general settings</button></div>';
         form.username.value = accountSettings.username;
+        const plexDays = requiredDescendant<HTMLInputElement>(form, '[name="plexAutoFollowDays"]');
+        plexDays.value = String(accountSettings.plexAutoFollowDays ?? 5);
         form.addEventListener("submit", async (event) => {
           event.preventDefault();
           const formMessage = requiredDescendant<HTMLElement>(form, ".form-message");
@@ -543,7 +545,10 @@ export function createAccountPages(
             const result = await api(accountApiPath("/api/account/general"), {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(Object.fromEntries(new FormData(form))),
+              body: JSON.stringify({
+                ...Object.fromEntries(new FormData(form)),
+                plexAutoFollowDays: plexDays.valueAsNumber,
+              }),
             });
             const formStillActive = form.isConnected
               && activeAccountUsername === targetUsername;

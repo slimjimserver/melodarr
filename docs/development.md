@@ -39,7 +39,7 @@ or EP. Test new cases in `tests/test_album_matching.py` with fixture services.
 
 ## Database upgrades
 
-The application database uses SQLite's `PRAGMA user_version`. New databases and installations from before versioning start at 0. The first migration builds or upgrades the existing schema to version 1. Version 2 adds `discover_layouts`, with one optional row per user and cascading deletion. Version 3 records explicit unfollows per user in `artist_auto_follow_exclusions`. Startup rejects newer schemas before initializing the cache. The rebuildable search index has its own schema version.
+The application database uses SQLite's `PRAGMA user_version`. New databases and installations from before versioning start at 0. The first migration builds or upgrades the existing schema to version 1. Version 2 adds `discover_layouts`, with one optional row per user and cascading deletion. Version 3 records explicit unfollows per user in `artist_auto_follow_exclusions`. Version 4 adds the per-user Plex auto-follow listening-day threshold, defaulting to 5. Startup rejects newer schemas before initializing the cache. The rebuildable search index has its own schema version.
 
 To add a migration, write an `upgrade(connection)` function in the next numbered module and append it to `MIGRATIONS` in `backend/storage/migrations/__init__.py`. Keep existing positions stable because the version records how many migrations have completed. Use the supplied connection and individual SQL statements. The runner owns the transaction, rechecks the version under a writer lock, and commits schema changes and the version together.
 

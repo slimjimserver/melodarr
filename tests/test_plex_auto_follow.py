@@ -80,16 +80,67 @@ class PlexAutoFollowTests(DatabaseTestCase):
         self.assertEqual(self.sync(now=NOW + 60 * DAY), 0)
         self.assertEqual(self.followed(), {artist_id(1)})
 
-    def test_rank_top_ten_before_skipping_manual_follows_and_exclusions(self):
-        for number in range(1, 13):
+    def test_all_eligible_artists_followed_without_ranking_and_preserve_exclusions(self):
+        for number in range(1, 14):
             self.plays(number, [NOW - i * DAY for i in range(5)])
         self.plays(12, [NOW - 6 * DAY])
         self.plays(11, [NOW] * 3)
+        self.plays(14, [NOW - i * DAY for i in range(4)] + [NOW] * 100)
         artist_follows.follow_artist(self.user_id, artist_id(1), "Manual artist")
         artist_follows.unfollow_artist(self.user_id, artist_id(2))
-        self.assertEqual(self.sync(), 8)
+        self.assertEqual(self.sync(), 11)
         self.assertEqual(self.sync(), 0)
-        self.assertEqual(self.followed(), {artist_id(i) for i in (1, 3, 4, 5, 6, 7, 8, 11, 12)})
+        expected = {artist_id(i) for i in range(1, 14) if i != 2}
+        self.assertEqual(self.followed(), expected)
+        # A previously ineligible artist is followed on reaching five listening days,
+        # even while every other artist remains eligible.
+        self.plays(14, [NOW - 4 * DAY])
+        self.assertEqual(self.sync(), 1)
+        self.assertEqual(self.followed(), expected | {artist_id(14)})
+
+    def test_per_account_threshold_changes_and_defaults(self):
+        headers = {"X-CSRF-Token": self.csrf}
+        settings = "/api/account/settings"
+        self.assertEqual(self.client.get(settings).get_json()["plexAutoFollowDays"], 5)
+        self.assertEqual(self.client.get(settings + "?username=other").get_json()["plexAutoFollowDays"], 5)
+        response = self.client.post("/api/account/general?username=other", headers=headers,
+                                    json={"username": "other", "plexAutoFollowDays": 10})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get(settings + "?username=other").get_json()["plexAutoFollowDays"], 10)
+        self.assertEqual(self.client.get(settings).get_json()["plexAutoFollowDays"], 5)
+        for user_id in (self.user_id, self.other_id):
+            self.plays(1, [NOW - i * DAY for i in range(5)], user_id=user_id)
+        self.assertEqual(self.sync(), 1)
+        self.assertEqual(self.followed(), {artist_id(1)})
+        self.assertEqual(self.followed(self.other_id), set())
+        self.plays(1, [NOW - i * DAY for i in range(5, 10)], user_id=self.other_id)
+        self.assertEqual(self.sync(), 1)
+        self.assertEqual(self.followed(self.other_id), {artist_id(1)})
+        # A higher preference applies to new follows only.
+        response = self.client.post("/api/account/general", headers=headers,
+                                    json={"username": "test-user", "plexAutoFollowDays": 30})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.sync(), 0)
+        self.assertEqual(self.followed(), {artist_id(1)})
+        self.assertEqual(self.followed(self.other_id), {artist_id(1)})
+
+    def test_threshold_validation_and_legacy_save(self):
+        headers = {"X-CSRF-Token": self.csrf}
+        general = "/api/account/general"
+        for invalid in (0, 31, -1, 2.5, True, None, "10"):
+            with self.subTest(invalid=invalid):
+                response = self.client.post(general, headers=headers,
+                                            json={"username": "test-user", "plexAutoFollowDays": invalid})
+                self.assertEqual(response.status_code, 400)
+        self.assertEqual(self.client.get("/api/account/settings").get_json()["plexAutoFollowDays"], 5)
+        self.assertEqual(self.client.post(general, headers=headers, json={
+            "username": "test-user", "plexAutoFollowDays": 1,
+        }).status_code, 200)
+        self.assertEqual(self.client.post(general, headers=headers, json={"username": "test-user"}).status_code, 200)
+        self.assertEqual(self.client.get("/api/account/settings").get_json()["plexAutoFollowDays"], 1)
+        self.plays(1, [NOW])
+        self.assertEqual(self.sync(), 1)
+        self.assertEqual(self.followed(), {artist_id(1)})
 
     def test_successful_history_sync_populates_both_feeds_and_unfollow_blocks_refollow(self):
         self.plays(1, [NOW - i * DAY for i in range(5)])

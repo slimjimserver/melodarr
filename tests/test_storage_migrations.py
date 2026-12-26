@@ -149,6 +149,24 @@ class StorageMigrationTests(unittest.TestCase):
             self.assertEqual(tuple(saved), ("listener", '{"hidden":["charts"]}'))
             self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
 
+    def test_v3_accounts_default_to_five_days_and_keep_preference_after_restart(self):
+        with patch.object(migrations, "MIGRATIONS", migrations.MIGRATIONS[:3]):
+            storage.init_db()
+        with storage.db() as connection:
+            connection.execute("INSERT INTO users (id, username, password_hash, role, created_at) "
+                               "VALUES (17, 'listener', 'hash', 'user', 1)")
+        storage.init_db()
+        with storage.db() as connection:
+            existing = connection.execute("SELECT username, plex_auto_follow_days FROM users WHERE id=17").fetchone()
+            self.assertEqual(tuple(existing), ("listener", 5))
+            connection.execute("UPDATE users SET plex_auto_follow_days=10 WHERE id=17")
+        storage.init_db()
+        with storage.db() as connection:
+            self.assertEqual(connection.execute("SELECT plex_auto_follow_days FROM users WHERE id=17").fetchone()[0], 10)
+            with self.assertRaises(sqlite3.IntegrityError):
+                connection.execute("UPDATE users SET plex_auto_follow_days=31 WHERE id=17")
+            self.assertEqual(connection.execute("PRAGMA foreign_key_check").fetchall(), [])
+
     def test_current_schema_skips_migrations_but_cleans_up_expired_flows(self):
         storage.init_db()
         self.assertEqual(self.version(), len(migrations.MIGRATIONS))

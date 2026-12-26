@@ -138,6 +138,7 @@ function accountSettings(username = signedInAs) {
     username,
     plexConfigured: false,
     plexLinked: false,
+    plexAutoFollowDays: username === "target-user" ? 10 : 5,
     listenbrainzUsername: settingsReads > 1 ? "authoritative-listen" : "before-save",
     lastfmUsername: settingsReads > 1 ? "authoritative-last" : "before-save",
     lastfmConfigured: true,

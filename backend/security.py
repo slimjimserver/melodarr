@@ -16,7 +16,7 @@ def get_user(user_id):
         return connection.execute(
             "SELECT id, username, password_hash, role, listenbrainz_username, "
             "lastfm_username, plex_id, plex_username, "
-            "plex_email, plex_avatar FROM users WHERE id = ?",
+            "plex_email, plex_avatar, plex_auto_follow_days FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
 
@@ -75,7 +75,8 @@ def resolve_account_user(signed_in_user, requested_username=None):
                 plex_id,
                 plex_username,
                 plex_email,
-                plex_avatar
+                plex_avatar,
+                plex_auto_follow_days
             FROM users
             WHERE username = ? COLLATE NOCASE
                 OR plex_username = ? COLLATE NOCASE
