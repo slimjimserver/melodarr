@@ -1,9 +1,9 @@
-"""Independent country chart loops; never assemble or wait for personal feeds."""
+"""Refresh shared album selections independently of personal feeds."""
 import logging
 from threading import Event
 
 from ..health import job_result
-from ..services import charts
+from ..services import charts, weekly_albums
 
 logger = logging.getLogger(__name__)
 
@@ -21,4 +21,17 @@ def run(country, initial_delay=0):
             failed = True
             logger.exception("Country chart refresh failed for %s; retrying", country)
         job_result(f"chart-{country}", failed=failed, retry_after=charts.RETRY_TTL)
+        sleeper.wait(charts.RETRY_TTL)
+
+
+def run_weekly_albums():
+    """Keep website and MusicBrainz I/O off the Discover and country chart paths."""
+    sleeper = Event()
+    while True:
+        try:
+            if weekly_albums.refresh():
+                job_result("weekly-albums")
+        except Exception as exc:
+            logger.warning("Weekly album refresh failed (%s), retrying", type(exc).__name__)
+            job_result("weekly-albums", failed=True, retry_after=charts.RETRY_TTL)
         sleeper.wait(charts.RETRY_TTL)

@@ -106,11 +106,11 @@ def _insert_follow(connection, user_id, mbid, name, now, *, automatic):
 
 
 def follow_plex_artists(user_id, candidates, now):
-    """Insert ranked auto-follows without undoing a concurrent manual unfollow."""
+    """Insert eligible auto-follows without undoing a concurrent manual unfollow."""
     with db() as connection:
         connection.execute("BEGIN IMMEDIATE")
         linked = connection.execute(
-            "SELECT 1 FROM users WHERE id = ? AND plex_id IS NOT NULL", (user_id,),
+            "SELECT plex_auto_follow_days FROM users WHERE id = ? AND plex_id IS NOT NULL", (user_id,),
         ).fetchone()
         if not linked:
             return 0
@@ -121,10 +121,10 @@ def follow_plex_artists(user_id, candidates, now):
             "SELECT artist_mbid FROM artist_auto_follow_exclusions WHERE user_id = ?", (user_id,),
         )}
         added = 0
-        for mbid, name in candidates:
+        for mbid, name, listening_days in candidates:
             if len(existing) >= MAX_FOLLOWS:
                 break
-            if mbid in existing or mbid in excluded:
+            if listening_days < linked[0] or mbid in existing or mbid in excluded:
                 continue
             _insert_follow(connection, user_id, mbid, name, now, automatic=True)
             existing.add(mbid)
@@ -217,6 +217,19 @@ def _feed_window(user_id, upcoming=False):
     )
 
 
+def catalog_releases_on(dates):
+    """Return public MusicBrainz credits and group IDs, independent of who follows whom."""
+    if not dates:
+        return []
+    placeholders = ", ".join("?" for _ in dates)
+    with db() as connection:
+        return connection.execute(
+            f"""SELECT DISTINCT release_mbid, title, artist_credit, release_date, release_type
+                FROM followed_artist_releases WHERE release_date IN ({placeholders})""",
+            tuple(dates),
+        ).fetchall()
+
+
 def feed_release_ids(user_id, mbids):
     """Restrict a status refresh to the listener's current feed without paging it."""
     if not mbids:
@@ -234,18 +247,25 @@ def feed_release_ids(user_id, mbids):
 
 def requested_release_ids(mbids):
     """Check for requests without returning household or automation identities."""
-    if not mbids:
+    ids = sorted({str(mbid).casefold() for mbid in mbids if mbid})
+    if not ids:
         return set()
-    placeholders = ", ".join("?" for _ in mbids)
+    requested = set()
     with db() as connection:
-        rows = connection.execute(
-            f"""SELECT mbid FROM request_history
-                WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})
-                UNION SELECT mbid FROM automation_request_history
-                WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})""",
-            (*mbids, *mbids),
-        )
-        return {row["mbid"].casefold() for row in rows}
+        # Large artist discographies also use this lookup. Each ID is bound
+        # twice, so keep each query below SQLite's traditional 999-variable limit.
+        for offset in range(0, len(ids), 400):
+            batch = ids[offset:offset + 400]
+            placeholders = ", ".join("?" for _ in batch)
+            rows = connection.execute(
+                f"""SELECT mbid FROM request_history
+                    WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})
+                    UNION SELECT mbid FROM automation_request_history
+                    WHERE kind = 'release-group' AND mbid COLLATE NOCASE IN ({placeholders})""",
+                (*batch, *batch),
+            )
+            requested.update(row["mbid"].casefold() for row in rows)
+    return requested
 
 
 def list_new_releases(user_id, *, limit=24, offset=0, upcoming=False, release_type="", query=""):

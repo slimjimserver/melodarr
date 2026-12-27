@@ -64,7 +64,6 @@
         <p class="form-message" aria-live="polite"></p>
       </form>
       <form id="register-form" class="auth-form" hidden>
-        <h2 id="register-title">Create owner account</h2>
         <label>Username<input name="username" autocomplete="username" minlength="3" maxlength="32" required></label>
         <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
         <button>Create account</button>
@@ -92,25 +91,24 @@
 
       <section id="setup-choice" class="setup-panel">
         <h1>Set up your library</h1>
-        <p class="intro">Choose how you’ll sign in as the first administrator.</p>
+        <p class="intro">Choose your administrator sign-in method.</p>
         <div class="setup-choices">
           <div class="server-choice">
-            <p id="setup-plex-hint">Sign in with the Plex account that owns your music server.</p>
+            <p id="setup-plex-hint">Use your Plex server owner account.</p>
             <button id="setup-choose-plex" class="plex-button" type="button" aria-describedby="setup-plex-hint">
               <img src="/icons/plex.svg" alt=""> Connect Plex
             </button>
           </div>
           <div class="server-choice">
-            <p id="setup-local-hint">Finish in one step with a username and password. You can connect Plex later in Settings.</p>
+            <p id="setup-local-hint">Use a username and password. Connect Plex later in Settings.</p>
             <button id="setup-skip-plex" class="outline" type="button" aria-describedby="setup-local-hint">Create local administrator</button>
           </div>
         </div>
       </section>
 
       <section id="setup-plex-login" class="setup-panel" hidden>
-        <p class="eyebrow">PLEX ACCOUNT</p>
         <h2>Sign in as the server owner</h2>
-        <p class="setup-copy">Plex will open in a secure window. Use the account that owns the server you want Melodarr to scan.</p>
+        <p class="setup-copy">Plex opens in a separate window.</p>
         <div class="plex-signin-box">
           <button id="setup-plex-login-button" class="plex-button" type="button">
             <img src="/icons/plex.svg" alt=""> Sign in with Plex
@@ -122,7 +120,7 @@
 
       <section id="setup-local-account" class="setup-panel" hidden>
         <h2>Create your owner account</h2>
-        <p class="setup-copy">Choose a username with at least 3 characters and a password with at least 12.</p>
+        <p class="setup-copy">Username: at least 3 characters. Password: at least 12.</p>
         <form id="setup-local-form" class="auth-form">
           <label>Username<input name="username" autocomplete="username" minlength="3" maxlength="32" required></label>
           <label>Password<input name="password" type="password" autocomplete="new-password" minlength="12" required></label>
@@ -133,7 +131,6 @@
       </section>
 
       <section id="setup-plex-server" class="setup-panel" hidden>
-        <p class="eyebrow">PLEX SERVER</p>
         <h2>Configure your music library</h2>
         <p id="setup-plex-account" class="setup-copy"></p>
         <div class="setup-server-fields">
@@ -157,8 +154,7 @@
 
   <main id="main-content" tabindex="-1">
     <section id="rooms" class="view">
-      <p class="eyebrow">A SHARED JUKEBOX</p>
-      <h1>Everyone’s next.</h1>
+      <h1>Rooms</h1>
       <div id="room-root" data-host="true"></div>
     </section>
     <section id="discover" class="view active">
@@ -211,16 +207,28 @@
       <div data-section="upcoming"></div>
       <div data-section="pending"></div>
       <div data-section="recent"></div>
-      <section class="recommendations" aria-label="Music recommendations" data-section="recommendations">
-        <div id="recommendation-results"></div>
-      </section>
+      <div data-section="weekly" data-recommendation-row="weekly">
+          <section id="weekly-shelf" class="followed-releases discover-shelf" aria-labelledby="weekly-title" hidden>
+            <div class="followed-heading">
+              <h2 id="weekly-title">Albums of the week</h2>
+              <div class="weekly-source"><img src="/icons/deezer.svg" width="17" height="17" alt="">Deezer · <span></span></div>
+              <a id="open-weekly" href="/discover/albums-of-the-week">View all <span aria-hidden="true">→</span></a>
+              <div class="followed-release-controls">
+                <button id="weekly-previous" class="outline" type="button" aria-label="Previous albums" aria-controls="weekly-list" disabled></button>
+                <button id="weekly-next" class="outline" type="button" aria-label="Next albums" aria-controls="weekly-list"></button>
+              </div>
+            </div>
+            <div id="weekly-list" class="followed-release-list recommendation-carousel" role="group" aria-roledescription="carousel" aria-labelledby="weekly-title" tabindex="0"></div>
+          </section>
+      </div>
+      <div data-section="requests" data-recommendation-row="requests"></div>
+      <div data-section="discovery" data-recommendation-row="discovery"></div>
+      <div data-section="charts" data-recommendation-row="charts"></div>
       </div>
       <dialog id="discover-layout" aria-labelledby="layout-title">
         <h2 id="layout-title">Customize Discover</h2>
-        <p>Choose which sections appear and move your favorites up. Empty sections stay hidden.</p>
+        <p>Choose and reorder rows. Empty rows stay hidden.</p>
         <div id="layout-sections"></div>
-        <h3>Recommendation rows</h3>
-        <div id="layout-rows"></div>
         <p id="layout-error" role="alert"></p>
         <div class="layout-actions">
           <button type="button" id="layout-defaults" class="outline">Reset</button>
@@ -231,6 +239,18 @@
     </section>
 
     <section id="following" class="view"></section>
+
+    <section id="weekly" class="view" aria-labelledby="weekly-grid-title">
+      <a class="following-back" href="/">← Back to Discover</a>
+      <h1 id="weekly-grid-title">Albums of the week</h1>
+      <div class="weekly-source"><img src="/icons/deezer.svg" width="17" height="17" alt="">Deezer · <span>Loading albums…</span></div>
+    </section>
+
+    <section id="popular" class="view" aria-labelledby="popular-grid-title">
+      <a class="following-back" href="/">← Back to Discover</a>
+      <h1 id="popular-grid-title">Popular albums right now</h1>
+      <p id="popular-loading" role="status">Loading albums…</p>
+    </section>
 
     <section id="detail" class="view">
       <div class="detail-heading">
@@ -247,10 +267,9 @@
     </section>
 
     <section id="library" class="view">
-      <p class="eyebrow">PLEX MUSIC LIBRARY</p>
-      <h1>Your familiar<br><em>favorites.</em></h1>
+      <h1>Plex library</h1>
       <div class="library-top">
-        <p id="library-copy" class="intro">Artists already available in Plex appear automatically.</p>
+        <p id="library-copy" class="intro"></p>
         <button id="load-library" class="outline" type="button">Reload</button>
       </div>
       <div id="library-filter" class="library-filter" hidden>
@@ -265,7 +284,7 @@
     <section id="settings" class="view settings-view">
       <div class="settings-hero">
         <h1>Settings</h1>
-        <p>Configure services, request defaults, user access, and delivery preferences. Credentials are stored in this app’s local settings file.</p>
+        <p>Service credentials are stored locally.</p>
       </div>
 
       <div class="settings-tabs" role="tablist" aria-label="Settings sections">
@@ -282,15 +301,15 @@
           <button type="button" class="outline" id="retry-settings">Retry loading settings</button>
         </div>
         <section class="settings-section melodarr-settings-section">
-          <div class="service-intro"><img class="service-icon" src="/icons/melodarr.svg" width="42" height="42" loading="lazy" decoding="async" alt="Melodarr"><div><h2>Melodarr</h2><p>Configure this instance and its API credentials.</p></div><a id="melodarr-version" class="service-state">Loading…</a></div>
+          <div class="service-intro"><img class="service-icon" src="/icons/melodarr.svg" width="42" height="42" loading="lazy" decoding="async" alt="Melodarr"><div><h2>Melodarr</h2></div><a id="melodarr-version" class="service-state">Loading…</a></div>
           <form id="melodarr-settings" class="service-card">
             <div class="settings-fields">
               <label>Application title
-                <small>The name shown in the browser and Melodarr header.</small>
+                <small>Shown in the browser and app header.</small>
                 <input name="applicationTitle" maxlength="80" autocomplete="off" required>
               </label>
               <label>Application URL
-                <small>The public URL used in email and Web Push links.</small>
+                <small>Public URL for email and Web Push links.</small>
                 <input name="applicationUrl" type="url" placeholder="https://music.example.com">
               </label>
               <label class="wide-field">API key
@@ -306,12 +325,12 @@
         </section>
 
         <section class="settings-section">
-          <div class="service-intro"><img class="service-icon" src="/icons/plex.svg" width="42" height="42" loading="lazy" decoding="async" alt="Plex"><div><h2>Plex library</h2><p>Detect artists you already own and open them directly in Plex.</p></div><span id="plex-state" class="service-state">Loading…</span></div>
+          <div class="service-intro"><img class="service-icon" src="/icons/plex.svg" width="42" height="42" loading="lazy" decoding="async" alt="Plex"><div><h2>Plex library</h2></div><span id="plex-state" class="service-state">Loading…</span></div>
           <div id="plex-settings" class="service-card plex-connect-card">
             <div class="plex-connect-intro">
               <div>
                 <h3>Connect with Plex</h3>
-                <p>Sign in with the account that owns your Plex server. Melodarr will retrieve its available connections securely.</p>
+                <p>Use your Plex server owner account.</p>
               </div>
               <button id="connect-plex" class="plex-button" type="button">Sign in with <img src="/icons/plex.svg" alt="Plex"></button>
             </div>
@@ -329,11 +348,10 @@
               </div>
               <div class="form-actions"><span></span><button id="settings-test-plex" class="secondary-action" type="button">Load music libraries</button></div>
               <fieldset id="plex-libraries" disabled>
-                <div class="defaults-heading"><div><h3>Music libraries</h3><p class="field-help">Only selected Plex music libraries are scanned and used to filter recommendations.</p></div></div>
+                <div class="defaults-heading"><div><h3>Music libraries</h3><p class="field-help">Only selected libraries are scanned and used for recommendations.</p></div></div>
                 <div class="option-field">
                   <span class="option-field-label">Select music libraries</span>
                   <div id="plex-library-sections" class="option-picker" role="group" aria-label="Plex music libraries"></div>
-                  <small>Select every library Melodarr should use.</small>
                 </div>
                 <div class="form-actions"><span></span><button id="settings-save-plex" type="button" disabled>Save Plex connection</button></div>
               </fieldset>
@@ -342,7 +360,7 @@
         </section>
 
         <section class="settings-section">
-          <div class="service-intro"><img class="service-icon" src="/icons/musicbrainz.svg" width="42" height="42" loading="lazy" decoding="async" alt="MusicBrainz"><div><h2>MusicBrainz</h2><p>Use the hosted WS2 service or a compatible self-hosted server.</p></div><span id="musicbrainz-state" class="service-state">Hosted service</span></div>
+          <div class="service-intro"><img class="service-icon" src="/icons/musicbrainz.svg" width="42" height="42" loading="lazy" decoding="async" alt="MusicBrainz"><div><h2>MusicBrainz</h2></div><span id="musicbrainz-state" class="service-state">Hosted service</span></div>
           <form id="musicbrainz-settings" class="service-card">
             <div class="settings-fields">
               <label class="wide-field">WS2 base URL
@@ -350,7 +368,7 @@
                 <input name="baseUrl" type="url" placeholder="https://musicbrainz.org/ws/2" required>
               </label>
               <label class="wide-field">User agent
-                <small>Identifies this Melodarr instance to the MusicBrainz server.</small>
+                <small>Identifies Melodarr to MusicBrainz.</small>
                 <input name="userAgent" autocomplete="off" required>
               </label>
               <label>Request interval (ms)
@@ -369,14 +387,14 @@
         </section>
 
         <section class="settings-section">
-          <div class="service-intro"><img class="service-icon" src="/icons/lidarr.svg" width="42" height="42" loading="lazy" decoding="async" alt="Lidarr"><div><h2>Lidarr</h2><p>Where approved artist requests are added and monitored.</p></div><span id="lidarr-state" class="service-state">Loading…</span></div>
+          <div class="service-intro"><img class="service-icon" src="/icons/lidarr.svg" width="42" height="42" loading="lazy" decoding="async" alt="Lidarr"><div><h2>Lidarr</h2></div><span id="lidarr-state" class="service-state">Loading…</span></div>
           <form id="lidarr-settings" class="service-card lidarr-card">
           <div class="settings-fields">
             <label>Hostname or IP Address<input name="hostname" placeholder="lidarr" required></label>
             <label>Port<input name="port" inputmode="numeric" placeholder="8686" required></label>
             <label class="checkbox">Use SSL<input name="useSsl" type="checkbox"></label>
             <label>API key<input name="apiKey" type="password" autocomplete="off" aria-describedby="lidarr-key-hint"><small id="lidarr-key-hint" hidden>Leave blank to keep the saved key.</small></label>
-            <label class="wide-field">External URL<small>Used for clickable Lidarr links when the server address is not reachable by browsers outside your network.</small><input name="externalUrl" type="url" placeholder="https://lidarr.example.com"></label>
+            <label class="wide-field">External URL<small>Public URL for Lidarr links when the local address is unreachable.</small><input name="externalUrl" type="url" placeholder="https://lidarr.example.com"></label>
           </div>
           <div class="form-actions"><p class="form-message"></p><button type="button" id="test-lidarr" class="secondary-action">Test connection</button></div>
           <fieldset id="lidarr-defaults" disabled>
@@ -391,7 +409,6 @@
               <div class="option-field">
                 <span class="option-field-label">Default Tags</span>
                 <div id="default-tags" class="option-picker" role="group" aria-label="Default Lidarr tags"></div>
-                <small>Optional tags applied to new requests.</small>
               </div>
             </div>
             <label class="checkbox"><input name="searchForMissingAlbums" type="checkbox" checked> Automatically search for missing albums after adding</label>
@@ -401,10 +418,10 @@
         </section>
 
         <section class="settings-section">
-          <div class="service-intro"><img class="service-icon" src="/icons/last-fm.svg" width="42" height="42" loading="lazy" decoding="async" alt="Last.fm"><div><h2>Last.fm</h2><p>Use one shared API key to find similar artists on Last.fm.</p></div><span id="lastfm-state" class="service-state">Not configured</span></div>
+          <div class="service-intro"><img class="service-icon" src="/icons/last-fm.svg" width="42" height="42" loading="lazy" decoding="async" alt="Last.fm"><div><h2>Last.fm</h2><p>Shared API key for similar artists.</p></div><span id="lastfm-state" class="service-state">Not configured</span></div>
           <form id="lastfm-settings" class="service-card">
             <label>API key
-              <small>The saved key is never displayed. Enter a key to save it or replace the existing one.</small>
+              <small>Saved keys are hidden. Enter a new key to replace it.</small>
               <input name="apiKey" type="password" autocomplete="off" placeholder="Last.fm API key">
             </label>
             <div class="form-actions">
@@ -421,11 +438,11 @@
 
       <div id="settings-notifications" class="settings-stack settings-panel" role="tabpanel" aria-labelledby="settings-tab-notifications" tabindex="0" hidden>
         <section class="settings-section notification-settings-section">
-          <div class="service-intro notification-intro"><div><h2>Notifications</h2><p>Set the application-wide delivery agents used by every notification preference.</p></div><span id="notification-state" class="service-state" aria-live="polite">Loading…</span></div>
+          <div class="service-intro notification-intro"><div><h2>Notifications</h2><p>Delivery settings for all users.</p></div><span id="notification-state" class="service-state" aria-live="polite">Loading…</span></div>
           <form id="notification-global-settings" class="notification-settings-form notification-card-form">
             <fieldset class="notification-card notification-global-card">
               <legend>Global delivery</legend>
-              <label>Notification Delay (seconds)<small>Wait after Lidarr reports music available before notifying users. Use 0 for immediate delivery.</small><input name="delaySeconds" type="number" min="0" max="86400" step="1" value="0" inputmode="numeric"></label>
+              <label>Notification Delay (seconds)<small>Delay after Lidarr reports availability. Use 0 for immediate delivery.</small><input name="delaySeconds" type="number" min="0" max="86400" step="1" value="0" inputmode="numeric"></label>
               <label class="checkbox"><input name="enabled" type="checkbox"> Enable Notifications Globally</label>
               <div class="form-actions"><p class="form-message" aria-live="polite"></p><button class="notification-save">Save Global Settings</button></div>
             </fieldset>
@@ -461,9 +478,8 @@
         <section class="settings-section admin-requests-section">
           <div class="admin-requests-heading">
             <div>
-              <p class="eyebrow">REQUEST ACTIVITY</p>
-              <h2>Requests</h2>
-              <p>Manage requests from all users and automation.</p>
+              <h2>All requests</h2>
+              <p>Includes user and automated requests.</p>
             </div>
             <button id="refresh-admin-requests" class="outline" type="button">Refresh</button>
           </div>
@@ -514,9 +530,7 @@
         <section class="settings-section users-section">
           <div class="users-heading">
             <div>
-              <p class="eyebrow">ACCESS &amp; ACCOUNTS</p>
               <h2>Users</h2>
-              <p>Manage who can use Melodarr, how they sign in, and their linked accounts.</p>
             </div>
             <button id="refresh-users" class="outline" type="button">Refresh</button>
           </div>
@@ -562,7 +576,7 @@
         </section>
         <section class="settings-section maintenance-section">
           <div class="maintenance-heading">
-            <div><h2>Jobs</h2><p>Run a job now or wait for its next scheduled check. Live worker results reset when this server process restarts.</p></div>
+            <div><h2>Jobs</h2><p>Live worker results reset on server restart.</p></div>
           </div>
           <div class="maintenance-table-wrap">
             <table class="maintenance-table">
@@ -580,11 +594,15 @@
                 <tbody id="health-workers"></tbody>
               </table>
             </div>
+            <section id="anime-match-queue" aria-labelledby="anime-queue-title" hidden>
+              <h3 id="anime-queue-title">Anime theme queue</h3>
+              <ul></ul>
+            </section>
           </details>
         </section>
         <section class="settings-section maintenance-section">
           <div class="maintenance-heading">
-            <div><h2>Provider response times</h2><p>Up to 20 recent HTTP requests per service from this process. Cached reads are excluded. Refreshing this page contacts no providers.</p></div>
+            <div><h2>Provider response times</h2><p>Last 20 requests per service, excluding cached reads. Refresh reads local data only.</p></div>
           </div>
           <div class="maintenance-table-wrap">
             <table class="maintenance-table">
@@ -596,7 +614,7 @@
         </section>
         <section class="settings-section maintenance-section">
           <div class="maintenance-heading">
-            <div><h2>Notification delivery</h2><p>Latest 10 delivery updates. Recipient details and message content stay private.</p></div>
+            <div><h2>Notification delivery</h2><p>Last 10 updates, excluding recipient details and message content.</p></div>
           </div>
           <div class="maintenance-table-wrap">
             <table class="maintenance-table">
@@ -609,7 +627,7 @@
 
         <section class="settings-section maintenance-section">
           <div class="maintenance-heading">
-            <div><h2>Cache</h2><p>External metadata, recommendation payloads, and artwork are cached to make Melodarr faster and reduce upstream API requests.</p></div>
+            <div><h2>Cache</h2></div>
             <span id="metadata-cache-size" class="service-state">Metadata DB · 0 B</span>
           </div>
           <div class="maintenance-table-wrap">
@@ -624,7 +642,7 @@
     </section>
 
     <section id="account" class="view account-view">
-      <div class="account-heading"><p class="eyebrow">YOUR ACCOUNT</p><h1 id="account-title">Profile</h1></div>
+      <div class="account-heading"><h1 id="account-title">Profile</h1></div>
       <div class="account-layout">
         <nav class="account-nav" aria-label="Account navigation">
           <a data-account-route="profile" href="#">Profile</a>

@@ -218,13 +218,45 @@ class PersonalFeedTests(DatabaseTestCase):
 
     @patch("backend.recommendation_feed.lidarr.cached_library_availability")
     def test_catalog_presence_is_requestable_but_downloaded_pending_and_requested_are_filtered(self, availability):
-        availability.return_value = {"catalog": {"fullyAvailable": False}, "owned": {"fullyAvailable": True}}
-        self.cache(*(album(mbid, artist=mbid) for mbid in ["catalog", "owned", "pending", "requested"]))
+        availability.return_value = {
+            "catalog": {"fullyAvailable": False, "monitored": True, "artistMbid": "requested-artist"},
+            "owned": {"fullyAvailable": True},
+        }
+        self.cache(*(album(mbid, artist=mbid, artistId="requested-artist") for mbid in ["catalog", "owned", "pending", "requested"]))
+        record_request(self.user_id, "artist", "requested-artist", "Requested Artist")
         enqueue_lidarr_search(self.user_id, "pending", 1, 1, "Pending")
         record_request(self.user_id, "release-group", "requested", "Requested")
         data = self.client.get("/api/discover").get_json()
         self.assertEqual([item["id"] for row in data["sections"] for item in row["items"]], ["catalog"])
+        self.assertEqual(data["sections"][0]["items"][0]["availability"], "missing")
         self.assertNotIn("candidates", data)
+
+    def test_related_discovery_and_popular_rows_do_not_infer_album_requests(self):
+        record_request(self.user_id, "artist", "tracked-artist", "Artist")
+        record_request(self.user_id, "release-group", "actual-request", "Actual request")
+        payload = {
+            "candidates": [
+                album("related", artist="Artist", artistId="tracked-artist"),
+                album("discovery", artist="Similar artist", artistId="different-artist", lane="discovery"),
+                album("actual-request", artist="Artist", artistId="tracked-artist"),
+            ],
+            "popularCandidates": [
+                album("popular", artist="Artist", artistId="tracked-artist", lane="popular", chartCountry="us"),
+                album("actual-request", artist="Artist", artistId="tracked-artist", lane="popular", chartCountry="jp"),
+            ],
+        }
+        with (
+            patch.object(feed.lidarr, "cached_library_availability", return_value={
+                mbid: {"monitored": True, "trackFileCount": 0} for mbid in ("related", "popular")
+            }),
+            patch.object(feed.lidarr, "cached_artist_availability", return_value={"tracked-artist": {"monitored": True}}),
+        ):
+            data = feed.current_feed(self.user_id, payload)
+        rows = {item["id"]: item["availability"] for section in data["sections"] for item in section["items"]}
+        self.assertEqual(rows, {"related": "missing", "discovery": "missing"})
+        self.assertEqual([(item["id"], item["availability"]) for item in data["popularAlbums"]], [("popular", "missing")])
+        self.assertEqual([(item["id"], item["availability"]) for item in data["popularAlbumsByCountry"]["jp"]],
+                         [("actual-request", "requested")])
 
     def test_artist_requests_do_not_displace_old_album_exclusions(self):
         self.cache(album("old"), album("other"))

@@ -1,10 +1,10 @@
-"""Conservative candidate discovery after the Apple chart's exact MB match fails.
+"""Conservative candidate scoring for external albums.
 
 Only an Album/EP with an identical punctuation-insensitive original or recognized
 base title, a credible artist identity, MusicBrainz relevance >= 80, a total
 score >= 80, and >= 15 points over the next eligible candidate is automatic.
 Scores: title 60 (original) or 50 (known edition base); artist 25 (complete
-credited/canonical name) or 18 (primary Apple credit); MB relevance 0..10;
+credited/canonical name) or 18 (primary cast credit); MB relevance 0..10;
 Album/EP 5; matching release date 0..5. Dates never penalize an edition of an
 older release group. Untyped groups and Singles are never automatic matches.
 """
@@ -13,17 +13,16 @@ import re
 import unicodedata
 from datetime import date
 
-import requests
+from ..search.identity import valid_mbid
+from ..search.planning import lucene_phrase
 
-# An explicit set of observed Apple version labels. Parentheses outside this
-# list remain part of the title. The soundtrack label is removed for discovery
-# only; the full original title is still used for candidate scoring.
+# Keep unknown qualifiers, especially live, remix and recording versions.
 _KNOWN_SUFFIX = re.compile(
-    r"\s*(?:\((?:Video Version|spilled|The Til Dawn Edition|"
+    r"\s*(?:[\[(](?:Video Version|spilled|The Til Dawn Edition|"
     r"Original Broadway Cast Recording|Director['’]s Cut|"
     r"Soundtrack from the Netflix Film|deluxe(?: edition| version)?|"
     r"expanded(?: edition)?|(?:\d+(?:st|nd|rd|th) )?anniversary(?: edition)?|"
-    r"remaster(?:ed)?(?: \d{4})?)\)|\s+-\s+EP)$",
+    r"remaster(?:ed)?(?: \d{4})?)[\])]|\s+-\s+EP)$",
     re.IGNORECASE,
 )
 _CAMEL_BOUNDARY = re.compile(r"(?<=[A-Z])(?=[A-Z][a-z])|(?<=[a-z])(?=[A-Z])")
@@ -33,8 +32,19 @@ MIN_MARGIN = 15
 
 
 def identity(value):
-    return "".join(character for character in unicodedata.normalize("NFKC", str(value or "")).casefold()
-                   if character.isalnum())
+    text = unicodedata.normalize("NFKC", str(value or "")).casefold().strip()
+    # Symbol-only titles such as + and = must never collapse to the same empty string.
+    return "".join(character for character in text if character.isalnum()) or text
+
+
+def title_identities(entity):
+    """Use MusicBrainz's preferred localized titles, excluding search hints."""
+    titles = {identity(entity.get("title"))}
+    for alias in entity.get("aliases") or []:
+        if alias.get("primary") is True and alias.get("locale") and alias.get("type") != "Search hint":
+            titles.add(identity(alias.get("name")))
+    titles.discard("")
+    return titles
 
 
 def credited_name(group, *, canonical=False):
@@ -46,20 +56,20 @@ def credited_name(group, *, canonical=False):
     )
 
 
-def _primary_apple_artist(value):
+def _primary_artist(value, title):
     # A list of performers may be credited to one primary MusicBrainz artist.
     # Do not split ordinary comma-containing solo names such as Tyler, the Creator.
-    if "," in value and "&" in value:
+    if "," in value and "&" in value and title.casefold().endswith("(original broadway cast recording)"):
         return value.split(",", 1)[0].strip()
     return value
 
 
-def _base_title(value):
+def base_title(value):
     return _KNOWN_SUFFIX.sub("", value).strip()
 
 
-def artist_identity(group, artist, *, verified_artist_ids=(), allow_primary=False):
-    """Return (points, evidence); aliases/MBIDs apply only to one-artist credits."""
+def artist_identity(group, artist, *, cast_title=""):
+    """Return (points, evidence); aliases apply only to one-artist credits."""
     full = identity(artist)
     credited = identity(credited_name(group))
     canonical = identity(credited_name(group, canonical=True))
@@ -70,33 +80,32 @@ def artist_identity(group, artist, *, verified_artist_ids=(), allow_primary=Fals
     credits = group.get("artist-credit") or []
     if len(credits) == 1 and isinstance(credits[0], dict):
         mb_artist = credits[0].get("artist") or {}
-        if mb_artist.get("id") and mb_artist["id"] in verified_artist_ids:
-            return 25, "artist_mbid"
         if any(alias.get("type") == "Artist name" and identity(alias.get("name")) == full
                for alias in mb_artist.get("aliases") or []):
             return 25, "artist_alias"
-    if allow_primary:
-        primary = identity(_primary_apple_artist(artist))
+    if cast_title:
+        primary = identity(_primary_artist(artist, cast_title))
         if primary != full and primary in {credited, canonical}:
-            return 18, "primary_apple_credit"
+            return 18, "primary_cast_credit"
     return 0, "none"
 
 
 def _query_plan(title, artist):
-    base = _base_title(title)
-    primary = _primary_apple_artist(artist)
+    base = base_title(title)
+    primary = _primary_artist(artist, title)
     query_title = _CAMEL_BOUNDARY.sub(" ", base)
     if query_title != title or primary != artist:
-        query = ('releasegroup:"' + query_title.replace('"', '').replace("\\", "")
-                 + '" AND artist:"' + primary.replace('"', '').replace("\\", "") + '"')
+        title_query = f"releasegroup:{lucene_phrase(query_title)}"
+        if query_title != base:
+            title_query = f"({title_query} OR releasegroup:{lucene_phrase(base)})"
+        query = f"{title_query} AND artist:{lucene_phrase(primary)}"
         interpretation = ("recognized_qualifier" if base != title else "original_title")
         if query_title != base:
             interpretation += "+split_compound"
         if primary != artist:
             interpretation += "+primary_artist"
-        return [{"query": query, "interpretation": interpretation, "plainSearch": False}]
-    return [{"query": f"{title} {artist}", "interpretation": "broader_text",
-             "plainSearch": True}]
+        return {"query": query, "interpretation": interpretation, "plainSearch": False}
+    return {"query": f"{title} {artist}", "interpretation": "broader_text", "plainSearch": True}
 
 
 def _date_bonus(source_date, group_date):
@@ -109,13 +118,13 @@ def _date_bonus(source_date, group_date):
     return 5 if days <= 30 else 2 if days <= 365 else 0
 
 
-def score_candidate(group, *, title, artist, source_date="", verified_artist_ids=()):
+def score_candidate(group, *, title, artist, source_date=""):
     original = identity(title)
-    base = identity(_base_title(title))
-    candidate_title = identity(group.get("title"))
-    title_score = 60 if candidate_title == original else 50 if base != original and candidate_title == base else 0
+    base = identity(base_title(title))
+    titles = title_identities(group)
+    title_score = 60 if original in titles else 50 if base in titles else 0
     artist_score, artist_evidence = artist_identity(
-        group, artist, verified_artist_ids=verified_artist_ids, allow_primary=True)
+        group, artist, cast_title=title)
     try:
         mb_score = max(0, min(100, int(group.get("score") or 0)))
     except (TypeError, ValueError):
@@ -136,39 +145,24 @@ def score_candidate(group, *, title, artist, source_date="", verified_artist_ids
     }
 
 
-def resolve(item, exact_groups, search):
+def resolve(album, search):
     """Return (selected group or None, detailed trace, unresolved classification)."""
-    title = str(item.get("name") or "").strip()
-    artist = str(item.get("artistName") or "").strip()
-    groups = {group["id"]: group for group in exact_groups if group.get("id")}
-    verified_ids = {((group.get("artist-credit") or [{}])[0].get("artist") or {}).get("id")
-                    for group in exact_groups
-                    if identity(group.get("title")) == identity(title)
-                    and identity(credited_name(group)) == identity(artist)
-                    and len(group.get("artist-credit") or []) == 1}
-    verified_ids.discard(None)
-    if len(verified_ids) != 1:
-        verified_ids.clear()
+    title, artist = album.title, album.artist
     trace = {"sourceTitle": title, "sourceArtist": artist,
              "queries": [], "candidates": [], "candidateMbids": [],
              "bestScore": 0, "runnerUpScore": 0, "decision": "no_acceptable_candidate"}
-    for planned in _query_plan(title, artist):
-        query_record = dict(planned)
-        try:
-            response = search(planned["query"], "album", priority="background",
-                              plain_search=planned["plainSearch"], limit=25)
-        except (ValueError, requests.RequestException) as exc:
-            query_record["errorType"] = type(exc).__name__
-            trace["queries"].append(query_record)
-            continue
-        found = response.get("release-groups", [])
-        query_record["resultCount"] = len(found)
-        trace["queries"].append(query_record)
-        groups.update({group["id"]: group for group in found if group.get("id")})
+    plan = _query_plan(title, artist)
+    response = search("scoredFallbackSearch", plan["query"], "album",
+                      plain_search=plan["plainSearch"], limit=100)
+    found = response.get("release-groups") or []
+    trace["queries"].append({**plan, "resultCount": len(found)})
+    if response.get("count", len(found)) > len(found):
+        trace["decision"] = "truncated"
+        return None, trace, "ambiguous"
+    groups = {group["id"]: group for group in found if valid_mbid(group.get("id")) and group.get("title")}
 
     scored = [score_candidate(group, title=title, artist=artist,
-                              source_date=item.get("releaseDate") or "",
-                              verified_artist_ids=verified_ids)
+                              source_date=album.date)
               for group in groups.values()]
     scored.sort(key=lambda candidate: (-candidate["finalScore"], candidate["id"]))
     trace["candidates"] = scored

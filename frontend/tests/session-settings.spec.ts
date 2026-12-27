@@ -21,7 +21,7 @@ for (const firstAccount of [true, false]) {
       await expect(page).toHaveURL(/\/setup$/);
       await page.getByRole("button", { name: "Create local administrator" }).click();
     } else {
-      await expect(page.getByRole("heading", { name: "Create invited account" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Create account" })).toBeVisible();
     }
     const form = page.locator(firstAccount ? "#setup-local-form" : "#register-form");
     await form.getByLabel("Username").fill("ada");
@@ -94,6 +94,17 @@ test("sign-out clears saved and unsaved administrator credentials", async ({ pag
   await expect(unsaved).toHaveValue("");
 });
 
+test("account and service pages avoid repeated headings and keep important guidance", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await page.goto("/ada/settings/general");
+  await expect(page.getByRole("heading", { name: "General", exact: true })).toHaveCount(1);
+  await expect(page.getByText("Leave blank to keep your current password.")).toBeVisible();
+  await page.goto("/settings");
+  await expect(page.locator(".settings-hero")).toContainText("Service credentials are stored locally.");
+  await expect(page.locator(".service-intro").filter({ has: page.getByRole("heading", { name: "Melodarr", exact: true }) }).locator("p")).toHaveCount(0);
+  await expect(page.getByText("Keep 1100 ms for musicbrainz.org; a local server can usually use 0 ms.")).toBeVisible();
+});
+
 test("closing the Plex login popup lets the user try again", async ({ page }) => {
   await page.route("**/api/auth/status", route => route.fulfill({ json: { plexConfigured: true } }));
   await page.route("**/api/auth/plex/start", route => route.fulfill({ json: {
@@ -101,7 +112,8 @@ test("closing the Plex login popup lets the user try again", async ({ page }) =>
   } }));
   await page.route("**/api/auth/plex/poll", route => route.fulfill({ json: { pending: true } }));
   await page.goto("/");
-  await expect(page.locator("#auth-intro")).toContainText("shared library");
+  await expect(page.locator("#auth-intro")).toBeEmpty();
+  await expect(page.locator("#auth-intro")).toBeHidden();
   const button = page.getByRole("button", { name: "Sign in with Plex" });
   await expect(button).toHaveText("Sign in with Plex");
   const popup = page.waitForEvent("popup");

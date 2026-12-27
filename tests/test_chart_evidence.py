@@ -5,9 +5,15 @@ from tests._test_environment import TEST_ROOT  # noqa: F401
 # isort: split
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import patch
+from uuid import UUID
 
-from backend.services import chart_evidence, chart_fallback
+from backend.services import album_scoring, charts, musicbrainz
+from backend.services.album_matching import Album, match_albums
+
+
+def key(number):
+    return str(UUID(int=number))
 
 
 def credit(name, mbid="artist-id", *, canonical=None):
@@ -22,80 +28,84 @@ def group(mbid, title, name="Artist", kind="Album", score=100):
 class ChartEvidenceTests(unittest.TestCase):
     def test_canonical_resource_requires_apple_id_and_original_url_to_agree(self):
         item = {"id": "12345", "url": "https://music.apple.com/us/album/a-slug/12345"}
-        self.assertEqual(chart_evidence.canonical_apple_resource(item, "us"),
+        self.assertEqual(charts.canonical_apple_resource(item, "us"),
                          "https://music.apple.com/us/album/12345")
-        self.assertEqual(chart_evidence.canonical_apple_resource({**item, "id": "67890"}, "us"), "")
-        self.assertEqual(chart_evidence.canonical_apple_resource({**item, "url": item["url"].replace("/us/", "/jp/")}, "us"), "")
+        self.assertEqual(charts.canonical_apple_resource({**item, "id": "67890"}, "us"), "")
+        self.assertEqual(charts.canonical_apple_resource({**item, "url": item["url"].replace("/us/", "/jp/")}, "us"), "")
 
-    def test_apple_urls_are_batched_and_require_unique_parent(self):
-        items = [(1, {"id": "123", "url": "https://music.apple.com/us/album/one/123",
-                      "name": "Edition", "artistName": "Artist"}),
-                 (2, {"id": "456", "url": "https://music.apple.com/us/album/two/456",
-                      "name": "Edition", "artistName": "Artist"})]
-        lookup = Mock(return_value={"urls": [
-            {"resource": "https://music.apple.com/us/album/123", "relations": [
-                {"target-type": "release", "release": {"id": "r1"}}]},
-            {"resource": "https://music.apple.com/us/album/456", "relations": [
-                {"target-type": "release", "release": {"id": "r2"}},
-                {"target-type": "release", "release": {"id": "r3"}}]},
-        ]})
-        releases = [
-            {"id": "r1", "title": "Edition", "artist-credit": credit("Artist"), "release-group": {"id": "g1"}},
-            {"id": "r2", "title": "Edition", "artist-credit": credit("Artist"), "release-group": {"id": "g2"}},
-            {"id": "r3", "title": "Edition", "artist-credit": credit("Artist"), "release-group": {"id": "g3"}},
+    @patch.object(musicbrainz, "search")
+    @patch.object(musicbrainz, "lookup_urls")
+    def test_urls_are_batched_and_require_unique_parent(self, lookup, search):
+        albums = [Album("Edition", "Artist", resource=f"https://example.org/album/{i}") for i in (1, 2)]
+        lookup.return_value = {"urls": [
+            {"resource": album.resource, "relations": [
+                {"target-type": "release", "release": {"id": key(n)}} for n in ids]}
+            for album, ids in zip(albums, [[1], [2, 3]])
+        ]}
+        search.side_effect = [
+            {"releases": [{"id": key(n), "title": "Edition", "artist-credit": credit("Artist"),
+                           "release-group": {"id": key(10 + n)}} for n in (1, 2, 3)]},
+            {"release-groups": [group(key(11), "Edition")]},
         ]
-        def search(query, search_type, **_kwargs):
-            if search_type == "release":
-                return {"releases": releases}
-            return {"release-groups": [group(mbid, "Edition") for mbid in ("g1", "g2", "g3")]}
-        searched = Mock(side_effect=search)
-        result = chart_evidence.collect_apple_url_evidence(items, "us", lookup, searched)
-        self.assertEqual(lookup.call_count, 1)
-        self.assertEqual(searched.call_count, 2)
-        self.assertEqual(chart_evidence.select_apple_url(items[0][1], result[1])["id"], "g1")
-        self.assertIsNone(chart_evidence.select_apple_url(items[1][1], result[2]))
-        self.assertEqual(result[2]["trace"]["decision"], "multiple_parent_groups")
+        first, second = match_albums(albums)
+        lookup.assert_called_once()
+        self.assertEqual(search.call_count, 2)
+        self.assertEqual(first.group["id"], key(11))
+        self.assertIsNone(second.group)
+        self.assertEqual(second.trace["url"]["decision"], "multiple_parent_groups")
 
-    def test_url_rejects_title_artist_and_type_conflicts(self):
-        item = {"name": "Full Apple Title", "artistName": "Artist"}
-        release = {"id": "r", "title": "Other Title", "artist-credit": credit("Artist")}
-        evidence = {"trace": {"converged": True}, "group": group("g", "Other Title"),
-                    "releases": [release]}
-        self.assertIsNone(chart_evidence.select_apple_url(item, evidence))
-        release["title"] = item["name"]
+    @patch.object(musicbrainz, "search")
+    @patch.object(musicbrainz, "lookup_urls")
+    def test_url_rejects_title_artist_and_type_conflicts(self, lookup, search):
+        album = Album("Full Title", "Artist", resource="https://example.org/album/1")
+        lookup.return_value = {"resource": album.resource, "relations": [
+            {"target-type": "release", "release": {"id": key(1)}}]}
+        release = {"id": key(1), "title": "Other Title", "artist-credit": credit("Artist"),
+                   "release-group": {"id": key(2)}}
+        parent = group(key(2), "Other Title")
+        search.return_value = {"releases": [release], "release-groups": [parent]}
+        self.assertIsNone(match_albums([album])[0].group)
+        release["title"] = album.title
         release["artist-credit"] = credit("Someone Else", "other-id")
-        self.assertIsNone(chart_evidence.select_apple_url(item, evidence))
-        evidence["group"]["primary-type"] = None
-        self.assertIsNone(chart_evidence.select_apple_url(item, evidence))
+        self.assertIsNone(match_albums([album])[0].group)
+        release["artist-credit"] = credit("Artist")
+        parent["primary-type"] = None
+        self.assertIsNone(match_albums([album])[0].group)
 
     def test_single_artist_canonical_identity_does_not_weaken_multi_credit(self):
         solo = group("g", "Something", "MILEY")
         solo["artist-credit"] = credit("MILEY", "miley-id", canonical="Miley Cyrus")
-        self.assertEqual(chart_fallback.artist_identity(solo, "Miley Cyrus"), (25, "canonical_name"))
+        self.assertEqual(album_scoring.artist_identity(solo, "Miley Cyrus"), (25, "canonical_name"))
         solo["artist-credit"].append({"name": "Guest", "artist": {"id": "guest-id", "name": "Guest"}})
-        self.assertEqual(chart_fallback.artist_identity(solo, "Miley Cyrus"), (0, "none"))
+        self.assertEqual(album_scoring.artist_identity(solo, "Miley Cyrus"), (0, "none"))
 
-    def test_release_title_requires_unique_typed_full_credit_and_high_relevance(self):
-        item = {"name": "Album: Edition", "artistName": "Artist"}
-        candidate = group("g", "Album", score=100)
-        selected, trace = chart_evidence.resolve_release_title(item, Mock(return_value={"release-groups": [candidate]}))
-        self.assertEqual(selected["id"], "g")
-        self.assertIn('release:"Album: Edition"', trace["query"])
-        selected, trace = chart_evidence.resolve_release_title(item, Mock(return_value={"release-groups": [candidate, group("h", "Album", score=98)]}))
-        self.assertIsNone(selected)
-        self.assertEqual(trace["decision"], "ambiguous")
-        selected, trace = chart_evidence.resolve_release_title(item, Mock(return_value={"release-groups": [group("u", "Album", kind=None)]}))
-        self.assertIsNone(selected)
-        self.assertEqual(trace["decision"], "type_rejected")
+    @patch.object(musicbrainz, "search")
+    def test_release_title_requires_unique_typed_parent_and_full_credit(self, search):
+        album = Album("Album: Edition", "Artist")
+        edition = {"title": album.title, "artist-credit": credit("Artist"), "release-group": {"id": key(1)}}
+        for kind in ("Album", None, "Single"):
+            with self.subTest(kind=kind):
+                search.side_effect = [{}, {"releases": [edition]}, {"release-groups": [group(key(1), "Album", kind=kind)]}]
+                match = match_albums([album])[0]
+                self.assertEqual(bool(match.group), kind == "Album")
+                self.assertIn('release:"Album: Edition"', match.trace["releaseTitle"]["query"])
+        search.side_effect = [{}, {"releases": [edition, {**edition, "release-group": {"id": key(2)}}]}]
+        self.assertEqual(match_albums([album])[0].trace["resolution"], "ambiguous")
+        search.side_effect = [{}, {"releases": [{**edition, "artist-credit": credit("Other")}]}, {}]
+        self.assertIsNone(match_albums([album])[0].group)
 
-    def test_stick_season_edition_uses_release_title_without_a_title_exception(self):
-        item = {"name": "Stick Season (Forever)", "artistName": "Noah Kahan"}
-        candidate = group("stick-season", "Stick Season", "Noah Kahan")
-        search = Mock(return_value={"release-groups": [candidate]})
-        selected, trace = chart_evidence.resolve_release_title(item, search)
-        self.assertEqual(selected["id"], "stick-season")
-        self.assertIn('release:"Stick Season (Forever)"', trace["query"])
-        self.assertEqual(chart_fallback._base_title(item["name"]), item["name"])
+    @patch.object(musicbrainz, "search")
+    def test_stick_season_edition_uses_release_title_without_a_title_exception(self, search):
+        album = Album("Stick Season (Forever)", "Noah Kahan")
+        search.side_effect = [
+            {}, {"releases": [{"title": album.title, "artist-credit": credit(album.artist),
+                               "release-group": {"id": key(1)}}]},
+            {"release-groups": [group(key(1), "Stick Season", album.artist)]},
+        ]
+        match = match_albums([album])[0]
+        self.assertEqual(match.group["id"], key(1))
+        self.assertIn('release:"Stick Season (Forever)"', match.trace["releaseTitle"]["query"])
+        self.assertEqual(album_scoring.base_title(album.title), album.title)
 
 
 if __name__ == "__main__":

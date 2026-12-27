@@ -127,11 +127,12 @@ class DiscoverTests(DatabaseTestCase):
             chart_worker.run("jp")
         self.assertEqual([call.args for call in popular.call_args_list], [("jp",), ("jp",)])
 
-    def test_legacy_personal_cache_still_filters_shared_charts(self):
+    def test_legacy_personal_cache_does_not_filter_shared_charts(self):
         save_recommendation_cache(self.user_id, {"artists": [], "albums": []})
         item = {"id": "requested", "kind": "release-group", "name": "Requested", "lane": "popular"}
         record_request(self.user_id, "release-group", "requested", "Requested")
         set_cache_document(charts.CACHE_NAMESPACE, "current", {"items": [item], "status": "ok"}, 100)
         result = self.client.get("/api/discover").get_json()
         self.assertNotIn("popularCandidates", result)
-        self.assertEqual(result["popularAlbums"], [])
+        self.assertEqual([(item["id"], item["availability"]) for item in result["popularAlbums"]],
+                         [("requested", "requested")])

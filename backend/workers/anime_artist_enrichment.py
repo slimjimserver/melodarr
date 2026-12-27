@@ -6,12 +6,12 @@ provider failures and negative matches retain their own retry cooldowns.
 import json
 import logging
 import time
-from threading import Event
 
 from .. import detail_cache
 from ..health import job_result
 from ..services import (
     anime_artist_links,
+    anime_artist_queue,
     anime_musicbrainz,
     anime_theme_links,
     animethemes,
@@ -26,28 +26,25 @@ LEASE_SECONDS = 60 * 60
 def discover():
     """Backfill existing identities and pick up newly verified links each poll."""
     with db() as connection:
-        connection.execute("""INSERT INTO anime_artist_refresh_jobs
-            (artist_id, artist_mbid, slug)
-            SELECT animethemes_artist_id, MIN(artist_mbid), MIN(artist_slug)
-            FROM anime_artist_links WHERE verified=1 GROUP BY animethemes_artist_id
-            HAVING COUNT(DISTINCT artist_mbid)=1
-            ON CONFLICT(artist_id) DO UPDATE SET artist_mbid=excluded.artist_mbid,
-            slug=excluded.slug""")
+        anime_artist_links.queue_verified_artists(connection)
         connection.execute("""DELETE FROM anime_artist_refresh_jobs WHERE artist_id NOT IN
             (SELECT animethemes_artist_id FROM anime_artist_links WHERE verified=1
              GROUP BY animethemes_artist_id HAVING COUNT(DISTINCT artist_mbid)=1)""")
 
 
-def _claim(table):
+def _claim(table, *, initial_only=False, job_ids=None):
     now = time.time()
     with db() as connection:
         connection.execute("BEGIN IMMEDIATE")
         guard = ""
-        parameters = (now, now)
+        parameters = (0 if initial_only else now, now)
         if table == "anime_performance_jobs":
-            guard = ("AND NOT EXISTS (SELECT 1 FROM anime_performance_jobs active "
-                     "WHERE active.song_id=anime_performance_jobs.song_id AND active.lease_until>?) ")
+            guard = ("AND song_id NOT IN (SELECT song_id FROM anime_performance_jobs "
+                     "WHERE lease_until>?) ")
             parameters += (now,)
+        if job_ids is not None:
+            guard += "AND rowid IN (SELECT value FROM json_each(?)) "
+            parameters += (json.dumps(list(job_ids)),)
         row = connection.execute(
             f"SELECT rowid AS job_id, * FROM {table} WHERE due_at<=? AND lease_until<=? "
             + guard + "ORDER BY due_at, rowid LIMIT 1", parameters,
@@ -68,11 +65,17 @@ def refresh_artist(job):
             for performance in anime.get("performances") or []:
                 if not performance.get("songId"):
                     continue
+                # A new song starts at due_at=0, ahead of periodic checks.
+                # A first verified collaborator also adds evidence to an
+                # existing song. Keep provider failure backoff on rediscovery.
                 connection.execute("""INSERT INTO anime_performance_jobs
-                    (anime_slug, theme_id, song_id, due_at) VALUES (?, ?, ?, ?)
+                    (anime_slug, theme_id, song_id) VALUES (?, ?, ?)
                     ON CONFLICT(anime_slug, theme_id) DO UPDATE SET
-                    song_id=excluded.song_id, due_at=MIN(anime_performance_jobs.due_at, excluded.due_at)""",
-                    (anime["slug"], performance["themeId"], performance["songId"], now))
+                    song_id=excluded.song_id, due_at=0, failures=0
+                    WHERE anime_performance_jobs.song_id!=excluded.song_id
+                       OR (? AND failures=0 AND lease_until<=?)""",
+                    (anime["slug"], performance["themeId"], performance["songId"],
+                     not job.get("snapshot"), now))
         connection.execute("""UPDATE anime_artist_refresh_jobs SET snapshot=?, updated_at=?,
             due_at=?, lease_until=0, failures=0 WHERE artist_id=?""",
             (json.dumps(detail), now, now + REFRESH_INTERVAL, job["artist_id"]))
@@ -87,16 +90,9 @@ def match_performance(job):
                   if item["id"] == job["theme_id"]), None)
     if theme is None or (theme.get("song") or {}).get("id") != job["song_id"]:
         raise ValueError("Performance metadata not yet available")
-    mapping = anime_musicbrainz.stored_mapping(theme)
+    verified = anime_musicbrainz.verified_artist_credits(theme)
+    mapping = anime_musicbrainz.stored_mapping(theme, verified_artists=verified)
     if mapping is None:
-        artists = theme["song"].get("artists") or []
-        identities = anime_artist_links.musicbrainz_links(artists)
-        verified = {}
-        for artist in artists:
-            mbid = identities.get(str(artist.get("id")))
-            name = artist.get("name")
-            if mbid and name:
-                verified[name] = mbid
         mapping = anime_musicbrainz.resolve_theme(theme, verified_artists=verified)
         anime_musicbrainz.cache_mapping(theme, mapping)
     elif mapping.get("mappingSource") not in {"local", "seed"}:
@@ -107,13 +103,15 @@ def match_performance(job):
     mapping = anime_musicbrainz.registered_mapping(theme) or mapping
     anime_theme_links.sync_anime_theme_mapping(anime, theme, mapping)
     with db() as connection:
-        retry = connection.execute(
-            "SELECT retry_at FROM anime_automatic_matches WHERE mapping_key=?",
-            (anime_musicbrainz.theme_mapping_key(theme),),
-        ).fetchone()
-        due = time.time() + REFRESH_INTERVAL
-        if retry and retry["retry_at"]:
-            due = max(time.time() + 60, retry["retry_at"])
+        now = time.time()
+        due = now + REFRESH_INTERVAL
+        if mapping.get("mappingSource") not in {"local", "seed"} and mapping.get("state") != "resolved":
+            retry = connection.execute(
+                "SELECT retry_at FROM anime_automatic_matches WHERE mapping_key=? AND retry_at>?",
+                (anime_musicbrainz.theme_mapping_key(theme), now),
+            ).fetchone()
+            if retry:
+                due = max(now + 60, retry["retry_at"])
         connection.execute("""UPDATE anime_performance_jobs SET due_at=?, lease_until=0,
             failures=0 WHERE anime_slug=? AND theme_id=?""",
             (due, job["anime_slug"], job["theme_id"]))
@@ -122,12 +120,12 @@ def match_performance(job):
 def tick():
     """Process at most one artist refresh or one performance per iteration."""
     discover()
-    for table, handler in (("anime_performance_jobs", match_performance),
-                           ("anime_artist_refresh_jobs", refresh_artist)):
-        job = _claim(table)
+    for table, initial_only, job_ids in anime_artist_queue.claim_order():
+        job = _claim(table, initial_only=initial_only, job_ids=job_ids)
         if not job:
             continue
         try:
+            handler = refresh_artist if table == "anime_artist_refresh_jobs" else match_performance
             handler(job)
             job_result("anime-artists")
         except Exception:
@@ -142,12 +140,13 @@ def tick():
 
 
 def run():
-    pause = Event()
+    wake = anime_artist_links.enrichment_requested
     while True:
+        wake.clear()
         try:
             worked = tick()
         except Exception:
             job_result("anime-artists", failed=True, retry_after=60)
             logger.exception("Could not poll anime artist enrichment jobs")
             worked = False
-        pause.wait(5 if worked else 60)
+        wake.wait(5 if worked else 60)

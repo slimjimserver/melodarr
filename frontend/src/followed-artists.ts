@@ -1,4 +1,5 @@
 import { showToast } from "./ui";
+import { moveAlbums, navigateAlbums, observeAlbumScroll, syncAlbumControls } from "./discovery/carousel";
 import type { DiscoverySession } from "./discovery/client";
 import type { FollowedRelease, MusicAvailability } from "./discovery/catalog";
 
@@ -167,46 +168,22 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
   }
 
   function updateControls() {
-    const end = releases.scrollWidth - releases.clientWidth;
-    const hasMore = feedPages.at(-1)?.hasMore;
-    controls.hidden = releases.hidden || (end <= 1 && !hasMore);
-    previous.disabled = releases.scrollLeft <= 1;
-    next.disabled = releases.scrollLeft >= end - 1 && (!hasMore || loading);
+    return syncAlbumControls(releases, controls, previous, next, feedPages.at(-1)?.hasMore, loading);
   }
 
-  function move(direction: number) {
-    const first = releases.firstElementChild;
-    if (!first) return;
-    const step = first.getBoundingClientRect().width + parseFloat(getComputedStyle(releases).columnGap);
-    const count = Math.max(1, Math.floor(releases.clientWidth / step));
-    releases.scrollBy({ left: direction * step * count });
-  }
-
-  previous.addEventListener("click", () => move(-1));
+  previous.addEventListener("click", () => moveAlbums(releases, -1));
   next.addEventListener("click", async () => {
     if (releases.scrollLeft + releases.clientWidth >= releases.scrollWidth - 1) await loadFeed(true);
-    move(1);
+    moveAlbums(releases, 1);
   });
-  releases.addEventListener("scroll", () => {
-    updateControls();
-    if (releases.scrollLeft + releases.clientWidth * 2 >= releases.scrollWidth && feedPages.at(-1)?.hasMore) {
+  observeAlbumScroll(releases, () => {
+    const { left, width, scrollWidth } = updateControls();
+    if (left + width * 2 >= scrollWidth && feedPages.at(-1)?.hasMore) {
       void loadFeed(true);
     }
-  }, { passive: true });
-  new ResizeObserver(updateControls).observe(releases);
-  releases.addEventListener("keydown", event => {
-    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    const current = (event.target as HTMLElement).closest("article");
-    let target: Element | null | undefined;
-    if (event.key === "ArrowRight") target = current ? current.nextElementSibling : releases.firstElementChild;
-    else if (event.key === "ArrowLeft") target = current?.previousElementSibling;
-    else if (event.key === "Home") target = releases.firstElementChild;
-    else if (event.key === "End") target = releases.lastElementChild;
-    else return;
-    event.preventDefault();
-    target?.querySelector<HTMLElement>(".recommendation-open")?.focus({ preventScroll: true });
-    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
+  new ResizeObserver(updateControls).observe(releases);
+  navigateAlbums(releases);
 
   async function loadFeed(append = false) {
     if (!visible() || loading || (append && !feedPages.at(-1)?.hasMore)) return;
@@ -243,15 +220,13 @@ export function createArtistFollows(sessionContext: DiscoverySession, options: {
       }
       message.replaceChildren();
       if (!data.followedCount) {
-        message.append("Follow an artist to see their new albums, EPs, and singles here. ",
+        message.append("Follow artists to see new releases. ",
           button("Find an artist", options.findArtists, "followed-text-action"));
-      } else if (items.length) {
-        message.textContent = "Albums, EPs, and singles released in the past 90 days.";
-      } else if (!data.pendingCount && !data.retryingCount) {
-        message.textContent = "Your artists have no albums, EPs, or singles from the past 90 days.";
+      } else if (!items.length && !data.pendingCount && !data.retryingCount) {
+        message.textContent = "No releases from followed artists in the past 90 days.";
       }
       if (data.pendingCount) message.append(" Checking the latest releases for your artists…");
-      if (data.retryingCount) message.append(" Some artist catalogs are temporarily unavailable. Melodarr will check again.");
+      if (data.retryingCount) message.append(" Some catalogs are temporarily unavailable. Retrying automatically.");
       releases.hidden = items.length === 0;
       renderReleases(items);
       for (const id of requestedIds) if (!releaseCards.has(id)) requestedIds.delete(id);

@@ -160,7 +160,7 @@ class AccountSettingsAccessTests(DatabaseTestCase):
         )
         general = self.client.post(
             "/api/account/general?username=target-user",
-            json={"username": "stolen-name", "password": ""},
+            json={"username": "stolen-name", "password": "", "plexAutoFollowDays": 10},
             headers={"X-CSRF-Token": csrf},
         )
         linked = self.client.post(

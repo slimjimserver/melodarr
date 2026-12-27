@@ -8,7 +8,7 @@ import { signOut } from "./auth";
 
 // Plex holdings tell a requester what is already available, so the library is
 // readable by every account. Settings remains administrator-only.
-const VIEWS_FOR_EVERY_USER = ["discover", "following", "detail", "library", "account", "rooms"];
+const VIEWS_FOR_EVERY_USER = ["discover", "following", "weekly", "popular", "detail", "library", "account", "rooms"];
 
 if ("scrollRestoration" in window.history) {
   window.history.scrollRestoration = "manual";
@@ -38,13 +38,13 @@ export function setupNavigation() {
     document.querySelectorAll<HTMLElement>("[data-view]").forEach((button) => {
       const isCurrent = button.dataset.primaryAccount === "requests"
         ? view === "account" && accountPage === "requests"
-        : button.dataset.view === (view === "following" ? "discover" : view);
+        : button.dataset.view === (view === "following" || view === "weekly" || view === "popular" ? "discover" : view);
       button.classList.toggle("active", isCurrent);
       if (isCurrent) button.setAttribute("aria-current", "page");
       else button.removeAttribute("aria-current");
     });
     $(`#${view}`).classList.add("active");
-    if ((view === "discover" || view === "following") && currentUser && discoverySession !== currentUser) {
+    if ((view === "discover" || view === "following" || view === "weekly" || view === "popular") && currentUser && discoverySession !== currentUser) {
       startDiscovery();
     }
     if (view !== "account") setActiveAccountRoute(null);
@@ -53,8 +53,9 @@ export function setupNavigation() {
     }
     if (view !== "settings") stopMaintenanceRefresh();
     if (updateHistory) {
-      const path = view === "discover" ? "/" : view === "following" ? "/discover/following" : `/${view}`;
-      window.history.pushState({ view }, "", path);
+      const path = view === "discover" ? "/" : view === "following" ? "/discover/following"
+        : view === "weekly" ? "/discover/albums-of-the-week" : view === "popular" ? "/discover/popular-albums" : `/${view}`;
+      window.history.pushState(view === "weekly" || view === "popular" ? { view, fromDiscover: true } : { view }, "", path);
     }
     window.dispatchEvent(new CustomEvent("melodarr-view-changed", { detail: view }));
     if (view === "rooms") {
@@ -71,6 +72,12 @@ export function setupNavigation() {
     event.preventDefault();
     showView("following");
   });
+  $("#open-weekly").addEventListener("click", event => {
+    if (!isPlainPrimaryClick(event)) return;
+    event.preventDefault();
+    showView("weekly");
+  });
+  window.addEventListener("melodarr-open-popular", () => showView("popular"));
   window.addEventListener("melodarr-return-discover", () => showView("discover"));
 
   document.querySelectorAll<HTMLAnchorElement>(".nav-link").forEach((link) => {
@@ -103,8 +110,8 @@ export function setupNavigation() {
   window.addEventListener("popstate", () => {
     // Fixed application routes take precedence over username routes, including
     // when authentication restores the current URL after a full page load.
-    if (window.location.pathname === "/discover/following") {
-      showView("following", false);
+    if (window.location.pathname === "/discover/following" || window.location.pathname === "/discover/albums-of-the-week" || window.location.pathname === "/discover/popular-albums") {
+      showView(window.location.pathname === "/discover/following" ? "following" : window.location.pathname === "/discover/popular-albums" ? "popular" : "weekly", false);
       return;
     }
     if (["/", "/discover", "/library", "/library/", "/rooms"].includes(window.location.pathname)) {
@@ -153,6 +160,8 @@ export function setupNavigation() {
 
   const initialView = window.location.pathname.slice(1) || "discover";
   if (initialView === "discover/following") showView("following", false);
+  if (initialView === "discover/albums-of-the-week") showView("weekly", false);
+  if (initialView === "discover/popular-albums") showView("popular", false);
   if (["settings/notifications", "settings/requests", "settings/users", "settings/jobs"].includes(initialView)) showView("settings", false);
   else if (["library", "settings", "rooms"].includes(initialView)) showView(initialView as AppView, false);
 

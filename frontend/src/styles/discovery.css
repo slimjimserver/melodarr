@@ -51,6 +51,18 @@
 .followed-release-card :focus-visible { outline-offset: -2px; }
 .followed-release-action img { width: 14px; height: 14px; }
 .followed-release-state { color: var(--foreground-muted); }
+.followed-release-state.release-requested,
+:root button.release-requested:disabled {
+  color: var(--requested);
+  opacity: 1;
+  cursor: default;
+}
+:root button.followed-release-action.release-requested:disabled {
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  transform: none;
+}
 .followed-pagination { justify-content: flex-start; margin-top: 14px; font-size: 13px; color: var(--foreground-muted); }
 .followed-text-action { min-height: 44px; border: 0; background: transparent; padding: 0 2px; color: var(--accent-bright); font: inherit; font-weight: 650; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .followed-artists { margin: 14px 0; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius-card); background: var(--surface); }
@@ -64,7 +76,7 @@
 .detail-actions .artist-follow[aria-pressed="true"] { color: var(--accent-bright); border-color: var(--accent); }
 @media (max-width: 700px) {
   .followed-tools { width: 100%; justify-content: space-between; gap: 8px; }
-  .recommendation-carousel.followed-release-list { --recommendation-art-size: clamp(145px, 41vw, 176px); align-items: flex-start; }
+  .recommendation-carousel.followed-release-list { --recommendation-art-size: clamp(145px, 41vw, 176px); }
   .followed-release-list .followed-release-card { gap: 8px; }
   .followed-message { margin-bottom: 10px; }
 }
@@ -73,6 +85,20 @@
 .recommendation-carousel { --recommendation-art-size: 154px; display: flex; width: 100%; max-width: 100%; gap: 13px; overflow-x: auto; overflow-y: hidden; padding: 2px 2px 14px; scroll-snap-type: x proximity; scrollbar-color: var(--border-hover) transparent; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x pan-y pinch-zoom; }
 .recommendation-carousel::-webkit-scrollbar { height: 7px; }
 .recommendation-carousel::-webkit-scrollbar-thumb { border-radius: 999px; background: var(--border-hover); }
+/* Keep a visible mouse-draggable track on desktop; touch shelves retain their swipe layout. */
+@media (min-width: 701px) and (hover: hover) and (pointer: fine) {
+  /* Direct thumb dragging should track the pointer, not snap to an album. */
+  .recommendation-carousel { scroll-snap-type: none; scrollbar-color: var(--foreground-muted) var(--surface-solid); }
+  .recommendation-carousel.followed-release-list { scroll-behavior: auto; }
+  @supports selector(::-webkit-scrollbar) {
+    /* Chromium's standard scrollbar-color otherwise overrides the custom track and thumb. */
+    .recommendation-carousel { scrollbar-color: auto; }
+    .recommendation-carousel::-webkit-scrollbar { height: 12px; }
+    .recommendation-carousel::-webkit-scrollbar-track { border-radius: 999px; background: var(--surface-solid); }
+    .recommendation-carousel::-webkit-scrollbar-thumb { border: 2px solid var(--surface-solid); background: var(--foreground-muted); }
+    .recommendation-carousel::-webkit-scrollbar-thumb:hover { background: var(--foreground); }
+  }
+}
 .recommendation-card { position: relative; display: grid; flex: 0 0 var(--recommendation-art-size, 154px); gap: 8px; scroll-snap-align: start; cursor: pointer; }
 .recommendation-open { display: grid; position: relative; min-width: 0; gap: 8px; border: 0; background: transparent; color: inherit; padding: 0; cursor: pointer; text-align: left; text-decoration: none; }
 .recommendation-open:focus-visible .recommendation-art { border-color: var(--accent-bright); box-shadow: 0 10px 25px rgba(68, 50, 38, .16), 0 0 0 2px rgba(168, 68, 45, .18); transform: translateY(-2px); }

@@ -8,6 +8,7 @@ import type { AnimeDetail } from "./anime-types";
 interface AvailabilityResponse extends MusicAvailability {
   releaseGroups?: Record<string, MusicAvailability>;
   settled?: boolean;
+  ownRequestId?: number | null;
 }
 
 type DetailAvailabilityWatcher = WatchableDetail & {
@@ -53,6 +54,12 @@ export function animeReleaseGroups(data: AnimeDetail) {
     });
   });
   return groups;
+}
+
+// Use the same presentation for loaded statuses and live request confirmations.
+export function setReleaseLabel(element: HTMLElement, label: string) {
+  element.textContent = label;
+  element.classList.toggle("release-requested", label === "Requested");
 }
 
 export function requestStatusLabel(data: MusicAvailability) {
@@ -134,18 +141,18 @@ export function applyArtistReleaseGroupAvailability(
       );
       if (!group || !button) return;
       if (group.fullyAvailableInLidarr) {
-        button.textContent = "Available";
+        setReleaseLabel(button, "Available");
         button.disabled = true;
         button.title = "This release group is fully available in Lidarr";
       } else if (["queued", "downloading"].includes(String(group.requestStatus || ""))) {
-        button.textContent = requestStatusLabel(group);
+        setReleaseLabel(button, requestStatusLabel(group));
         button.disabled = true;
         button.title = "This release group is being requested from Lidarr";
       } else if (group.availabilityPending) {
-        button.textContent = "Requested";
+        setReleaseLabel(button, "Requested");
         button.disabled = true;
       } else if (group.availableInLidarr && !group.availabilityPending) {
-        button.textContent = "Search missing";
+        setReleaseLabel(button, "Search missing");
         button.disabled = false;
         button.title = "";
       }
@@ -202,14 +209,18 @@ export function animeCandidatePlexLink(candidate: MusicAvailability) {
 export function updateAnimeCandidateAction(button: HTMLButtonElement, candidate: MusicAvailability) {
   button.disabled = Boolean(candidate.fullyAvailableInLidarr || candidate.availabilityPending)
     || ["queued", "downloading"].includes(String(candidate.requestStatus || ""));
-  button.textContent = candidate.fullyAvailableInLidarr ? "Available"
+  setReleaseLabel(button, candidate.fullyAvailableInLidarr ? "Available"
     : ["queued", "downloading"].includes(String(candidate.requestStatus || ""))
       ? requestStatusLabel(candidate)
       : candidate.availabilityPending ? "Requested"
-      : candidate.availableInLidarr ? "Search missing" : "Request";
+      : candidate.availableInLidarr ? "Search missing" : "Request");
 }
 
-export function createAvailability(view: DetailView, { getJson }: DiscoveryClient) {
+export function createAvailability(
+  view: DetailView,
+  { getJson }: DiscoveryClient,
+  updateAlbumRequest: (requestId: number | null) => void,
+) {
   let detailAvailabilityWatcher: DetailAvailabilityWatcher | undefined;
 
   function stopDetailAvailability() {
@@ -227,7 +238,9 @@ export function createAvailability(view: DetailView, { getJson }: DiscoveryClien
       applyAnimeReleaseGroupAvailability(watcher.data, availability.releaseGroups || {});
       return;
     }
-    Object.assign(watcher.data, availability);
+    const { ownRequestId, ...libraryAvailability } = availability;
+    Object.assign(watcher.data, libraryAvailability);
+    if (watcher.kind === "release-group") updateAlbumRequest(ownRequestId ?? null);
     updateDetailPlexLink(watcher.kind, watcher.data);
     const action = $("#detail-results")
       .querySelector<HTMLButtonElement>(".detail-availability-action");
@@ -247,15 +260,15 @@ export function createAvailability(view: DetailView, { getJson }: DiscoveryClien
 
     if (action) {
       if (watcher.data.fullyAvailableInLidarr) {
-        action.textContent = "Available";
+        setReleaseLabel(action, "Available");
         action.disabled = true;
         action.title = "This release group is fully available in Lidarr";
       } else if (["queued", "downloading"].includes(String(watcher.data.requestStatus || ""))) {
-        action.textContent = requestStatusLabel(watcher.data);
+        setReleaseLabel(action, requestStatusLabel(watcher.data));
         action.disabled = true;
         action.title = "This release group is being requested from Lidarr";
       } else if (watcher.data.availableInLidarr) {
-        action.textContent = "Search missing";
+        setReleaseLabel(action, "Search missing");
         action.disabled = false;
       }
     }

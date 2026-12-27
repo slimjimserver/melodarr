@@ -2,11 +2,13 @@ import type { CurrentUser } from "../types";
 import type { DetailKind, LoadedDetail } from "./details";
 
 import type { api, handleAuthenticationFailure } from "../app/session";
+import type { deleteRequestButton } from "../app/request-deletion";
 
 export interface DiscoverySession {
   readonly currentUser?: CurrentUser;
   readonly active: boolean;
   api: typeof api;
+  deleteRequestButton: typeof deleteRequestButton;
   handleAuthenticationFailure: typeof handleAuthenticationFailure;
 }
 

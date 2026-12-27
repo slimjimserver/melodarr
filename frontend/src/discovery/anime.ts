@@ -4,8 +4,8 @@ import { createServiceIconLink, detailPath, interceptInternalLink, releaseGroupD
 import type { DetailActions, DetailKind, DetailView } from "./details";
 import type { DiscoveryClient, DiscoverySession } from "./client";
 import type { Cards } from "./cards";
-import { animeCandidatePlexLink, requestStatusLabel, updateAnimeCandidateAction } from "./availability";
-import type { ArtistDetail, ReleaseGroup, ReleaseGroupDetail } from "./catalog";
+import { animeCandidatePlexLink, setReleaseLabel, updateAnimeCandidateAction } from "./availability";
+import type { ReleaseGroup, ReleaseGroupDetail } from "./catalog";
 import type {
   AnimeAssociation,
   AnimeDetail,
@@ -130,9 +130,10 @@ function animeMappingProvenance(mapping: AnimeMapping | undefined, state: string
     return `Local registry${review ? ` · ${review}` : ""}`;
   }
   if (mapping?.mappingSource === "seed") return "Verified catalog mapping";
+  if (state === "ambiguous") return "Automatic · possible matches";
   if (method === "recording-search") return "Automatic · recording match";
   if (method === "artist-discography-title") return "Automatic · artist/title match";
-  if (state === "resolved" || state === "ambiguous") return "Automatic match";
+  if (state === "resolved") return "Automatic match";
   return "Automatic lookup";
 }
 
@@ -469,7 +470,7 @@ export function createAnimePages(
     if (!isAdmin && myProposal && ["pending", "submitted", "review"].includes(proposalStatus)) {
       save.remove();
       input.disabled = true;
-      message.textContent = "Pending admin review. Your suggestion is only visible to you and administrators.";
+      message.textContent = "Pending admin review. Visible only to you and admins.";
     }
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -719,8 +720,9 @@ export function createAnimePages(
         mapping?.preferredReleaseGroupId,
         groups.find(group => group.preferred)?.id,
       ].filter(Boolean).map(String);
+      // An ordered candidate list alone is not a recommendation.
       recommendedId = preferredIds.find(id => groups.some(group => String(group.id) === id))
-        || String(groups[0].id);
+        || (state === "resolved" ? String(groups[0].id) : "");
       // Keep the recommendation visible even when alternatives are collapsed.
       const recommendedIndex = groups.findIndex(group => String(group.id) === recommendedId);
       if (recommendedIndex > 0) groups.unshift(...groups.splice(recommendedIndex, 1));
@@ -980,7 +982,7 @@ export function createAnimePages(
     if (!(data.themes || []).length) {
       const empty = document.createElement("p");
       empty.className = "message";
-      empty.textContent = "No opening or ending themes are listed for this anime yet.";
+      empty.textContent = "No opening or ending themes listed.";
       results.append(empty);
     }
     observeAnimeThemeCards();
@@ -1003,9 +1005,6 @@ export function createAnimePages(
 
     const meta = document.createElement("section");
     meta.className = "artist-meta anime-meta anime-series-meta";
-    const copy = document.createElement("p");
-    copy.textContent = "Related productions and their opening and ending catalogs.";
-    meta.append(copy);
     const slug = String(data.slug || view.currentDetail?.id || "");
     if (slug) {
       appendAnimeExternalLinks(meta, [{
@@ -1018,7 +1017,7 @@ export function createAnimePages(
     if (!anime.length) {
       const empty = document.createElement("p");
       empty.className = "message";
-      empty.textContent = "No related anime are listed for this series yet.";
+      empty.textContent = "No related anime listed.";
       results.append(empty);
       return;
     }
@@ -1076,22 +1075,19 @@ export function createAnimePages(
     const actions = document.createElement("div");
     actions.className = "artist-anime-actions";
     const groups = association.releaseGroups || [];
-    let selected = groups.find(group => group.fullyAvailableInLidarr)
-      || groups.find(group => group.preferred)
+    let selected = groups.find(group => group.preferred)
+      || groups.find(group => group.fullyAvailableInLidarr)
       || (groups.length === 1 ? groups[0] : undefined);
     const button = document.createElement("button");
     button.className = "request release-group-request";
     button.type = "button";
     function updateAction() {
       card.dataset.releaseGroupId = selected ? String(selected.id) : "";
-      button.disabled = !selected || Boolean(selected.fullyAvailableInLidarr)
-        || Boolean(selected.availabilityPending)
-        || ["queued", "downloading"].includes(String(selected.requestStatus || ""));
-      button.textContent = !selected ? "Choose release"
-        : selected.fullyAvailableInLidarr ? "Available"
-        : ["queued", "downloading"].includes(String(selected.requestStatus || "")) ? requestStatusLabel(selected)
-        : selected.availabilityPending ? "Requested"
-        : selected.availableInLidarr ? "Search missing" : "Request";
+      if (selected) updateAnimeCandidateAction(button, selected);
+      else {
+        button.disabled = true;
+        setReleaseLabel(button, "Choose release");
+      }
     }
     if (groups.length > 1) {
       const select = document.createElement("select");
@@ -1121,7 +1117,56 @@ export function createAnimePages(
     return card;
   }
 
-  function createReleaseAnimeThemes(associations: AnimeAssociation[], songFirst = false, artistData?: ArtistDetail) {
+  function createAnimeThemeRow(association: AnimeAssociation, songFirst: boolean) {
+    const path = animeAssociationPath(association);
+    if (!path) return;
+    const link = document.createElement("a");
+    link.className = "release-anime-theme-link";
+    link.href = path;
+    const copy = document.createElement("span");
+    const anime = document.createElement("strong");
+    anime.textContent = String(songFirst ? association.songTitle || "Untitled song" : association.animeName || "Anime");
+    const theme = document.createElement("span");
+    theme.textContent = [animeAssociationLabel(association), songFirst ? association.animeName : association.songTitle]
+      .filter(Boolean)
+      .join(" · ");
+    copy.append(anime, theme);
+    if (songFirst) {
+      const season = String(association.season || "").trim();
+      const premiere = [
+        season ? season.charAt(0).toUpperCase() + season.slice(1).toLowerCase() : "",
+        association.year,
+      ].filter(Boolean).join(" ");
+      if (premiere) {
+        const date = document.createElement("span");
+        date.className = "anime-premiere";
+        date.textContent = premiere;
+        copy.insertBefore(date, theme);
+      }
+    }
+    const arrow = document.createElement("span");
+    arrow.className = "release-anime-theme-arrow";
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.textContent = "→";
+    link.append(copy, arrow);
+    const slug = String(association.animeSlug || "");
+    if (slug) {
+      link.addEventListener("click", (event) => {
+        if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        showDetail("anime", slug, true, false);
+        window.history.pushState(
+          detailNavigationState("anime", slug),
+          "",
+          path,
+        );
+      });
+    }
+    return songFirst && association.releaseGroups?.length
+      ? createArtistAnimeActionCard(association, link) : link;
+  }
+
+  function createReleaseAnimeThemes(associations: AnimeAssociation[]) {
     const section = document.createElement("section");
     section.className = "release-anime-themes";
     const heading = document.createElement("h2");
@@ -1129,55 +1174,8 @@ export function createAnimePages(
     const list = document.createElement("div");
     list.className = "release-anime-theme-list";
     associations.forEach((association) => {
-      const path = animeAssociationPath(association);
-      if (!path) return;
-      const link = document.createElement("a");
-      link.className = "release-anime-theme-link";
-      link.href = path;
-      const copy = document.createElement("span");
-      const anime = document.createElement("strong");
-      anime.textContent = String(songFirst ? association.songTitle || "Untitled song" : association.animeName || "Anime");
-      const theme = document.createElement("span");
-      theme.textContent = [animeAssociationLabel(association), songFirst ? association.animeName : association.songTitle]
-        .filter(Boolean)
-        .join(" · ");
-      copy.append(anime, theme);
-      if (songFirst) {
-        const season = String(association.season || "").trim();
-        const premiere = [
-          season ? season.charAt(0).toUpperCase() + season.slice(1).toLowerCase() : "",
-          association.year,
-        ].filter(Boolean).join(" ");
-        if (premiere) {
-          const date = document.createElement("span");
-          date.className = "anime-premiere";
-          date.textContent = premiere;
-          copy.insertBefore(date, theme);
-        }
-      }
-      const arrow = document.createElement("span");
-      arrow.className = "release-anime-theme-arrow";
-      arrow.setAttribute("aria-hidden", "true");
-      arrow.textContent = "→";
-      link.append(copy, arrow);
-      const slug = String(association.animeSlug || "");
-      if (slug) {
-        link.addEventListener("click", (event) => {
-          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          showDetail("anime", slug, true, false);
-          window.history.pushState(
-            detailNavigationState("anime", slug),
-            "",
-            path,
-          );
-        });
-      }
-      if (artistData && (association.releaseGroups || []).length) {
-        list.append(createArtistAnimeActionCard(association, link));
-      } else {
-        list.append(link);
-      }
+      const row = createAnimeThemeRow(association, false);
+      if (row) list.append(row);
     });
     section.append(heading, list);
     return section;
@@ -1353,6 +1351,7 @@ export function createAnimePages(
   }
 
   return {
+    createAnimeThemeRow,
     createReleaseAnimeThemes,
     renderAnimeDetail,
     renderAnimeSeriesDetail,

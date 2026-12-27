@@ -11,6 +11,7 @@ function status() {
   const now = 1_800_000_000;
   return {
     jobs: [
+      { id: "followed-releases", name: "Followed Artist Releases", artists: 12, queued: 2 },
       { id: "plex-full", name: "Plex Full Library Scan", schedule: "Every 12 hours", lastSuccessfulAt: now - 500 },
       { id: "lidarr-library", name: "Lidarr Library Scan", failed: true, retryAt: now + 60, lastSuccessfulAt: now - 700 },
     ],
@@ -57,6 +58,70 @@ test("health combines sync, job retries, timings, notifications and cache sizes 
   await expect(page.locator("#health-deliveries")).toContainText("Retry due");
   await expect(page.locator("#cache-table")).toContainText("Flush cache");
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+});
+
+test("the anime job shows a live artist queue without starting requests or another worker", async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 740 });
+  await page.clock.install();
+  const unexpected: string[] = [];
+  page.on("request", request => {
+    if (/\/api\/(anime\/|request\/|music\/artist\/|settings\/jobs\/)/.test(request.url())) unexpected.push(request.url());
+  });
+  let artists = [
+    { mbid: "aina", name: "AiNA THE END", state: "matching", pendingThemes: 5 },
+    { mbid: "ali", name: "ALI", state: "queued", pendingThemes: 1 },
+    { mbid: "guest", name: "Guest", state: "retrying", pendingThemes: 0, retryAt: 1_800_000_120 },
+  ];
+  await page.route(statusPath, route => {
+    const data = status();
+    const worker = {
+      id: "anime-artists", name: "Anime theme matching", artists,
+      running: artists.some(artist => artist.state === "matching"), queued: artists.length,
+    };
+    return route.fulfill({ json: { ...data, health: { ...data.health, workers: [...data.health.workers, worker] } } });
+  });
+  await page.goto("/settings/jobs");
+  await page.locator(".health-workers summary").click();
+  const job = page.locator("#health-workers tr").filter({ hasText: "Anime theme matching" });
+  await expect(job).toContainText("3 artists");
+  await expect(job).toContainText("Running");
+  await expect(page.locator("#health-updated")).toContainText("Refreshes every 10 seconds");
+  const main = page.locator("#jobs-table");
+  const followed = main.locator("tr").filter({ hasText: "Followed Artist Releases" });
+  await expect(followed).toContainText("2 queued");
+  await expect(main.getByRole("button", { name: "Run now" })).toHaveCount(3);
+  await expect(main.getByRole("button", { name: "View queue" })).toHaveCount(0);
+  await expect(page.locator("#cache-table")).toContainText("Artwork Files");
+  await expect(page.locator("#jobs-table")).not.toContainText("Anime theme matching");
+  await expect(job.getByRole("button", { name: "Run now" })).toHaveCount(0);
+  await job.getByRole("button", { name: "View queue" }).click();
+  const queue = page.getByRole("region", { name: "Anime theme queue" });
+  await expect(queue.getByRole("link")).toHaveText(["AiNA THE END", "ALI", "Guest"]);
+  await expect(queue.getByRole("link", { name: "AiNA THE END" })).toHaveAttribute("href", "/artists/aina");
+  await expect(queue).toContainText("Matching themes… 5 remaining");
+  await expect(queue).toContainText("1 theme queued");
+  await expect(queue).toContainText("Retry in");
+  await page.locator(".health-workers summary").click();
+  await expect(queue).not.toBeVisible();
+  await page.locator(".health-workers summary").click();
+  await expect(queue).toBeVisible();
+  await job.getByRole("button", { name: "Hide queue" }).focus();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+  artists = [artists[1]];
+  await page.clock.fastForward(10_000);
+  await expect(job).toContainText("1 check queued");
+  await expect(queue.getByRole("link")).toHaveText(["ALI"]);
+  await expect(job.getByRole("button", { name: "Hide queue" })).toBeFocused();
+  artists = [];
+  await page.clock.fastForward(10_000);
+  await expect(job).toContainText("Idle");
+  await expect(followed.getByRole("button", { name: "Run now" })).toBeEnabled();
+  await expect(queue).toContainText("No artists in the queue.");
+  await job.getByRole("button", { name: "Hide queue" }).click();
+  await expect(queue).not.toBeVisible();
+  await page.getByRole("tab", { name: "Services" }).click();
+  await expect(page.locator("#anime-match-queue ul")).toBeEmpty();
+  expect(unexpected).toEqual([]);
 });
 
 test("the Jobs page keeps manual actions and clears diagnostics on navigation", async ({ page }) => {

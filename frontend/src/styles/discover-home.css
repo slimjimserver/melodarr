@@ -4,16 +4,18 @@
   flex-wrap: wrap;
   gap: 8px 14px;
 }
-main:has(> #discover.active) {
+main:has(> :is(#discover, #weekly, #popular).active) {
   max-width: calc(1400px + 56px);
   padding-top: clamp(16px, 3vw, 40px);
+  /* Restore scroll against the final card widths, even under reduced motion. */
+  transition: none !important;
 }
 .discover-toolbar { justify-content: space-between; margin-bottom: 16px; }
 .discover-toolbar h1 { font-size: clamp(26px, 3.2vw, 40px); line-height: 1.15; letter-spacing: -.04em; }
 #lidarr-setup-tip { margin: 0 0 16px; line-height: 1.5; color: var(--foreground-muted); }
 #lidarr-setup-tip a { color: var(--accent-bright); font-weight: 600; text-underline-offset: 3px; }
 .discover-tools { gap: 6px; }
-.discover-tools a, .discover-tools button, .hide-recommendation, .discover-shelf .followed-heading a {
+.discover-tools a, .discover-tools button, .discover-shelf .followed-heading a {
   display: inline-flex;
   align-items: center;
   gap: 7px;
@@ -32,7 +34,7 @@ main:has(> #discover.active) {
 .discover-tools button { border-color: var(--border-hover); background: var(--surface); }
 .discover-tools button svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.6; }
 .discover-tools a, .discover-shelf .followed-heading a { color: var(--accent-bright); }
-.discover-tools :is(a,button):hover, .hide-recommendation:hover, .discover-shelf .followed-heading a:hover {
+.discover-tools :is(a,button):hover, .discover-shelf .followed-heading a:hover {
   background: var(--surface-hover);
   border-color: var(--border-hover);
   color: var(--foreground);
@@ -42,9 +44,7 @@ main:has(> #discover.active) {
 [data-section="recent"] .followed-release-card { row-gap: 0; }
 [data-section="recent"] .recommendation-open:not(:only-child) { padding-bottom: clamp(8px, 1.5vw, 12px); }
 [data-section="recent"] div.recommendation-open { cursor: default; }
-.hide-recommendation { float: right; margin: -9px 0 0 8px; color: var(--foreground-muted); }
-.discover-shelf .hide-recommendation { margin: 0; }
-.discover-shelf[data-recommendation-row] .followed-heading { flex-wrap: nowrap; margin-bottom: 8px; }
+[data-recommendation-row] .discover-shelf .followed-heading { flex-wrap: nowrap; margin-bottom: 8px; }
 #discover-layout { width: min(510px, calc(100% - 28px)); padding: clamp(16px, 4vw, 26px); }
 #discover-layout h2 { font-size: 24px; letter-spacing: -.035em; margin: 0; }
 #discover-layout h3 { font-size: 16px; margin: 22px 0 6px; }
@@ -89,7 +89,10 @@ main:has(> #discover.active) {
   #followed-releases { margin-top: 18px; }
   #followed-releases .followed-heading { row-gap: 6px; }
   #followed-releases-title { font-size: 18px; line-height: 1.2; }
-  #followed-release-message { font-size: 13px; line-height: 1.4; }
+  /* Leave room above the bottom tabs when a longer title sets the height of the row. */
+  #followed-release-message { margin-block: 4px; font-size: 13px; line-height: 1.4; }
+  #followed-release-list .followed-release-info { line-height: 1.2; }
+  #followed-release-list h3 { font-size: inherit; }
   #results .artist-card { padding-inline: 10px; gap: 8px; }
   #results .card-open { gap: 8px; }
   #results .card-open :is(.avatar,.cover-art) { width: 36px; height: 36px; }

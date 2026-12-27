@@ -5,8 +5,9 @@
   box-shadow: var(--shadow-card), inset 0 1px rgba(255, 255, 255, .8);
 }
 .auth-card { width: min(100%, 450px); border-radius: 18px; padding: 38px; }
-.auth-card h1 { font-size: clamp(32px, 5vw, 40px); }
-.auth-card .intro { margin-bottom: 28px; }
+.auth-card h1 { font-size: clamp(32px, 5vw, 40px); margin-bottom: 24px; }
+.auth-card .intro { margin: 0 0 24px; }
+.auth-card .intro:empty { display: none; }
 .auth-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 13px; }
 .auth-form label, .auth-form input { min-width: 0; }
 .auth-form h2 { margin: 0 0 4px; font-size: 20px; letter-spacing: -.03em; }

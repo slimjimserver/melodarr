@@ -27,10 +27,12 @@
 #detail-message:empty { display: none; }
 .artist-meta strong { color: var(--foreground); }
 .external-icons { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 10px; }
-.external-icons :is(a, .notification-mute) { display: inline-flex; flex: 0 0 44px; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 10px; transition: border-color .18s var(--ease-out), background .18s var(--ease-out), transform .18s var(--ease-out); }
+.external-icons :is(a, .notification-mute, .album-request-delete) { display: inline-flex; flex: 0 0 44px; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); padding: 10px; transition: border-color .18s var(--ease-out), background .18s var(--ease-out), transform .18s var(--ease-out); }
 .external-icons img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .external-icons .notification-mute { margin-left: auto; color: var(--foreground); cursor: pointer; }
 .external-icons .notification-mute:disabled { cursor: wait; opacity: .58; }
+.album-detail-controls { display: flex; flex: none; align-items: center; gap: 7px; margin-left: auto; }
+.album-detail-controls .notification-mute { margin-left: 0; }
 .discography-section { border-top: 1px solid var(--border); padding: 16px 0; }
 .discography-section summary { margin-bottom: 12px; color: var(--foreground); cursor: pointer; font-size: 18px; font-weight: 650; min-height: 44px; }
 .discography-section:not([open]) summary { margin-bottom: 0; }

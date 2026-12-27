@@ -109,7 +109,7 @@ export function setupSearch(
       shown += next.length;
       $("#search-message").textContent = items.length
         ? searchResultMessage(type, shown, items.length)
-        : "We couldn’t find a match. Try a different spelling or search type.";
+        : "No matches. Try a different spelling or search type.";
       if (shown < items.length) {
         const showMore = document.createElement("button");
         showMore.type = "button";
@@ -271,7 +271,7 @@ export function setupSearch(
       if (requestVersion !== searchRequestVersion) return;
       if (!keepLocalResults) results.replaceChildren();
       $("#search-message").textContent = error.name === "AbortError"
-        ? `${type === "anime" ? "Anime theme search" : "MusicBrainz"} is taking a little longer than usual. Please try again in a moment.`
+        ? `${type === "anime" ? "Anime theme search" : "MusicBrainz"} timed out. Try again.`
         : `We couldn’t finish that search. ${error.message}`;
     } finally {
       if (requestVersion === searchRequestVersion) {

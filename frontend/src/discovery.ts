@@ -31,6 +31,7 @@ import {
   createAvailability,
   renderDownloadStatus,
   requestStatusLabel,
+  setReleaseLabel,
 } from "./discovery/availability";
 import { setupSearch } from "./discovery/search";
 import { createRecommendations } from "./discovery/recommendations";
@@ -40,6 +41,7 @@ import { createAnimePages, releaseAnimeRequestContext } from "./discovery/anime"
 import { createArtistFollows } from "./followed-artists";
 import { createFollowing } from "./following";
 import { createDiscoverHome } from "./discovery/home";
+import { createWeeklyAlbums } from "./discovery/weekly";
 import type { ArtistDetail, ArtistIdentity, ReleaseGroupDetail } from "./discovery/catalog";
 
 export function setupDiscovery(session: DiscoverySession) {
@@ -100,10 +102,11 @@ export function setupDiscovery(session: DiscoverySession) {
   const cards = createCards(actions, getLidarrExternalUrl);
   const { createCard, followedReleaseCard } = cards;
   const home = createDiscoverHome(session, cards, syncSections);
+  const weekly = createWeeklyAlbums(session, client, cards, home.layout);
   const { resetSearch, findArtists, resetTrackActions } = setupSearch(client, actions, cards, () => home.refresh());
-  const recommendations = createRecommendations(client, actions, cards, home.layout.decorateRow);
+  const recommendations = createRecommendations(client, actions, cards);
   const { loadRecommendations, resetRecommendations } = recommendations;
-  const availability = createAvailability(view, client);
+  const availability = createAvailability(view, client, updateAlbumRequestDelete);
   const { startDetailAvailability, stopDetailAvailability } = availability;
   const anime = createAnimePages(session, view, client, actions, cards, detailNavigationState, invalidateAssociations);
   const { createReleaseAnimeThemes, renderAnimeDetail, renderAnimeSeriesDetail, startAnimeResolution, stopAnimeResolution } = anime;
@@ -131,12 +134,26 @@ export function setupDiscovery(session: DiscoverySession) {
     findArtists: () => { returnToDiscover(); findArtists(); },
   });
   interceptInternalLink($("#following .following-back"), returnToDiscover);
+  interceptInternalLink($("#weekly .following-back"), () => {
+    if (history.state?.fromDiscover) history.back();
+    else returnToDiscover();
+  });
+  interceptInternalLink($("#popular .following-back"), () => {
+    if (history.state?.fromDiscover) history.back();
+    else returnToDiscover();
+  });
   let recommendationsLoaded = false;
 
   function syncSections() {
+    weekly.onView();
+    recommendations.onView(home.layout.hidden("charts"));
+    if ($("#popular").classList.contains("active") && session.active) {
+      if (!recommendationsLoaded) { recommendationsLoaded = true; void loadRecommendations(); }
+      return;
+    }
     if (!home.layout.ready()) return;
     artistFollows.onView();
-    if (home.layout.hidden("recommendations")) {
+    if (["requests", "discovery", "charts"].every(key => home.layout.hidden(key))) {
       if (recommendationsLoaded) resetRecommendations();
       recommendationsLoaded = false;
     } else if (!recommendationsLoaded && session.active && $("#discover").classList.contains("active")) {
@@ -224,7 +241,7 @@ export function setupDiscovery(session: DiscoverySession) {
     document.querySelectorAll(".view, .nav-link").forEach((element) => element.classList.remove("active"));
     $(`#${id}`).classList.add("active");
     const origin = id === "detail" ? detailOrigin.view : id;
-    const currentNavigationView = origin === "following" ? "discover" : origin;
+    const currentNavigationView = origin === "following" || origin === "weekly" || origin === "popular" ? "discover" : origin;
     document.querySelectorAll<HTMLElement>("[data-view]").forEach((button) => {
       const isCurrent = button.dataset.view === currentNavigationView;
       button.classList.toggle("active", isCurrent);
@@ -362,16 +379,13 @@ export function setupDiscovery(session: DiscoverySession) {
         if (!storeSettledDetail(key, data, false, generation)) return;
         if (currentDetail?.kind !== kind || currentDetail.id !== id) return;
         renderDetail(data);
-        $("#detail-message").textContent = kind === "artist"
-          ? "Complete discography loaded from MusicBrainz."
-          : "Complete release information loaded from MusicBrainz.";
       })
       .catch((error) => {
         if (generation !== detailSessionGeneration) return;
         if (currentDetail?.kind !== kind || currentDetail.id !== id) return;
         $("#detail-message").textContent = error.name === "AbortError"
-          ? "The Lidarr metadata is shown. MusicBrainz is still taking too long to complete this page."
-          : `The Lidarr metadata is shown. MusicBrainz enrichment failed: ${error.message}`;
+          ? "MusicBrainz timed out. Showing Lidarr metadata."
+          : `Showing Lidarr metadata. MusicBrainz: ${error.message}`;
       })
       .finally(() => {
         if (detailUpgrades.get(key) === upgrade) detailUpgrades.delete(key);
@@ -387,7 +401,7 @@ export function setupDiscovery(session: DiscoverySession) {
     if (Date.now() >= watcher.expiresAt) {
       if (artistRevalidation === watcher) artistRevalidation = undefined;
       if (currentDetail?.kind === "artist" && currentDetail.id === watcher.artistId) {
-        $("#detail-message").textContent = "The cached discography remains available while its background update continues.";
+        $("#detail-message").textContent = "Showing cached discography. Refresh continues in the background.";
       }
       return;
     }
@@ -408,11 +422,10 @@ export function setupDiscovery(session: DiscoverySession) {
       if (!storeSettledDetail(key, data, false, watcher.generation)) return;
       if (currentDetail?.kind !== "artist" || currentDetail.id !== watcher.artistId) return;
       renderDetail(data);
-      $("#detail-message").textContent = "Discography and artist metadata updated from MusicBrainz.";
     } catch (error) {
       if (watcher.generation !== detailSessionGeneration) return;
       if (currentDetail?.kind === "artist" && currentDetail.id === watcher.artistId) {
-        $("#detail-message").textContent = `The cached discography is still shown: ${error.message}`;
+        $("#detail-message").textContent = `Showing cached discography: ${error.message}`;
       }
     }
   }
@@ -432,7 +445,7 @@ export function setupDiscovery(session: DiscoverySession) {
       );
       if (artistRevalidation !== watcher || watcher.generation !== detailSessionGeneration) return;
       if (state.status === "refreshing") {
-        $("#detail-message").textContent = "MusicBrainz found a discography change; updating metadata…";
+        $("#detail-message").textContent = "Updating discography from MusicBrainz…";
       }
       if (state.polling) {
         scheduleArtistRevalidationPoll(watcher);
@@ -447,7 +460,7 @@ export function setupDiscovery(session: DiscoverySession) {
         && currentDetail?.kind === "artist"
         && currentDetail.id === watcher.artistId
       ) {
-        $("#detail-message").textContent = "The cached discography is shown; its background update will retry later.";
+        $("#detail-message").textContent = "Showing cached discography. Refresh will retry.";
       }
     } catch {
       if (artistRevalidation === watcher) artistRevalidation = undefined;
@@ -512,7 +525,7 @@ export function setupDiscovery(session: DiscoverySession) {
     } else if (addToHistory) {
       detailHistory.length = 0;
       detailOrigin = {
-        view: activeView === "library" || activeView === "following" ? activeView : "discover",
+        view: activeView === "library" || activeView === "following" || activeView === "weekly" || activeView === "popular" ? activeView : "discover",
         scrollY: window.scrollY,
         searchResultId: openingResultId,
       };
@@ -538,6 +551,8 @@ export function setupDiscovery(session: DiscoverySession) {
     $("#back-to-search").textContent = previous
       ? `← Back to ${previousLabel}`
       : detailOrigin.view === "following" ? "← Back to Following"
+      : detailOrigin.view === "weekly" ? "← Back to Albums of the week"
+      : detailOrigin.view === "popular" ? "← Back to Popular albums right now"
       : detailOrigin.view === "library" ? "← Back to library" : "← Back to search";
     showView("detail");
     const detailResults = $("#detail-results");
@@ -563,8 +578,8 @@ export function setupDiscovery(session: DiscoverySession) {
         renderDetail(data);
         if ((data.kind === "artist" || data.kind === "release-group") && data.data.provisional) {
           $("#detail-message").textContent = kind === "artist"
-            ? "Showing Lidarr's catalog while MusicBrainz completes the discography…"
-            : "Showing Lidarr's album metadata while MusicBrainz loads every release…";
+            ? "Showing Lidarr catalog. Loading MusicBrainz discography…"
+            : "Showing Lidarr metadata. Loading MusicBrainz releases…";
           upgradeProvisionalDetail(data.kind, id);
         }
       })
@@ -573,8 +588,8 @@ export function setupDiscovery(session: DiscoverySession) {
         if (currentDetail?.kind !== kind || currentDetail?.id !== id) return;
         const provider = kind === "anime" || kind === "series" ? "AnimeThemes" : "MusicBrainz";
         $("#detail-message").textContent = error.name === "AbortError"
-          ? `${provider} is taking a little longer than usual. Please try again in a moment.`
-          : `We couldn’t load this page just now. ${error.message}`;
+          ? `${provider} timed out. Try again.`
+          : `Could not load page: ${error.message}`;
         const retry = document.createElement("button");
         retry.className = "outline";
         retry.type = "button";
@@ -635,7 +650,7 @@ export function setupDiscovery(session: DiscoverySession) {
     getLidarrExternalUrl().then((externalUrl) => {
       if (!externalUrl) return;
       const resource = kind === "artist" ? "artist" : "album";
-      const bell = links.querySelector(".notification-mute");
+      const bell = links.querySelector(".album-detail-controls, .notification-mute");
       links.insertBefore(createServiceIconLink(
         `${externalUrl}/${resource}/${encodeURIComponent(id)}`,
         "/icons/lidarr.svg",
@@ -672,15 +687,22 @@ export function setupDiscovery(session: DiscoverySession) {
   }) {
     const action = captureDetailActionContext();
     const button = releaseGroup.button;
-    const previousLabel = button.textContent;
     const peerButtons = [...$("#detail-results").querySelectorAll<HTMLElement>("[data-release-group-id]")]
       .filter(card => card.dataset.releaseGroupId === releaseGroup.id)
       .map(card => card.querySelector<HTMLButtonElement>(".release-group-request"))
       .filter((peer): peer is HTMLButtonElement => Boolean(peer && peer !== button));
-    const previousPeers = peerButtons.map(peer => ({ peer, label: peer.textContent, disabled: peer.disabled }));
-    peerButtons.forEach(peer => { peer.disabled = true; peer.textContent = "Sending to Lidarr…"; });
-    button.disabled = true;
-    button.textContent = "Sending to Lidarr…";
+    const weeklyCards = $("#weekly-list").querySelectorAll<HTMLElement>(`[data-item-id="${CSS.escape(releaseGroup.id)}"]`);
+    const popularCards = document.querySelectorAll<HTMLElement>('#popular-list [data-item-id="' + CSS.escape(releaseGroup.id) + '"]');
+    [...weeklyCards, ...popularCards].forEach(card => {
+      const peer = card.querySelector("button");
+      if (peer && peer !== button && !peerButtons.includes(peer)) peerButtons.push(peer);
+    });
+    const buttons = [button, ...peerButtons];
+    const previous = buttons.map(target => ({ target, label: target.textContent, disabled: target.disabled }));
+    buttons.forEach(target => {
+      target.disabled = true;
+      setReleaseLabel(target, "Sending to Lidarr…");
+    });
     try {
       const result = await postJson<{ message: string; alreadyExists?: boolean; pending?: boolean }>("/api/request/release-group", {
         mbid: releaseGroup.id,
@@ -689,19 +711,20 @@ export function setupDiscovery(session: DiscoverySession) {
       // A listener can return to Discover before the detail request completes.
       if (action.sessionGeneration !== detailSessionGeneration) return;
       artistFollows.requestChanged(releaseGroup.id, Boolean(action.detail));
+      const confirmation = result.alreadyExists ? "Available" : result.pending ? "Queued" : "Requested";
+      buttons.forEach(target => setReleaseLabel(target, confirmation));
+      if (weeklyCards.length) weekly.invalidate();
+      if (popularCards.length) recommendations.invalidateChart(releaseGroup.id);
       // The same album may also appear in New from artists you follow.
       // Keep the clicked card's confirmation and refresh any duplicate pick.
-      const picks = $("#recommendation-results");
-      if (!picks.contains(button) && picks.querySelector(`[data-item-id="${CSS.escape(releaseGroup.id)}"]`)) {
+      const picks = Array.from(document.querySelectorAll<HTMLElement>('#discover-sections > :is([data-section="requests"], [data-section="discovery"], [data-section="charts"])'));
+      if (!picks.some(row => row.contains(button)) && picks.some(row => row.querySelector(`[data-item-id="${CSS.escape(releaseGroup.id)}"]`))) {
         recommendationsLoaded = false;
         syncSections();
       }
       home.refresh();
       if (!isCurrentDetailAction(action)) return;
       showToast(result.message);
-      button.textContent = result.alreadyExists
-        ? "Available"
-        : (result.pending ? "Queued" : "Requested");
       if (
         currentDetail?.kind === "release-group"
         && currentDetail.id === releaseGroup.id
@@ -736,11 +759,13 @@ export function setupDiscovery(session: DiscoverySession) {
         startDetailAvailability(loadedDetail, 0);
       }
     } catch (error) {
-      if (!isCurrentDetailAction(action) || error.name === "AbortError") return;
-      showToast(error.message, true);
-      button.textContent = previousLabel;
-      button.disabled = false;
-      previousPeers.forEach(({ peer, label, disabled }) => { peer.textContent = label; peer.disabled = disabled; });
+      // The shared shelf may still be mounted after navigating away from details.
+      if (action.sessionGeneration !== detailSessionGeneration || error.name === "AbortError") return;
+      if (isCurrentDetailAction(action)) showToast(error.message, true);
+      previous.forEach(({ target, label, disabled }) => {
+        setReleaseLabel(target, label);
+        target.disabled = disabled;
+      });
     }
   }
 
@@ -785,6 +810,35 @@ export function setupDiscovery(session: DiscoverySession) {
     });
   }
 
+  function updateAlbumRequestDelete(requestId: number | null) {
+    if (loadedDetail?.kind !== "release-group" || currentDetail?.kind !== "release-group"
+      || !$("#detail").classList.contains("active")) return;
+    const controls = $("#detail-results").querySelector<HTMLElement>(".album-detail-controls");
+    if (!controls) return;
+    const existing = controls.querySelector<HTMLButtonElement>(".album-request-delete");
+    if (requestId === null || !Number.isSafeInteger(requestId) || requestId <= 0) {
+      existing?.remove();
+      return;
+    }
+    if (existing?.dataset.requestId === String(requestId)) return;
+    const action = captureDetailActionContext();
+    const { data } = loadedDetail;
+    const label = [releaseGroupDisplayTitle(data), data.artist, data.type].filter(Boolean).join(" · ");
+    const button = session.deleteRequestButton({ id: requestId, label }, () => {
+      if (!isCurrentDetailAction(action) || loadedDetail?.kind !== "release-group") return;
+      // Deleting history doesn't cancel acquisition or remove files. Refresh
+      // the live private request ID and retain the album page and its state.
+      updateAlbumRequestDelete(null);
+      const bell = $("#detail-results").querySelector<HTMLButtonElement>(".notification-mute:not(:disabled)");
+      (bell || $("#back-to-search")).focus({ preventScroll: true });
+      startDetailAvailability(loadedDetail, 0);
+    });
+    button.classList.add("album-request-delete");
+    button.dataset.requestId = String(requestId);
+    if (existing) existing.replaceWith(button);
+    else controls.prepend(button);
+  }
+
   function renderDetail(detail: LoadedDetail) {
     const { kind, data } = detail;
     const results = $("#detail-results");
@@ -818,7 +872,7 @@ export function setupDiscovery(session: DiscoverySession) {
       const meta = createMeta("artist", data);
       addMuteButton(requiredDescendant<HTMLElement>(meta, ".external-icons"), "artist", String(data.id));
       const facts = [data.type, data.gender, data.area, data.lifeSpan?.begin].filter(Boolean).join(" · ");
-      if (facts) meta.append(document.createElement("br"), `Artist information: ${facts}`);
+      if (facts) meta.append(document.createElement("br"), facts);
       results.append(meta);
       const requestButton = document.createElement("button");
       requestButton.className = "request-artist detail-availability-action";
@@ -840,7 +894,7 @@ export function setupDiscovery(session: DiscoverySession) {
         refreshButton.textContent = "Refreshing…";
         $("#detail-message").textContent = data.libraryOnly
           ? "Refreshing albums from your libraries…"
-          : "Refreshing the complete discography from MusicBrainz…";
+          : "Refreshing from MusicBrainz…";
         const action = captureDetailActionContext();
         try {
           const refreshed = await postJson<ArtistDetail>(
@@ -897,7 +951,10 @@ export function setupDiscovery(session: DiscoverySession) {
       }
       [data.type, data.date].filter(Boolean).forEach((value) => subtitle.append(` · ${value}`));
       const meta = createMeta("release-group", data);
-      addMuteButton(requiredDescendant<HTMLElement>(meta, ".external-icons"), "release-group", String(data.id));
+      const controls = document.createElement("div");
+      controls.className = "album-detail-controls";
+      requiredDescendant<HTMLElement>(meta, ".external-icons").append(controls);
+      addMuteButton(controls, "release-group", String(data.id));
       results.append(meta);
       const animeThemes = data.animeThemes || [];
       if (animeThemes.length) results.append(createReleaseAnimeThemes(animeThemes));
@@ -939,7 +996,9 @@ export function setupDiscovery(session: DiscoverySession) {
         if (release.availableInPlex) addPlexAvailability(card, "This edition is in Plex");
         results.append(card);
       });
-      startDetailAvailability(detail);
+      // The first private request lookup should be immediate, even for an
+      // album whose library availability was already settled.
+      startDetailAvailability(detail, 0);
       return;
     }
 
@@ -987,14 +1046,17 @@ export function setupDiscovery(session: DiscoverySession) {
   window.addEventListener("melodarr-authenticated", () => {
     invalidateAuthenticatedDetailState();
     home.reset();
+    weekly.reset();
     following.reset();
     artistFollows.reset();
     recommendationsLoaded = false;
-    if (window.location.pathname !== "/discover/following") sectionsOnView();
+    if (!window.location.pathname.startsWith("/discover/")) sectionsOnView();
   });
   window.addEventListener("melodarr-view-changed", sectionsOnView);
   window.addEventListener("melodarr-requests-deleted", () => {
     recommendationsLoaded = false;
+    weekly.invalidate();
+    recommendations.invalidateChart();
     home.refresh();
   });
   window.addEventListener("melodarr-recommendations-changed", () => {
@@ -1008,6 +1070,7 @@ export function setupDiscovery(session: DiscoverySession) {
   });
   window.addEventListener("melodarr-signed-out", () => {
     home.reset();
+    weekly.reset();
     following.reset();
     resetTrackActions();
     artistFollows.reset();
@@ -1047,7 +1110,8 @@ export function setupDiscovery(session: DiscoverySession) {
       window.history.replaceState(
         { view: origin.view },
         "",
-        origin.view === "following" ? "/discover/following" : origin.view === "library" ? "/library" : "/",
+        origin.view === "following" ? "/discover/following" : origin.view === "weekly" ? "/discover/albums-of-the-week" : origin.view === "popular" ? "/discover/popular-albums"
+          : origin.view === "library" ? "/library" : "/",
       );
       restoreOrigin(origin);
     }
@@ -1076,7 +1140,7 @@ export function setupDiscovery(session: DiscoverySession) {
     };
     const kind = routes[match[1]];
     const stateOrigin = window.history.state?.detailOrigin as DetailOrigin | undefined;
-    detailOrigin = stateOrigin?.view === "library" || stateOrigin?.view === "following"
+    detailOrigin = stateOrigin?.view === "library" || stateOrigin?.view === "following" || stateOrigin?.view === "weekly" || stateOrigin?.view === "popular"
       ? { view: stateOrigin.view, scrollY: Number(stateOrigin.scrollY) || 0 }
       : { view: "discover", scrollY: Number(stateOrigin?.scrollY) || 0, searchResultId: stateOrigin?.searchResultId };
     const stateHistory = window.history.state?.detailHistory;
@@ -1097,7 +1161,7 @@ export function setupDiscovery(session: DiscoverySession) {
 
   window.addEventListener("popstate", () => {
     if (session.active && showDetailFromLocation()) return;
-    if (currentDetail && detailOrigin.searchResultId && $("#discover").classList.contains("active")) {
+    if (currentDetail && (detailOrigin.view === "weekly" || detailOrigin.view === "popular" || detailOrigin.searchResultId)) {
       restoreOrigin(detailOrigin);
     }
     invalidateDetailNavigation();

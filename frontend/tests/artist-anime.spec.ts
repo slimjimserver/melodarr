@@ -52,9 +52,80 @@ test("Anime errors can be retried and empty results are explicit", async ({ page
   await page.locator("#artist-anime summary").click();
   await page.locator("#artist-anime").getByRole("button", { name: "Retry" }).click();
   await expect(page.locator("#artist-anime summary")).toHaveText("Anime (0)");
-  await expect(page.getByText(/No linked anime appearances yet/)).toBeVisible();
+  await expect(page.getByText(/No linked anime appearances/)).toBeVisible();
 });
 
+test("new artist matches appear without opening anime or losing the selected release", async ({ page }) => {
+  await page.clock.install();
+  let reads = 0;
+  const unexpected: string[] = [];
+  const watches: (string | null)[] = [];
+  page.on("request", request => {
+    if (/\/api\/(anime\/|request\/)/.test(request.url())) unexpected.push(request.url());
+  });
+  await page.route("**/api/music/artist/fixture-artist/anime*", route => {
+    watches.push(new URL(route.request().url()).searchParams.get("watch"));
+    reads++;
+    const progress = reads === 1 ? { state: "queued", pendingThemes: 2 }
+      : reads === 2 ? { state: "matching", pendingThemes: 1 } : undefined;
+    return route.fulfill({ json: { matching: reads < 3, progress, anime: [{
+      animeSlug: "kusuriya", year: 2023, performances: [{
+        animeSlug: "kusuriya", animeName: "Kusuriya no Hitorigoto", themeId: 12598,
+        songTitle: "Aikotoba", releaseGroups: [{ id: "single" }, { id: "album" }],
+      }],
+    }, {
+      animeSlug: "dandadan_2nd_season", year: 2025, performances: [{
+        animeSlug: "dandadan_2nd_season", animeName: "Dandadan 2nd Season", themeId: 13738,
+        songTitle: "Kakumei Douchuu", releaseGroups: reads < 2 ? [] : [{ id: "opening" }],
+      }],
+    }] } });
+  });
+  await openArtist(page);
+  const section = page.locator("#artist-anime");
+  await expect(section.locator("summary")).toHaveText("Anime (2)");
+  await page.clock.runFor(15_000);
+  expect(reads).toBe(1);
+  await section.locator("summary").click();
+  await section.getByLabel("Sort themes").selectOption("oldest");
+  await section.getByLabel("Release for Aikotoba").selectOption("album");
+  await expect(section.getByText("2 themes queued")).toBeVisible();
+  await page.clock.runFor(5_000);
+  const cards = section.locator(".artist-anime-action-card");
+  await expect(cards).toHaveCount(2);
+  await expect(section.getByText("Matching themes… 1 remaining")).toBeVisible();
+  await expect(cards.locator("strong")).toHaveText(["Aikotoba", "Kakumei Douchuu"]);
+  await expect(cards.last().getByRole("button", { name: "Request", exact: true })).toBeEnabled();
+  await expect(section.getByLabel("Release for Aikotoba")).toHaveValue("album");
+  await page.clock.runFor(5_000);
+  await expect(section.getByText("Matching themes…")).toHaveCount(0);
+  await page.clock.runFor(60_000);
+  expect(reads).toBe(3);
+  expect(watches).toEqual([null, "1", "1"]);
+  expect(unexpected).toEqual([]);
+});
+
+test("a failed artist check waits for its retry and stops polling when collapsed", async ({ page }) => {
+  const now = 1_800_000_000;
+  await page.clock.install({ time: new Date(now * 1000) });
+  let reads = 0;
+  await page.route("**/api/music/artist/fixture-artist/anime*", route => {
+    reads++;
+    const progress = reads === 1 ? { state: "retrying", pendingThemes: 0, retryAt: now + 90 }
+      : { state: "refreshing", pendingThemes: 0 };
+    return route.fulfill({ json: { anime, progress, matching: reads > 1 } });
+  });
+  await openArtist(page);
+  const section = page.locator("#artist-anime");
+  await section.locator("summary").click();
+  await expect(section.getByText(/Waiting to retry · Next retry/)).toBeVisible();
+  await page.clock.fastForward(60_000);
+  expect(reads).toBe(1);
+  await page.clock.fastForward(31_000);
+  await expect(section.getByText("Checking for themes…")).toBeVisible();
+  await section.locator("summary").click();
+  await page.clock.fastForward(60_000);
+  expect(reads).toBe(2);
+});
 
 test("theme sorting supports chronology, titles, and type on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
@@ -255,6 +326,23 @@ test("multiple matched releases require a selection when no preferred target exi
   await expect(page.locator("#artist-anime").getByRole("button", { name: "Search missing", exact: true })).toBeEnabled();
 });
 
+test("artist theme defaults to the preferred single even when its album is available", async ({ page }) => {
+  await page.route("**/api/music/artist/fixture-artist/anime", route => route.fulfill({ json: { anime: [{
+    performances: [{ ...anime[0].performances[0], songId: 101, releaseGroups: [
+      { id: "album", title: "Album", fullyAvailableInLidarr: true },
+      { id: "single", title: "Professionalism", preferred: true },
+    ] }],
+  }] } }));
+  await openArtist(page);
+  const section = page.locator("#artist-anime");
+  await section.locator("summary").click();
+  const select = section.getByLabel("Release for Professionalism");
+  await expect(select).toHaveValue("single");
+  await expect(section.getByRole("button", { name: "Request", exact: true })).toBeEnabled();
+  await select.selectOption("album");
+  await expect(section.getByRole("button", { name: "Available", exact: true })).toBeDisabled();
+});
+
 test("each resolved release can be confirmed in Manage mappings", async ({ page }) => {
   const groups = [
     { id: "first-single", title: "First Single", type: "Single" },
@@ -292,7 +380,7 @@ test("each resolved release can be confirmed in Manage mappings", async ({ page 
   await expect(page.locator(".anime-release-candidates").getByText("Second Single", { exact: true })).toBeVisible();
 });
 
-test("ambiguous release choices always recommend an available candidate without confirming it", async ({ page }) => {
+test("ambiguous release choices never substitute an arbitrary recommendation for a stale one", async ({ page }) => {
   await page.route("**/api/anime/switching-anime", route => route.fulfill({ json: {
     id: 1, slug: "switching-anime", name: "Switching Anime", themes: [{
       id: 10, type: "OP", sequence: 1, song: { id: 10, title: "Rising Hope", artists: [{ name: "LiSA" }] },
@@ -309,8 +397,8 @@ test("ambiguous release choices always recommend an available candidate without 
   await page.locator("#login-form").getByLabel("Password").fill("fixture-password");
   await page.getByRole("button", { name: "Sign in" }).click();
   await expect(page.locator("#theme-10 .anime-mapping-status")).toHaveText("Choose a release");
-  await expect(page.locator("#theme-10 .anime-recommended")).toHaveCount(1);
-  await expect(page.locator("#theme-10 .anime-release-candidates > *").first()).toContainText("Recommended");
+  await expect(page.locator("#theme-10 .anime-recommended")).toHaveCount(0);
+  await expect(page.locator("#theme-10 .anime-release-candidates > *").first()).toContainText("Single");
   await page.getByRole("button", { name: "Manage mappings", exact: true }).click();
   await expect(page.getByRole("button", { name: "Confirm this release", exact: true })).toHaveCount(3);
 });

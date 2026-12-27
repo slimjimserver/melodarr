@@ -21,6 +21,7 @@ from ..request_progress import (
     request_plex_item,
     request_status_filter,
 )
+from ..plex_auto_follow import WINDOW_DAYS
 from ..responses import api_error, request_json_object
 from ..security import (
     admin_required,
@@ -267,6 +268,7 @@ def account_settings():
         "username": user["username"],
         "plexConfigured": bool(get_service("plex")),
         "plexLinked": bool(user["plex_id"]),
+        "plexAutoFollowDays": user["plex_auto_follow_days"],
         "plexUsername": user["plex_username"] or "",
         "plexEmail": user["plex_email"] or "",
         "listenbrainzUsername": user["listenbrainz_username"] or "",
@@ -352,6 +354,10 @@ def account_general():
         return api_error("Request body must be a JSON object.")
     username = str(values.get("username", "")).strip()
     password = str(values.get("password", ""))
+    if "plexAutoFollowDays" in values:
+        days = values["plexAutoFollowDays"]
+        if type(days) is not int or not 1 <= days <= WINDOW_DAYS:
+            return api_error(f"Plex auto-follow listening days must be a whole number from 1 to {WINDOW_DAYS}.")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", username):
         return api_error("Username must be 3–32 characters using letters, numbers, dots, underscores, or hyphens.")
     if password and len(password) < 12:
@@ -367,6 +373,11 @@ def account_general():
                 connection.execute(
                     "UPDATE users SET username = ? WHERE id = ?",
                     (username, user["id"]),
+                )
+            if "plexAutoFollowDays" in values:
+                connection.execute(
+                    "UPDATE users SET plex_auto_follow_days = ? WHERE id = ?",
+                    (values["plexAutoFollowDays"], user["id"]),
                 )
         return jsonify({"message": "General settings saved.", "username": username})
     except sqlite3.IntegrityError:

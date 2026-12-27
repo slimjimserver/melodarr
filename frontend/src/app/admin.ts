@@ -178,7 +178,7 @@ function renderAdminRequests(requests: AdminRequest[], filtered: boolean) {
     empty.className = "message admin-request-empty";
     empty.textContent = filtered
       ? "No requests match the current filters."
-      : "No requests yet. Requests from users and automation will appear here.";
+      : "No requests yet.";
     list.append(empty);
   } else {
     const selectPage = $<HTMLInputElement>("#admin-select-page");
@@ -369,7 +369,7 @@ function renderAdminUsers() {
       row,
       adminUsers.length
         ? `No users match “${$<HTMLInputElement>("#users-search").value.trim()}”.`
-        : "No users have joined yet. Create an invitation from your account to welcome someone in.",
+        : "No users yet. Create an invitation from your account.",
     );
     empty.className = "table-empty";
     empty.colSpan = 6;

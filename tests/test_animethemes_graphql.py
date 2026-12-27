@@ -34,8 +34,8 @@ THEME = {
     "id": 1477, "type": "OP", "sequence": 2, "slug": "OP2",
     "song": {
         "id": 1477, "title": {"romaji": "Haruka Kanata", "native": "遥か彼方"},
-        "performances": [{"as": "AKFG", "alias": None, "artist": {
-            "id": 26, "slug": "akfg", "name": {"main": "Asian Kung-Fu Generation"},
+        "performances": [{"as": "AKFG", "alias": "Ajikan", "artist": {
+            "id": 26, "slug": "akfg", "name": {"main": "Asian Kung-Fu Generation", "native": "アジカン"},
         }}],
     },
     "animethemeentries": [{"id": 1, "episodes": "26-53", "notes": "Version one"}],
@@ -89,7 +89,12 @@ class AnimeThemesGraphQLTests(unittest.TestCase):
         with patch("backend.request_history_search.remember_anime_names") as remember:
             result = animethemes.detail("naruto")
         self.assertEqual((result["id"], result["themes"][0]["id"], result["themes"][0]["song"]["id"]), (2028, 1477, 1477))
-        self.assertEqual(result["themes"][0]["song"]["artists"][0]["as"], "AKFG")
+        song = result["themes"][0]["song"]
+        self.assertEqual((song["title"], song["nativeTitle"]), ("Haruka Kanata", "遥か彼方"))
+        self.assertEqual(song["artists"][0]["as"], "AKFG")
+        self.assertEqual(song["artists"][0]["alias"], "Ajikan")
+        self.assertEqual(song["artists"][0]["nativeName"], "アジカン")
+        self.assertIn("name { main native }", self.post.call_args.kwargs["json"]["query"])
         self.assertEqual(result["themes"][0]["episodes"], ["26-53"])
         self.assertEqual(result["resources"][0]["site"], "MyAnimeList")
         self.assertEqual(result["resources"][0]["externalId"], 20)

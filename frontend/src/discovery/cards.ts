@@ -1,16 +1,17 @@
-import { $, mobilePlexDestination } from "../ui";
+import { $ } from "../ui";
 import { createCarouselArtwork, loadArtworkWhenNear } from "./artwork";
 import {
   artistDisplayName,
   createPlexIconLink,
   createServiceIconLink,
+  createShelfPlexLink,
   detailPath,
   interceptInternalLink,
   plexampArtistUrl,
   releaseGroupDisplayTitle,
 } from "./links";
 import type { DetailActions, DetailKind } from "./details";
-import { requestStatusLabel } from "./availability";
+import { requestStatusLabel, setReleaseLabel } from "./availability";
 import type { ArtistIdentity, FollowedRelease, PlexArtist, ReleaseGroup } from "./catalog";
 
 export interface ShelfRelease extends FollowedRelease {
@@ -157,11 +158,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
     open.append(createCarouselArtwork(group), info);
     card.append(open);
     if (group.plexUrl) {
-      const destination = mobilePlexDestination(group.plexUrl, group.plexampUrl || "");
-      const link = createServiceIconLink(destination.url, "/icons/plex.svg", destination.label,
-        "outline followed-release-action", destination.openInNewTab);
-      link.append(destination.label);
-      card.append(link);
+      card.append(createShelfPlexLink(group.plexUrl, group.plexampUrl));
     } else if (group.availability === "missing" || group.availability === "partial") {
       const button = document.createElement("button");
       button.type = "button";
@@ -178,7 +175,7 @@ export function createCards(actions: DetailActions, getLidarrExternalUrl: () => 
         downloading: requestStatusLabel(group), queued: "Queued", requested: "Requested",
         available: group.availableInPlex ? "In Plex" : "Available", upcoming: "Upcoming",
       };
-      status.textContent = labels[group.availability] || "View details";
+      setReleaseLabel(status, labels[group.availability] || "View details");
       card.append(status);
     }
     return card;

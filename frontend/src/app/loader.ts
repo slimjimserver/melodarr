@@ -1,6 +1,7 @@
 import type { CurrentUser } from "../types";
 import { $, showToast } from "../ui";
 import { api, currentUser, handleAuthenticationFailure } from "./session";
+import { deleteRequestButton } from "./request-deletion";
 
 let discoveryLoad: Promise<void> | undefined;
 export let discoverySession: CurrentUser | undefined;
@@ -20,6 +21,7 @@ function loadDiscovery() {
       get currentUser() { return currentUser; },
       get active() { return Boolean(currentUser && discoverySession === currentUser); },
       api,
+      deleteRequestButton,
       handleAuthenticationFailure,
     }))
     .catch(() => {
@@ -46,7 +48,8 @@ function isDetailPath(pathname: string) {
 }
 
 export function pathNeedsDiscovery(pathname = window.location.pathname) {
-  return pathname === "/" || pathname === "/discover" || pathname === "/discover/following" || isDetailPath(pathname);
+  return pathname === "/" || pathname === "/discover" || pathname === "/discover/following"
+    || pathname === "/discover/albums-of-the-week" || pathname === "/discover/popular-albums" || isDetailPath(pathname);
 }
 
 export function startDiscovery() {

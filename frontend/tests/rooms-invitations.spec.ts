@@ -142,7 +142,8 @@ test("header contains all host actions, preserves their authorization, and remov
     await route.fulfill({ json: { room: { ...room, status: "closed", version: 4 } } });
   });
   await heading.getByRole("button", { name: "End Room" }).click();
-  await expect(page.getByText("This Room has ended. Plex music playback continues with its current queue.")).toBeVisible();
+  await expect(page.locator(".room-connection")).toHaveText("Room ended");
+  await expect(page.getByText("Plex continues playing its queue.")).toBeVisible();
 });
 
 test("sync failures retain error styling and only emphasize the secondary Retry action", async ({ page }) => {

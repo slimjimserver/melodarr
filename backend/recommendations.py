@@ -8,6 +8,7 @@ import requests
 
 from .media_urls import artist_cover_art, release_group_cover_art
 from .services import lastfm, lidarr, listenbrainz, musicbrainz, plex
+from .services.album_matching import Album, match_albums
 from .storage import (
     get_service,
     recommendation_users,
@@ -42,26 +43,9 @@ def _musicbrainz_lookup(path, inc=""):
 
 
 def _search_release_group(title, artist):
-    """Find an exact release-group match when Last.fm supplies a stale MBID."""
-    query = f'releasegroup:"{title.replace(chr(34), "").strip()}"'
-    if artist:
-        query += f' AND artist:"{artist.replace(chr(34), "").strip()}"'
-    results = musicbrainz.search(query, "album", priority="background")
-
-    normalized_title = title.casefold().strip()
-    normalized_artist = artist.casefold().strip()
-    groups = results.get("release-groups", [])
-    for group in groups:
-        group_artists = [
-            credit.get("name", "").casefold().strip()
-            for credit in group.get("artist-credit", [])
-        ]
-        if (
-            group.get("title", "").casefold().strip() == normalized_title
-            and (not normalized_artist or normalized_artist in group_artists)
-        ):
-            return group.get("id", "")
-    return groups[0].get("id", "") if groups and groups[0].get("score", 0) >= 95 else ""
+    """Use the shared album resolver when Last.fm supplies no usable MBID."""
+    match = match_albums([Album(title.strip(), artist.strip())])[0]
+    return match.group["id"] if match.group else ""
 
 
 def resolve_lastfm_album_mbid(mbid, title, artist):

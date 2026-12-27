@@ -1,5 +1,6 @@
-import { $, skeletonBlock } from "../ui";
+import { $, isPlainPrimaryClick, skeletonBlock } from "../ui";
 import { releaseShelf } from "./home";
+import { moveAlbums, navigateAlbums, observeAlbumScroll, syncAlbumControls } from "./carousel";
 import { albumRows } from "./layout";
 import { createCarouselArtwork } from "./artwork";
 import { detailPath, interceptInternalLink } from "./links";
@@ -53,15 +54,23 @@ export function createRecommendations(
   { getJson }: DiscoveryClient,
   { showDetail, addDetailPrefetch, openRequestDialog }: DetailActions,
   { followedReleaseCard }: Cards,
-  decorateRow: (row: HTMLElement, key?: string) => void,
 ) {
   let chartPoll: ReturnType<typeof setTimeout> | undefined;
   let recommendationPoll: ReturnType<typeof setTimeout> | undefined;
   let recommendationRequestVersion = 0;
   let recommendationAbort: AbortController | undefined;
   let recommendationChartCountry = "us";
-  let recommendationChartFilter = "recent";
+  let recommendationChartFilter = "all";
+  let chartView: ReturnType<typeof popularAlbumSection> | undefined;
+  let latestChartData: CountryCharts | undefined;
+  let chartHidden = false;
+  let chartDirty = false;
+  let chartReturnPosition: { left: number; top: number } | undefined;
   let nextCardId = 0;
+  const personalKeys = Object.keys(albumRows);
+  const feedKeys = [...personalKeys, "charts"];
+  const host = (key: string) => $<HTMLElement>('#discover-sections > [data-section="' + key + '"]');
+
 
   function createSimilarArtistCard(item: SimilarArtist) {
     const card = document.createElement("article");
@@ -137,49 +146,67 @@ export function createRecommendations(
   }
 
   function albumRow(section: AlbumRow) {
-    const { section: row, heading } = releaseShelf(
+    // Recommendation headings provide enough context; source credits belong to source-specific shelves.
+    return releaseShelf(
       "recommendation-" + section.id, section.title, section.items.map(albumCard),
-    );
-    if (section.description) {
-      const description = document.createElement("p");
-      description.className = "followed-message";
-      description.textContent = section.description;
-      heading.after(description);
-    }
-    decorateRow(row, section.id);
-    return row;
+    ).section;
   }
 
-  function pollCountryCharts(data: CountryCharts) {
+  function chartVisible() {
+    return !document.hidden && ($("#popular").classList.contains("active")
+      || ($("#discover").classList.contains("active") && !chartHidden));
+  }
+
+  function pollCountryCharts(data: CountryCharts, soon = false) {
     clearTimeout(chartPoll);
-    if (!Object.values(data.popularCharts || {}).some((chart) => chart.pending)) return;
+    chartPoll = undefined;
+    if (!chartVisible()) return;
+    const pending = Object.values(data.popularCharts || {}).some(chart => chart.pending)
+      || data.popularChart?.pending;
+    const active = Object.values(data.popularAlbumsByCountry || { us: data.popularAlbums || [] })
+      .some(items => items.some(item => item.availability === "queued" || item.availability === "downloading"));
     const version = recommendationRequestVersion;
     chartPoll = setTimeout(async () => {
+      chartPoll = undefined;
+      if (!chartVisible()) return;
       try {
         const updated = await getJson<CountryCharts>("/api/discover/charts", 30_000, recommendationAbort?.signal);
         if (version !== recommendationRequestVersion) return;
-        const previous = document.querySelector(".popular-albums");
-        if (previous) {
-          // Avoid replacing a focused selector or an active request.
-          if (!previous.contains(document.activeElement)) {
-            previous.replaceWith(popularAlbumSection(updated));
-          } else {
-            pollCountryCharts(data);
-            return;
-          }
+        if (chartView && Array.from(chartView.list.querySelectorAll("button:disabled"))
+          .some(button => button.textContent?.startsWith("Sending to Lidarr"))) {
+          pollCountryCharts(data, true);
+          return;
         }
+        updateChart(updated);
+        chartDirty = false;
         pollCountryCharts(updated);
       } catch (error) {
-        if (version === recommendationRequestVersion && error.name !== "AbortError") pollCountryCharts(data);
+        if (version === recommendationRequestVersion && error.name !== "AbortError") pollCountryCharts(data, true);
       }
-    }, 15_000);
+    }, soon || pending || active ? 15_000 : 300_000);
   }
 
   function popularAlbumSection(data: CountryCharts) {
-    const { section, heading, list } = releaseShelf("recommendation-charts", "Popular albums right now", []);
+    const open = document.createElement("a");
+    open.id = "open-popular";
+    open.href = "/discover/popular-albums";
+    open.textContent = "View all ";
+    const arrow = document.createElement("span");
+    arrow.setAttribute("aria-hidden", "true");
+    arrow.textContent = "→";
+    open.append(arrow);
+    const { section, heading, list } = releaseShelf("recommendation-charts", "Popular albums right now", [], open);
     section.classList.add("popular-albums");
-    const description = document.createElement("p");
-    description.className = "followed-message";
+    list.id = "popular-list";
+    list.setAttribute("aria-roledescription", "carousel");
+    const description = document.createElement("div");
+    description.className = "weekly-source popular-albums-source";
+    const icon = document.createElement("img");
+    icon.src = "/icons/apple-music.svg";
+    icon.width = icon.height = 17;
+    icon.alt = "";
+    const sourceLabel = document.createElement("span");
+    description.append(icon, sourceLabel);
     const countryLabel = document.createElement("label");
     countryLabel.className = "popular-albums-filter";
     countryLabel.append("Country ");
@@ -198,7 +225,7 @@ export function createRecommendations(
     filterLabel.append("Show ");
     const filter = document.createElement("select");
     filter.setAttribute("aria-label", "Popular album selection");
-    [["recent", "New & popular · last 6 months"], ["all", "All chart albums"]].forEach(([value, text]) => {
+    [["all", "All chart albums"], ["recent", "New & popular · last 6 months"]].forEach(([value, text]) => {
       const option = document.createElement("option");
       option.value = value;
       option.textContent = text;
@@ -206,78 +233,160 @@ export function createRecommendations(
     });
     filter.value = recommendationChartFilter;
     filterLabel.append(filter);
-    list.setAttribute("aria-live", "polite");
     const message = document.createElement("p");
     message.className = "message";
     message.setAttribute("role", "status");
-    const more = document.createElement("button");
-    more.className = "outline recommendation-more";
-    more.type = "button";
-    more.setAttribute("aria-label", "Show more from Chart albums");
+    const carouselControls = document.createElement("div");
+    carouselControls.className = "followed-release-controls";
+    const previous = document.createElement("button");
+    const next = document.createElement("button");
+    for (const [button, id, name, direction] of [
+      [previous, "popular-previous", "Previous albums", -1],
+      [next, "popular-next", "Next albums", 1],
+    ] as const) {
+      button.id = id;
+      button.className = "outline";
+      button.type = "button";
+      button.setAttribute("aria-label", name);
+      button.setAttribute("aria-controls", list.id);
+      button.addEventListener("click", () => moveAlbums(list, direction));
+      carouselControls.append(button);
+    }
+    heading.append(carouselControls);
+    open.addEventListener("click", event => {
+      if (!isPlainPrimaryClick(event)) return;
+      event.preventDefault();
+      chartReturnPosition = { left: list.scrollLeft, top: window.scrollY };
+      window.dispatchEvent(new Event("melodarr-open-popular"));
+    });
+    function controls() {
+      if (list.classList.contains("following-grid")) return;
+      syncAlbumControls(list, carouselControls, previous, next);
+    }
+    const stopScroll = observeAlbumScroll(list, controls);
+    const resize = new ResizeObserver(controls);
+    resize.observe(list);
+    navigateAlbums(list);
 
-    const batchSize = 6;
-    let items: ChartAlbum[] = [];
-    let rendered = 0;
-    const renderMore = () => {
-      const batch = items.slice(rendered, rendered + batchSize);
-      list.append(...batch.map(item => albumCard({
-        ...item, artist: item.artist || "", type: item.type || "Album", date: item.date || "",
-        // Chart matches can be requested before their Lidarr status is known.
-        availability: !item.availability || item.availability === "unknown" ? "missing" : item.availability,
-      })));
-      rendered += batch.length;
-      const remaining = items.length - rendered;
-      more.hidden = remaining === 0;
-      if (remaining) more.textContent = `Show ${Math.min(batchSize, remaining)} more`;
-    };
-    more.addEventListener("click", renderMore);
-
-    const render = () => {
+    let rendered: string[] = [];
+    const render = (resetPosition = false) => {
       const chart: ChartState = data.popularCharts?.[country.value] || (country.value === "us" ? data.popularChart : null) || {};
       const countryName = country.value === "jp" ? "Japan" : "US";
-      const updated = chart.updated ? new Date(chart.updated) : null;
-      description.textContent = `From Apple Music’s ${countryName} Top 100, matched to albums you can request.`
-        + (updated && !Number.isNaN(updated.getTime()) ? ` Chart updated ${updated.toLocaleDateString()}.` : "")
-        + (chart.stale ? " Showing the last chart we could load; a retry is scheduled."
-          : chart.status === "partial" ? " Some albums are still being matched." : "");
       const albums = data.popularAlbumsByCountry?.[country.value]
         || (country.value === "us" ? data.popularAlbums : []) || [];
-      items = albums.filter(item => filter.value === "all" || item.recentRelease);
-      rendered = 0;
-      list.replaceChildren();
+      const items = albums.filter(item => filter.value === "all" || item.recentRelease);
+      sourceLabel.textContent = "Apple Music · " + items.length + (items.length === 1 ? " album" : " albums")
+        + (chart.stale ? " · Last saved chart" : chart.status === "partial" ? " · Some albums are still being matched" : "");
+      items.forEach((item, index) => {
+        const signature = JSON.stringify(item);
+        if (rendered[index] === signature) return;
+        const card = albumCard({
+          ...item, artist: item.artist || "", type: item.type || "Album", date: item.date || "",
+          availability: !item.availability || item.availability === "unknown" ? "missing" : item.availability,
+        });
+        if (list.children[index]) list.children[index].replaceWith(card);
+        else list.append(card);
+        rendered[index] = signature;
+      });
+      while (list.children.length > items.length) list.lastElementChild!.remove();
+      rendered.length = items.length;
       list.hidden = !items.length;
       message.hidden = !!items.length;
-      renderMore();
-      list.scrollTo({ left: 0, behavior: "instant" });
       if (!items.length) {
         message.textContent = country.value === "jp" && !data.popularCharts?.jp
-          ? "Japan’s chart is being prepared. It will appear when recommendations refresh."
+          ? "Japan's chart is being prepared. It will appear when recommendations refresh."
           : chart.status === "refreshing"
-            ? `${countryName}’s chart is being prepared. It will appear here when ready.`
-          : chart.status === "unavailable"
-          ? "The album chart couldn’t be loaded. Your personal recommendations are still available."
-          : filter.value === "recent"
-            ? "No new chart albums to request right now. Try All chart albums."
-            : "No additional chart albums to request right now.";
+            ? countryName + "'s chart is being prepared. It will appear here when ready."
+            : chart.status === "unavailable"
+              ? "The album chart couldn’t be loaded. Your personal recommendations are still available."
+              : filter.value === "recent" ? "No recent chart albums. Try All chart albums." : "No matched chart albums right now.";
       }
+      if (resetPosition) list.scrollTo({ left: 0, behavior: "instant" });
+      controls();
     };
     filter.addEventListener("change", () => {
       recommendationChartFilter = filter.value;
-      render();
+      render(true);
     });
     country.addEventListener("change", () => {
       recommendationChartCountry = country.value;
-      render();
+      render(true);
     });
-    const controls = document.createElement("div");
-    controls.className = "popular-albums-controls";
-    controls.append(countryLabel, filterLabel);
-    heading.after(description, controls);
-    section.append(more, message);
-    decorateRow(section, "charts");
+    const selectors = document.createElement("div");
+    selectors.className = "popular-albums-controls";
+    selectors.append(countryLabel, filterLabel);
+    heading.insertBefore(description, open);
+    heading.after(selectors);
+    section.append(message);
+    function update(nextData: CountryCharts) { data = nextData; render(); }
     render();
-    return section;
+    function invalidate(id?: string) {
+      Array.from(list.children).forEach((card, index) => {
+        if (!id || (card as HTMLElement).dataset.itemId === id) rendered[index] = "";
+      });
+    }
+    return { section, list, open, controls, update, invalidate, reset: () => { stopScroll(); resize.disconnect(); } };
   }
+
+  function updateChart(data: CountryCharts) {
+    latestChartData = data;
+    if (!chartView) chartView = popularAlbumSection(data);
+    else chartView.update(data);
+    $("#popular-loading").hidden = true;
+    mountChart();
+  }
+
+  function mountChart() {
+    if (!chartView) return;
+    const { section, list, open, controls } = chartView;
+    const grid = $("#popular");
+    const discover = $("#discover");
+    if (!grid.classList.contains("active") && !discover.classList.contains("active")) return;
+    const asGrid = grid.classList.contains("active");
+    const wasGrid = grid.contains(section);
+    list.classList.toggle("following-grid", asGrid);
+    list.classList.toggle("recommendation-carousel", !asGrid);
+    if (asGrid) {
+      list.removeAttribute("aria-roledescription");
+      list.removeAttribute("tabindex");
+      section.hidden = false;
+      if (!wasGrid) grid.append(section);
+    } else {
+      list.setAttribute("aria-roledescription", "carousel");
+      list.tabIndex = 0;
+      section.hidden = false;
+      const results = host("charts");
+      if (!results.contains(section)) results.append(section);
+      const position = chartReturnPosition;
+      if (wasGrid) {
+        chartReturnPosition = undefined;
+        if (position) requestAnimationFrame(() => {
+          if (!discover.classList.contains("active")) return;
+          list.scrollTo({ left: position.left, behavior: "instant" });
+          open.focus({ preventScroll: true });
+          window.scrollTo({ top: position.top, behavior: "instant" });
+          controls();
+        });
+      }
+    }
+    controls();
+  }
+
+  function onView(hidden: boolean) {
+    chartHidden = hidden;
+    mountChart();
+    if (!chartVisible()) {
+      clearTimeout(chartPoll);
+      chartPoll = undefined;
+    } else if (!chartPoll && latestChartData) pollCountryCharts(latestChartData, chartDirty);
+  }
+
+  function invalidateChart(id?: string) {
+    chartView?.invalidate(id);
+    chartDirty = true;
+    if (latestChartData) pollCountryCharts(latestChartData, true);
+  }
+  document.addEventListener("visibilitychange", () => onView(chartHidden));
 
   async function loadRecommendations() {
     const version = ++recommendationRequestVersion;
@@ -286,12 +395,21 @@ export function createRecommendations(
     recommendationAbort = controller;
     clearTimeout(recommendationPoll);
     clearTimeout(chartPoll);
-    const results = $("#recommendation-results");
-    results.setAttribute("aria-busy", "true");
+    chartPoll = undefined;
+    const hosts = feedKeys.map(host);
+    const chartHost = host("charts");
     const placeholder = document.createElement("div");
     placeholder.className = "recommendation-carousel followed-release-list recommendation-loading";
     placeholder.append(skeletonBlock("skeleton-art", 8));
-    results.replaceChildren(placeholder);
+    // A single loading shelf follows the first enabled feed section in the
+    // user's chosen order; independent hosts never change that order.
+    for (const key of personalKeys) host(key).replaceChildren();
+    if (!chartView) chartHost.replaceChildren();
+    const loadingHost = Array.from($("#discover-sections").children)
+      .find(el => el instanceof HTMLElement && feedKeys.includes(el.dataset.section || "")
+        && !el.hidden && !(chartView && el === chartHost));
+    loadingHost?.append(placeholder);
+    hosts.forEach(el => el.setAttribute("aria-busy", "true"));
 
     async function readFeed() {
       try {
@@ -302,26 +420,28 @@ export function createRecommendations(
           recommendationPoll = setTimeout(readFeed, 15_000);
         }
         // A cold personal cache must not hold up the independently refreshed charts.
-        const chart = results.querySelector(".popular-albums");
-        if (data.pending && chart) {
-          if (!data.sections?.length || results.querySelector(".discover-shelf:not(.popular-albums)")) return;
+        const hadChart = Boolean(chartView);
+        if (data.popularChart) { updateChart(data); pollCountryCharts(data); }
+        if (data.pending && hadChart) {
+          if (!data.sections?.length || personalKeys.some(key => host(key).querySelector(".discover-shelf"))) return;
         }
         if (data.catalogStatus === "partial" || data.catalogStatus === "unavailable") {
           recommendationPoll = setTimeout(readFeed, 300_000);
         }
-        const rows = document.createDocumentFragment();
-        for (const section of data.sections || []) {
-          if (Object.hasOwn(albumRows, section.id) && section.items.length) rows.append(albumRow(section));
+        for (const key of personalKeys) {
+          const row = data.sections?.find(section => section.id === key);
+          host(key).replaceChildren(...(row?.items.length ? [albumRow(row)] : []));
         }
-        if (data.popularChart) rows.append(popularAlbumSection(data));
-        results.replaceChildren(rows);
-        pollCountryCharts(data);
+        // The chart is mounted separately and can remain open in its grid
+        // while the personal recommendations are being refreshed.
+        if (chartView && !$("#popular").contains(chartView.section)
+          && !chartHost.contains(chartView.section)) chartHost.append(chartView.section);
       } catch {
         if (version !== recommendationRequestVersion) return;
         placeholder.remove();
         recommendationPoll = setTimeout(readFeed, 30_000);
       } finally {
-        if (version === recommendationRequestVersion) results.removeAttribute("aria-busy");
+        if (version === recommendationRequestVersion) hosts.forEach(el => el.removeAttribute("aria-busy"));
       }
     }
 
@@ -331,14 +451,20 @@ export function createRecommendations(
   function resetRecommendations() {
     recommendationRequestVersion += 1;
     recommendationChartCountry = "us";
-    recommendationChartFilter = "recent";
+    recommendationChartFilter = "all";
+    chartView?.reset();
+    chartView?.section.remove();
+    chartView = latestChartData = chartReturnPosition = undefined;
+    $("#popular-loading").hidden = false;
     clearTimeout(chartPoll);
+    chartPoll = undefined;
+    chartDirty = false;
     recommendationAbort?.abort();
     clearTimeout(recommendationPoll);
-    $("#recommendation-results").replaceChildren();
+    feedKeys.forEach(key => { host(key).replaceChildren(); host(key).removeAttribute("aria-busy"); });
   }
 
-  return { loadRecommendations, resetRecommendations, createSimilarArtistCard };
+  return { loadRecommendations, resetRecommendations, createSimilarArtistCard, onView, invalidateChart };
 }
 
 export type Recommendations = ReturnType<typeof createRecommendations>;

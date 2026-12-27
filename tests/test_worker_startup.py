@@ -50,6 +50,7 @@ class WorkerEntrypointTests(unittest.TestCase):
             "plex-listening-history": (plex_history_worker.run, (worker.PLEX_HISTORY_STARTUP_DELAY,)),
             "notification-deliveries": (worker.notification_worker.run, ()),
             "followed-artist-releases": (worker.followed_releases.run, ()),
+            "weekly-albums": (worker.chart_worker.run_weekly_albums, ()),
             "album-chart-us": (worker.chart_worker.run, ("us",)),
             "album-chart-jp": (worker.chart_worker.run, ("jp",)),
         }

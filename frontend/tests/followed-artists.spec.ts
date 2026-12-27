@@ -8,7 +8,8 @@ const releases = [
 ].map(([name, availability, type], i) => ({
   id: `group-${i}`, name, artist: artist.name, artistId: artist.id,
   date: `2026-12-${String(11 - i).padStart(2, "0")}`, type: type || (i === 1 ? "EP" : "Album"), availability,
-  requestStatus: availability, downloadStatus: availability === "downloading" ? { progress: 36 } : null,
+  requestStatus: availability === "missing" ? null : availability,
+  availableInLidarr: i === 0, downloadStatus: availability === "downloading" ? { progress: 36 } : null,
   plexUrl: i === 1 ? "https://app.plex.tv/desktop/#!/details?key=123" : "",
   plexampUrl: i === 1 ? "plexamp://play/?key=123" : "",
 }));
@@ -83,13 +84,14 @@ for (const mobile of [false, true]) {
       const previous = shelf.getByRole("button", { name: "Previous releases" });
       const next = shelf.getByRole("button", { name: "Next releases" });
       await expect(carousel.locator("article")).toHaveCount(releases.length);
-      await expect(page.locator("#recommendation-results")).toContainText("Related album");
+      await expect(page.locator("[data-section=requests]")).toContainText("Related album");
       await expect(previous).toBeDisabled();
       await expect(next).toBeEnabled();
       const geometry = await carousel.locator("article").evaluateAll(cards =>
         cards.map(card => card.getBoundingClientRect().top));
       expect(new Set(geometry).size).toBe(1);
-      await expect(shelf).toContainText("Albums, EPs, and singles");
+      await expect(shelf.locator("#followed-release-message")).toBeEmpty();
+      await expect(shelf.locator("#followed-release-message")).toBeHidden();
       await next.click();
       await expect.poll(() => carousel.evaluate(row => row.scrollLeft)).toBeGreaterThan(5);
       await previous.click();
@@ -101,11 +103,11 @@ for (const mobile of [false, true]) {
       await expect(card("Current download")).toContainText("Downloading 36%");
       await expect(card("Requested release")).toContainText("Requested");
       await expect(card("Queued release")).toContainText("Queued");
-      await expect(page.locator("#recommendation-results")).toContainText("Missing album");
+      await expect(page.locator("[data-section=requests]")).toContainText("Missing album");
       await card("Missing album").getByRole("button", { name: "Request", exact: true }).click();
       await expect(card("Missing album").getByRole("button", { name: "Queued", exact: true })).toBeDisabled();
-      await expect(page.locator("#recommendation-results")).toContainText("Related album");
-      await expect(page.locator("#recommendation-results")).not.toContainText("Missing album");
+      await expect(page.locator("[data-section=requests]")).toContainText("Related album");
+      await expect(page.locator("[data-section=requests]")).not.toContainText("Missing album");
       await card("Partial album").getByRole("button", { name: "Request missing tracks" }).click();
       await carousel.press("End");
       const single = card("New song");
@@ -123,7 +125,7 @@ for (const mobile of [false, true]) {
       await shelf.getByRole("button", { name: "Unfollow Fixture Artist" }).click();
       await expect(shelf.locator("article")).toHaveCount(0);
       await expect(next).toBeHidden();
-      await expect(page.locator("#recommendation-results [data-recommendation-row]")).toHaveCount(0);
+      await expect(page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) .discover-shelf")).toHaveCount(0);
       expect(mutations).toEqual(["PUT", "DELETE"]);
       await shelf.getByRole("button", { name: "Find an artist" }).click();
       await expect(page.locator("#search-input")).toBeFocused();
@@ -494,7 +496,7 @@ test("signing out while the feed loads cannot reveal the previous user's release
   await page.getByRole("button", { name: "Sign out", exact: true }).click();
   oldAccount = false;
   await signIn(page, "bea");
-  await expect(page.locator("#followed-releases")).toContainText("Follow an artist");
+  await expect(page.locator("#followed-releases")).toContainText("Follow artists to see new releases.");
   release();
   await expect(page.locator("#followed-release-list article")).toHaveCount(0);
 });

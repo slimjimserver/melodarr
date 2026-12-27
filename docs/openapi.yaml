@@ -16,7 +16,15 @@ paths:
       description: |
         Returns every unique AnimeThemes series linked to the supplied music.
         Release-group evidence takes priority over recording evidence for the
-        same series. API-key requests need no cookie or CSRF token.
+        same series. Each result preserves its original name and includes a
+        nullable englishName and posterUrl. Both use the same exact Romaji
+        match, or the individual anime for a fallback. Melodarr first checks
+        the resolved-metadata cache (keyed by series ID for a series), then
+        fresh, complete cached GraphQL series/member pages or individual anime
+        details. Either hit avoids an upstream request. Missing or unusable
+        data triggers a compact title-and-cover query. Temporary errors do not
+        drop the match or cache the failure as a confirmed miss.
+        API-key requests need no cookie or CSRF token.
       security:
         - ApiKeyAuth: []
         - SessionAuth: []
@@ -43,6 +51,17 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/ResolveResponse'
+              examples:
+                localizedSeries:
+                  summary: English title and poster from a matching member anime (illustrative ID and URL)
+                  value:
+                    series:
+                      - animeThemesSeriesId: 123
+                        name: Kusuriya no Hitorigoto
+                        englishName: The Apothecary Diaries
+                        posterUrl: https://example.com/poster.jpg
+                        slug: kusuriya_no_hitorigoto
+                        matchedBy: releaseGroup
         '400':
           description: Invalid request body or MusicBrainz identifier.
           content:
@@ -56,7 +75,7 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '502':
-          description: An upstream AnimeThemes request failed.
+          description: An upstream AnimeThemes request required for legacy-data hydration failed.
           content:
             application/json:
               schema:
@@ -522,6 +541,8 @@ components:
       required:
         - animeThemesSeriesId
         - name
+        - englishName
+        - posterUrl
         - slug
         - matchedBy
       properties:
@@ -530,6 +551,20 @@ components:
           minimum: 1
         name:
           type: string
+        englishName:
+          type: [string, 'null']
+          description: >
+            English title from a member anime whose Romaji title matches the
+            series name exactly, ignoring case and normalizing whitespace.
+            Null if no match or English title is available, or the lookup fails.
+        posterUrl:
+          type: [string, 'null']
+          format: uri
+          description: >
+            Original AnimeThemes cover URL from the exact matching member anime,
+            shared by all seasons. Prefers Large Cover, then Small Cover;
+            null if no suitable unambiguous cover is available or lookup fails.
+            Independent of English title availability.
         slug:
           type: string
         matchedBy:
@@ -540,6 +575,8 @@ components:
         - animeThemesSeriesId
         - animeThemesAnimeId
         - name
+        - englishName
+        - posterUrl
         - slug
         - matchedBy
         - fallback
@@ -553,6 +590,13 @@ components:
           minimum: 1
         name:
           type: string
+        englishName:
+          type: [string, 'null']
+          description: This anime's own English title, or null if unavailable.
+        posterUrl:
+          type: [string, 'null']
+          format: uri
+          description: This anime's own original cover URL, or null if unavailable.
         slug:
           type: string
         matchedBy:

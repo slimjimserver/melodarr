@@ -48,6 +48,7 @@ def run_workers():
     start("plex-listening-history", plex_history_worker.run, PLEX_HISTORY_STARTUP_DELAY)
     start("notification-deliveries", notification_worker.run)
     start("followed-artist-releases", followed_releases.run)
+    start("weekly-albums", chart_worker.run_weekly_albums)
     for country in chart_worker.charts.CHART_COUNTRIES:
         start(f"album-chart-{country}", chart_worker.run, country)
     recommendation_worker.run(RECOMMENDATION_STARTUP_DEADLINE)

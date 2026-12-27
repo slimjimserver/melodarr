@@ -1,18 +1,17 @@
 import { $, showToast } from "../ui";
 import type { DiscoverySession } from "./client";
 
+export const albumRows = {
+  requests: "Similar to artists you follow",
+  discovery: "Try something new",
+};
+const recommendationRows = ["weekly", "requests", "discovery", "charts"];
 const sections: Record<string, string> = {
   followed: "New from artists you follow",
   upcoming: "Upcoming releases",
   pending: "Your pending requests",
   recent: "Recently added to Plex",
-  recommendations: "Recommended for you",
-};
-export const albumRows = {
-  requests: "Similar to artists you follow",
-  discovery: "Try something new",
-};
-const rows: Record<string, string> = {
+  weekly: "Albums of the week",
   ...albumRows,
   charts: "Popular albums right now",
 };
@@ -29,15 +28,17 @@ export function createLayout(session: DiscoverySession, reload: () => void) {
   let saving: AbortController | undefined;
 
   function apply(value: Layout, ready = true) {
-    layout = value;
+    // Older open browser sessions can still receive grouped layouts during
+    // an upgrade. Expand that group in place just as the server does.
+    const expand = (keys: string[]) => [...new Set(keys.flatMap(key =>
+      key === "recommendations" ? recommendationRows : [key]).filter(key => Object.hasOwn(sections, key)))];
+    const order = expand(value.order);
+    layout = { order: [...order, ...Object.keys(sections).filter(key => !order.includes(key))], hidden: expand(value.hidden) };
     for (const [index, key] of layout.order.entries()) {
       const block = $<HTMLElement>('[data-section="' + key + '"]');
       block.hidden = layout.hidden.includes(key);
       if (container.children[index] !== block) container.insertBefore(block, container.children[index] || null);
     }
-    document.querySelectorAll<HTMLElement>("[data-recommendation-row]").forEach(row => {
-      row.hidden = layout.hidden.includes(row.dataset.recommendationRow!);
-    });
     customize.disabled = !ready;
     container.hidden = !ready;
   }
@@ -54,11 +55,9 @@ export function createLayout(session: DiscoverySession, reload: () => void) {
         body: JSON.stringify(value), signal: controller.signal,
       });
       if (controller.signal.aborted) return;
-      const refocus = document.activeElement?.classList.contains("hide-recommendation");
       apply(value);
-      if (refocus) customize.focus({ preventScroll: true });
       if (dialog.open) dialog.close();
-      else showToast("Section hidden. Restore it in Customize.");
+      else showToast("Discover layout saved.");
       reload();
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -70,23 +69,6 @@ export function createLayout(session: DiscoverySession, reload: () => void) {
         saveButton.disabled = false;
       }
     }
-  }
-
-  function decorateRow(row: HTMLElement, key?: string) {
-    if (!key || !Object.hasOwn(rows, key)) return;
-    row.dataset.recommendationRow = key;
-    row.hidden = layout.hidden.includes(key);
-    const button = document.createElement("button");
-    button.className = "hide-recommendation";
-    button.type = "button";
-    button.textContent = "Hide";
-    button.setAttribute("aria-label", "Hide " + rows[key]);
-    button.addEventListener("click", () => {
-      if (!saving) void save({ ...layout, hidden: [...layout.hidden, key] });
-    });
-    const heading = row.querySelector(".followed-heading");
-    if (heading) heading.append(button);
-    else row.prepend(button);
   }
 
   function toggle(key: string, text: string) {
@@ -128,7 +110,6 @@ export function createLayout(session: DiscoverySession, reload: () => void) {
       }
       return row;
     }));
-    $("#layout-rows").replaceChildren(...Object.entries(rows).map(([key, text]) => toggle(key, text)));
   }
 
   customize.addEventListener("click", () => {
@@ -149,5 +130,5 @@ export function createLayout(session: DiscoverySession, reload: () => void) {
     if (dialog.open) dialog.close();
     apply(defaults(), false);
   }
-  return { apply, decorateRow, reset, ready: () => !customize.disabled, hidden: (key: string) => layout.hidden.includes(key) };
+  return { apply, reset, ready: () => !customize.disabled, hidden: (key: string) => layout.hidden.includes(key) };
 }

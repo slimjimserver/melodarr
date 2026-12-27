@@ -7,9 +7,24 @@ from . import storage
 from .media_urls import release_group_cover_art
 from .services import lidarr, plex
 
-SECTIONS = ("followed", "upcoming", "pending", "recent", "recommendations")
-RECOMMENDATION_ROWS = ("requests", "discovery", "charts")
+BASE_SECTIONS = ("followed", "upcoming", "pending", "recent")
+RECOMMENDATION_ROWS = ("weekly", "requests", "discovery", "charts")
+SECTIONS = BASE_SECTIONS + RECOMMENDATION_ROWS
+LEGACY_SECTIONS = BASE_SECTIONS + ("recommendations",)
 LIMIT = 12
+
+
+def _expand_layout(layout):
+    """Replace the old group in place, respecting both group and row visibility."""
+    def expand(values):
+        return list(dict.fromkeys(
+            section for key in values if isinstance(key, str)
+            for section in (RECOMMENDATION_ROWS if key == "recommendations" else (key,))
+            if section in SECTIONS
+        ))
+    order = expand(layout.get("order", []))
+    return {"order": order + [key for key in SECTIONS if key not in order],
+            "hidden": expand(layout.get("hidden", []))}
 
 
 def layout_for(user_id):
@@ -19,23 +34,25 @@ def layout_for(user_id):
         ).fetchone()
     if not row:
         return {"order": list(SECTIONS), "hidden": []}
-    layout = json.loads(row[0])
-    # Drop retired rows so existing layouts can still be edited and saved.
-    layout["hidden"] = [key for key in layout["hidden"] if key in SECTIONS + RECOMMENDATION_ROWS]
-    return layout
+    return _expand_layout(json.loads(row[0]))
 
 
 def save_layout(user_id, layout):
-    """Accept only known section names, each at most once."""
+    """Accept one entry for every independent section; normalize older clients."""
     if not isinstance(layout, dict) or set(layout) != {"order", "hidden"}:
         return False
     order, hidden = layout["order"], layout["hidden"]
-    for values, allowed in ((order, SECTIONS), (hidden, SECTIONS + RECOMMENDATION_ROWS)):
-        if not isinstance(values, list) or len(values) > len(allowed):
+    if not isinstance(order, list) or not isinstance(hidden, list):
+        return False
+    if any(not isinstance(key, str) for key in order + hidden):
+        return False
+    if len(order) != len(set(order)) or len(hidden) != len(set(hidden)):
+        return False
+    if set(order) == set(LEGACY_SECTIONS):
+        if not set(hidden) <= set(LEGACY_SECTIONS + RECOMMENDATION_ROWS):
             return False
-        if any(value not in allowed for value in values) or len(set(values)) != len(values):
-            return False
-    if len(order) != len(SECTIONS):
+        layout = _expand_layout(layout)
+    elif set(order) != set(SECTIONS) or not set(hidden) <= set(SECTIONS):
         return False
     with storage.db() as connection:
         connection.execute("""

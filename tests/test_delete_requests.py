@@ -65,6 +65,26 @@ class DeleteRequestTests(DatabaseTestCase):
         self.assertEqual(self.user.delete(f"/api/requests/{self.own}", headers=self.headers).status_code, 404)
         self.wake.assert_called_once()
 
+    def test_album_availability_returns_only_the_viewers_latest_request_id(self):
+        url = "/api/music/release-group/single/availability"
+        self.assertEqual(self.app.test_client().get(url).status_code, 401)
+        storage.record_request(self.listener, "artist", "single", "Not an album")
+        storage.record_request(self.listener, "release-group", "different", "Another album")
+        initial = self.user.get(url)
+        self.assertEqual(initial.headers["Cache-Control"], "no-store")
+        self.assertEqual(initial.get_json()["ownRequestId"], self.own)
+        self.assertEqual(self.client.get(url).get_json()["ownRequestId"], self.other)
+        storage.record_request(self.listener, "release-group", "SINGLE", "Slow Burn")
+        latest = storage.get_request_history(self.listener)[0]["id"]
+        self.assertEqual(self.user.get(url).get_json()["ownRequestId"], latest)
+        self.user.delete(f"/api/requests/{latest}", headers=self.headers)
+        self.assertEqual(self.user.get(url).get_json()["ownRequestId"], self.own)
+        self.user.delete(f"/api/requests/{self.own}", headers=self.headers)
+        self.assertIsNone(self.user.get(url).get_json()["ownRequestId"])
+        self.assertEqual(self.client.get(url).get_json()["ownRequestId"], self.other)
+        self.assertEqual(storage.count_request_history(self.listener), 2)
+        self.assertIsNotNone(storage.pending_lidarr_search("single"))
+
     def test_regular_user_cannot_target_another_account_or_use_admin_batch(self):
         path = f"/api/requests/{self.other}?username=test-user"
         self.assertEqual(self.user.delete(path, headers=self.headers, json={"role": "admin"}).status_code, 404)

@@ -79,17 +79,18 @@ jobs:
     name: Docker image
     runs-on: ubuntu-latest
     needs: [frontend, tests]
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
 
+      - name: Test build registry fallback
+        run: bash .github/actions/build-image/test-build-image.sh
+
       - name: Build application image
-        # Avoid Docker Hub throttling on shared GitHub-hosted runner IPs.
-        run: |
-          docker build \
-            --build-arg BASE_IMAGE_REGISTRY=public.ecr.aws/docker/library \
-            --tag melodarr-ci .
+        uses: ./.github/actions/build-image
+        with:
+          image: melodarr-ci
 
       - name: Run regression suite in image
         run: docker run --rm melodarr-ci python -m unittest discover -s tests -t . -v

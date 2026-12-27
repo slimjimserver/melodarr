@@ -8,15 +8,13 @@ from .storage import db
 
 DAY = 86400
 WINDOW_DAYS = 30
-MIN_LISTENING_DAYS = 5
-TOP_ARTISTS = 10
 
 
 def _candidates(user_id, server_id, now, artists_by_key):
     with db() as connection:
         plays = connection.execute("""
             SELECT artist_rating_key, CAST(played_at / ? AS INTEGER) AS day,
-                   COUNT(*) AS play_count, MAX(played_at) AS latest
+                   MAX(played_at) AS latest
             FROM plex_listens
             WHERE user_id = ? AND server_id = ? AND played_at BETWEEN ? AND ?
             GROUP BY artist_rating_key, day
@@ -35,19 +33,15 @@ def _candidates(user_id, server_id, now, artists_by_key):
             continue
         # Different Plex library keys can represent the same artist. Count a
         # UTC day only once across all keys, keeping the latest artist name.
-        entry = artists.setdefault(mbid, {"name": name, "days": set(), "plays": 0})
+        entry = artists.setdefault(mbid, {"name": name, "days": set()})
         entry["days"].add(play["day"])
-        entry["plays"] += play["play_count"]
 
-    ranked = sorted(
-        (mbid for mbid, artist in artists.items() if len(artist["days"]) >= MIN_LISTENING_DAYS),
-        key=lambda mbid: (-len(artists[mbid]["days"]), -artists[mbid]["plays"], mbid),
-    )
-    return [(mbid, artists[mbid]["name"]) for mbid in ranked[:TOP_ARTISTS]]
+    # Apply the current account threshold inside the follow transaction.
+    return [(mbid, artists[mbid]["name"], len(artists[mbid]["days"])) for mbid in sorted(artists)]
 
 
 def sync_auto_follows(config, server_id, user_ids, now):
-    """Reconsider the current top ten after each completed Plex history sync."""
+    """Follow every qualifying artist after each completed Plex history sync."""
     if not user_ids:
         return 0
     artists_by_key = plex.cached_library_index(config).get("artistsByRatingKey", {})

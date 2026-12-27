@@ -59,6 +59,28 @@ class DiscoverHomeTests(DatabaseTestCase):
         self.assertEqual(self.client.get(HOME).get_json()["layout"], layout)
         self.assertEqual(self.client.put(LAYOUT, json=saved, headers=self.headers).status_code, 400)
 
+    def test_legacy_group_expands_in_place_and_preserves_hidden_rows(self):
+        legacy_order = ["recent", "recommendations", "followed", "upcoming", "pending"]
+        with storage.db() as conn:
+            conn.execute("INSERT INTO discover_layouts VALUES (?, ?)", (self.user, json.dumps({
+                "order": legacy_order, "hidden": ["discovery", "upcoming", "familiar"],
+            })))
+        expanded = ["recent", "weekly", "requests", "discovery", "charts", "followed", "upcoming", "pending"]
+        self.assertEqual(self.client.get(HOME).get_json()["layout"], {
+            "order": expanded, "hidden": ["discovery", "upcoming"],
+        })
+        legacy_hidden = {"order": legacy_order, "hidden": ["recommendations", "weekly", "pending"]}
+        self.assertEqual(self.client.put(LAYOUT, json=legacy_hidden, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.get(HOME).get_json()["layout"], {
+            "order": expanded, "hidden": ["weekly", "requests", "discovery", "charts", "pending"],
+        })
+        custom = {"order": ["charts", "recent", "requests", "pending", "weekly", "upcoming", "discovery", "followed"],
+                  "hidden": ["weekly"]}
+        self.assertEqual(self.client.put(LAYOUT, json=custom, headers=self.headers).status_code, 200)
+        self.assertEqual(self.client.get(HOME).get_json()["layout"], custom)
+        self.assertEqual(self.client.put(LAYOUT, json={**custom, "hidden": ["recommendations"]},
+                                        headers=self.headers).status_code, 400)
+
     def test_pending_is_filtered_before_limit_and_excludes_other_people(self):
         def insert(conn, owner, number, timestamp):
             conn.execute("""
@@ -67,6 +89,8 @@ class DiscoverHomeTests(DatabaseTestCase):
             """, (owner, str(UUID(int=number)), f"Album {number}", timestamp))
         with storage.db() as conn:
             insert(conn, self.other, 90, 500)
+            conn.execute("INSERT INTO request_history(user_id,kind,mbid,name,created_at) "
+                         "VALUES (?,'artist',?,'Requested Artist',600)", (self.user, str(UUID(int=91))))
             insert(conn, self.user, 1, 10)
             insert(conn, self.user, 2, 12)
             insert(conn, self.user, 2, 13)
@@ -76,7 +100,8 @@ class DiscoverHomeTests(DatabaseTestCase):
         with (
             patch.object(plex, "cached_library_index", return_value={"releaseGroupsByMbid": {str(UUID(int=3)): [{}]}}),
             patch.object(lidarr, "cached_library_availability", return_value={
-                str(UUID(int=i)): {"fullyAvailable": True} for i in range(4, 21)
+                **{str(UUID(int=i)): {"fullyAvailable": True} for i in range(4, 21)},
+                str(UUID(int=92)): {"monitored": True, "artistMbid": str(UUID(int=91))},
             }),
             patch.object(lidarr, "cached_download_availability", return_value={
                 str(UUID(int=1)): {"progress": 72, "status": "downloading", "path": "/private"},

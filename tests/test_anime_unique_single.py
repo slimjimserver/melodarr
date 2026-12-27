@@ -77,6 +77,15 @@ class UniqueSingleTests(unittest.TestCase):
                 self.assertEqual(resolver.confirm_unique_single(fixtures.theme(), candidate), candidate)
                 self.assertIsNone(registry.get_mapping(12787))
 
+    def test_incomplete_release_list_and_special_singles_do_not_create_a_permanent_choice(self):
+        for extra in ({"secondaryTypes": ["Live"]}, {"releaseStatus": "Bootleg"}, {}):
+            candidate = automatic()
+            candidate["releaseGroups"][1].update(extra)
+            candidate["incompleteReleases"] = not extra
+            with self.subTest(extra=extra):
+                self.assertEqual(resolver.confirm_unique_single(fixtures.theme(), candidate), candidate)
+                self.assertIsNone(registry.get_mapping(12787))
+
     def test_existing_rejection_and_manual_album_choice_win(self):
         for status in ('rejected', 'confirmed', 'proposed'):
             registry.upsert_mapping(12787, title='Professionalism', artists=['ALI'],

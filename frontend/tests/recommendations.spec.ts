@@ -11,7 +11,9 @@ async function fixture(page: Page) {
   await page.route("**/api/discover", (route) => route.fulfill({ json: {
     feedVersion: 8, refreshedAt: 1788652800,
     sections: sections.map(([id, title]) => ({
-      id, title, description: "Popular albums missing from your library.",
+      id, title, description: id === "requests"
+        ? "Albums from the three closest matches for each artist you follow."
+        : "Popular albums missing from your library.",
       items: Array.from({ length: 6 }, (_, i) => ({
         id: `${id}-${i}`, kind: "release-group", name: `${id} album ${i + 1}`,
         artist: `Artist ${i + 1}`, type: "Album", lane: id, date: "2024-09-04",
@@ -31,19 +33,19 @@ async function signIn(page: Page, username = "ada") {
   await page.locator("#login-form").getByLabel("Password").fill("fixture-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.locator("body")).toHaveClass(/authenticated/);
-  await expect(page.locator("#recommendation-results .followed-release-card")).toHaveCount(12);
+  await expect(page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) .followed-release-card")).toHaveCount(12);
 }
 
 test.beforeEach(async ({ request }) => { await request.post("/__reset"); });
 
-test("Discover shows just the follow rows and chart without taste or refresh controls", async ({ page }) => {
+test("Discover shows the follow rows and chart when the weekly selection is empty", async ({ page }) => {
   const requests: string[] = [];
   page.on("request", request => requests.push(new URL(request.url()).pathname));
   await fixture(page);
   await page.goto("/");
   await signIn(page);
-  const results = page.locator(".recommendations");
-  await expect(results.getByRole("heading", { level: 2 })).toHaveText([...sections.map(([, title]) => title), "Popular albums right now"]);
+  const results = page.locator("#discover-sections");
+  await expect(results.locator("[data-recommendation-row]").getByRole("heading", { level: 2 })).toHaveText([...sections.map(([, title]) => title), "Popular albums right now"]);
   await expect(results).not.toContainText(/Recommended for you|Refresh picks|Last refreshed|Shape Your Recommendations|Because you requested|Your recommendation activity/);
   await expect(results.locator("#recommendations-message, #recommendation-preferences, #load-recommendations")).toHaveCount(0);
   await expect(results).not.toContainText(/More like this|Not interested|You follow Favorite artist/i);
@@ -59,16 +61,39 @@ test("Discover shows just the follow rows and chart without taste or refresh con
     await expect(card.getByRole("button")).toHaveText("Request");
     await expect(card.getByRole("link")).toHaveAttribute("href", `/albums/${id}-0`);
   }
-  await expect(results.getByRole("button", { name: "Hide Similar to artists you follow" })).toBeVisible();
+  await expect(results.locator("[data-section=requests] .followed-message")).toHaveCount(0);
+  await expect(results.locator("[data-section=discovery] .followed-message")).toHaveCount(0);
+  await expect(results.getByRole("button", { name: /^Hide/ })).toHaveCount(0);
   await page.getByRole("button", { name: "Customize", exact: true }).click();
   await expect(page.getByRole("checkbox", { name: "Similar to artists you follow", exact: true })).toBeChecked();
-  await expect(page.locator("#layout-rows input")).toHaveCount(3);
+  for (const name of ["Albums of the week", "Try something new", "Popular albums right now"]) {
+    await expect(page.getByRole("checkbox", { name, exact: true })).toBeChecked();
+  }
+  await expect(page.locator("#layout-sections input")).toHaveCount(8);
+  await expect(page.locator("#discover-layout")).not.toContainText("Recommended for you");
+  await expect(page.locator("#discover-layout")).not.toContainText("Recommendation rows");
   await expect(page.locator("#discover-layout")).not.toContainText("More from artists you love");
   await page.keyboard.press("Escape");
   expect(requests.filter(url => url === "/api/discover")).toHaveLength(1);
   expect(requests.filter(url => /discover\/(activity|preferences|refresh|metrics|request-influence)|release-popularity|\/similar$/.test(url))).toEqual([]);
-  await results.scrollIntoViewIfNeeded();
+  await page.locator("[data-section=requests]").scrollIntoViewIfNeeded();
   await page.screenshot({ path: resolve(__dirname, "../../data/test-artifacts/playwright/homepage-desktop.jpg"), type: "jpeg", quality: 65 });
+});
+
+test("personal recommendation shelves have no explanatory subtitles on mobile", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await fixture(page);
+  await page.goto("/");
+  await signIn(page);
+  const row = page.locator("[data-section=requests]");
+  await expect(row.getByRole("heading", { name: "Similar to artists you follow" })).toBeVisible();
+  await expect(row.locator(".followed-message")).toHaveCount(0);
+  await expect(row.getByRole("link").first()).toBeVisible();
+  const discovery = page.locator("[data-section=discovery]");
+  await expect(discovery.getByRole("heading", { name: "Try something new" })).toBeVisible();
+  await expect(discovery.locator(".followed-message")).toHaveCount(0);
+  await expect(discovery.getByRole("link").first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
 test("a stale Discover response cannot bring back the retired album row", async ({ page, request }) => {
@@ -81,8 +106,8 @@ test("a stale Discover response cannot bring back the retired album row", async 
     })),
   } }));
   await page.goto("/");
-  await expect(page.locator("#recommendation-results h2")).toHaveText(["Similar to artists you follow"]);
-  await expect(page.locator("#recommendation-results article")).toHaveCount(1);
+  await expect(page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) h2")).toHaveText(["Similar to artists you follow"]);
+  await expect(page.locator(":is([data-section=requests], [data-section=discovery], [data-section=charts]) article")).toHaveCount(1);
 });
 
 test("album search reveals cached candidates without another request", async ({ page }) => {
@@ -277,30 +302,22 @@ for (const width of [1440, 390]) {
     await page.goto("/");
     const chart = page.locator(".popular-albums");
     const cards = chart.locator("article");
-    await expect(cards).toHaveCount(6);
+    await expect(cards).toHaveCount(8);
     await chart.scrollIntoViewIfNeeded();
     await page.evaluate(() => document.fonts.ready);
     const buttonPositions = () => cards.locator("button").evaluateAll(buttons =>
       buttons.map(button => Math.round(button.getBoundingClientRect().bottom)));
     const positions = await buttonPositions();
-    expect(positions).toHaveLength(6);
-    expect(positions).toEqual(Array(6).fill(positions[0]));
+    expect(positions).toHaveLength(8);
+    expect(positions).toEqual(Array(8).fill(positions[0]));
     await expect(cards.first().getByRole("button", { name: "Request", exact: true })).toBeVisible();
     await expect(cards.first().locator("h3")).toHaveText(albums[0].name);
     await expect(cards.first().locator("time")).toHaveText("Sep 4, 2026");
     await expect(cards.first().getByRole("link")).toHaveAttribute("href", "/albums/chart-0");
-    const shelfStyles = await page.locator("#recommendation-results section").evaluateAll(rows => rows.map(row => {
-      const heading = row.querySelector("h2")!;
-      const cover = row.querySelector(".recommendation-art")!.getBoundingClientRect();
-      const button = row.querySelector("article button")!;
-      return [getComputedStyle(heading).fontSize, cover.left, cover.width, getComputedStyle(button).fontSize,
-        button.getBoundingClientRect().height];
-    }));
-    expect(shelfStyles[1]).toEqual(shelfStyles[0]);
-    await chart.screenshot({ path: resolve(__dirname, `../../data/test-artifacts/playwright/chart-${width}.png`) });
-    await chart.getByRole("button", { name: "Show more from Chart albums" }).click();
-    await expect(cards).toHaveCount(8);
-    expect(new Set(await buttonPositions()).size).toBe(1);
+    await chart.screenshot({ path: resolve(__dirname, "../../data/test-artifacts/playwright/chart-" + width + ".png") });
+    await chart.getByRole("link", { name: "View all" }).click();
+    await expect(page).toHaveURL("/discover/popular-albums");
+    await expect(page.locator("#popular article")).toHaveCount(8);
     const sent = page.waitForRequest("**/api/request/release-group");
     await cards.nth(6).getByRole("button", { name: "Request missing tracks" }).click();
     expect((await sent).postDataJSON()).toEqual({ mbid: "chart-6" });
@@ -325,7 +342,11 @@ test("popular albums keep chart ranks, filter recent releases, and request match
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Popular albums right now" })).toBeVisible();
   await expect(page.getByText("A new hit", { exact: true })).toBeVisible();
+  await expect(page.getByText("An older hit", { exact: true })).toBeVisible();
+  await expect(page.locator(".popular-albums-source")).toHaveText("Apple Music · 2 albums");
+  await page.getByLabel("Popular album selection").selectOption("recent");
   await expect(page.getByText("An older hit", { exact: true })).toHaveCount(0);
+  await expect(page.locator(".popular-albums-source")).toHaveText("Apple Music · 1 album");
   const match = page.locator('[data-item-id="new-chart"]');
   await expect(match.getByText("Artist · #8", { exact: true })).toBeVisible();
   await expect(match.getByRole("link")).toHaveAccessibleDescription("#8 on Apple Music’s US Top 100 albums");
@@ -433,6 +454,8 @@ test("Japan selector switches chart ranks, preserves filters, and requests the J
   const match = page.locator('[data-item-id="jp-new"]');
   await expect(match.getByText("宇多田ヒカル · #12", { exact: true })).toBeVisible();
   await expect(match.getByRole("link")).toHaveAccessibleDescription("#12 on Apple Music’s Japan Top 100 albums");
+  await expect(page.getByText("Japanese classic", { exact: true })).toBeVisible();
+  await page.getByLabel("Popular album selection").selectOption("recent");
   await expect(page.getByText("Japanese classic", { exact: true })).toHaveCount(0);
   await page.getByLabel("Popular album selection").selectOption("all");
   await expect(page.getByText("Japanese classic", { exact: true })).toBeVisible();
@@ -464,7 +487,7 @@ test("an unavailable Japan chart does not display the US albums", async ({ page 
   await page.locator("#login-form").getByLabel("Password").fill("fixture-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
   await page.getByLabel("Chart country").selectOption("jp");
-  await expect(page.getByText("The album chart couldn’t be loaded.", { exact: false })).toBeVisible();
+  await expect(page.getByText(/The album chart couldn.t be loaded/)).toBeVisible();
   await expect(page.getByText("US hit", { exact: true })).toHaveCount(0);
   await page.getByLabel("Chart country").selectOption("us");
   await expect(page.getByText("US hit", { exact: true })).toBeVisible();
@@ -516,7 +539,7 @@ test("charts stay usable as the first follow-based picks arrive automatically", 
   } }));
   await page.goto("/");
   await expect(page.getByText("Chart before personal", { exact: true })).toBeVisible();
-  await expect(page.locator(".recommendations").getByRole("heading", { level: 2 })).toHaveText(["Popular albums right now"]);
+  await expect(page.locator("[data-recommendation-row]").getByRole("heading", { level: 2 })).toHaveText(["Popular albums right now"]);
   await page.getByLabel("Chart country").selectOption("jp");
   await page.clock.fastForward(15_001);
   await expect(page.getByText("First preview", { exact: true })).toBeVisible();
@@ -679,5 +702,170 @@ for (const width of [1440, 320]) {
     expect(dimensions.scroll).toBeLessThanOrEqual(dimensions.width);
     await first.scrollIntoViewIfNeeded();
     await page.screenshot({ path: resolve(__dirname, `../../data/test-artifacts/playwright/requests-fixed-${width}.jpg`), type: "jpeg", quality: 65 });
+  });
+}
+
+test("popular full chart shares its shelf and grid, retains rank and availability, and restores navigation", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await fixture(page);
+  const albums = Array.from({ length: 100 }, (_, index) => ({
+    id: index === 99 ? "fixture-album" : "popular-" + index,
+    name: "Chart album " + (index + 1), artist: "Artist", type: "Album", kind: "release-group",
+    date: "2026-09-04", chartRank: index + 1, recentRelease: index % 2 === 0,
+    availability: ["available", "available", "requested", "missing", "partial", "downloading"][index] || "missing",
+    ...(index === 0 ? { availableInPlex: true, plexUrl: "https://app.plex.tv/album" } : {}),
+    ...(index === 5 ? { requestStatus: "downloading", downloadStatus: { progress: 76 } } : {}),
+  }));
+  const data = { sections: [], popularChart: { status: "ok" }, popularAlbums: albums,
+    popularCharts: { us: { status: "ok" }, jp: { status: "ok" } },
+    popularAlbumsByCountry: { us: albums, jp: [{ ...albums[0], id: "jp-chart", name: "Japan chart album" }] } };
+  let reads = 0;
+  await page.route("**/api/discover", route => { reads++; return route.fulfill({ json: data }); });
+  await page.route("**/api/discover/charts", route => route.fulfill({ json: data }));
+  await page.setViewportSize({ width: 1280, height: 760 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto("/");
+  const shelf = page.locator(".popular-albums");
+  const list = page.locator("#popular-list");
+  const cards = list.locator("article");
+  await expect(cards.locator("h3")).toHaveText(albums.map(item => item.name));
+  await expect(cards.first().getByRole("link", { name: /Open in Plex/ })).toBeVisible();
+  await expect(cards.nth(1)).toContainText("Available");
+  await expect(cards.nth(2)).toContainText("Requested");
+  await expect(cards.nth(3).getByRole("button", { name: "Request", exact: true })).toBeEnabled();
+  await expect(cards.nth(4)).toContainText("Request missing tracks");
+  await expect(cards.nth(5)).toContainText("Downloading 76%");
+  await expect(page.locator("#popular-previous")).toBeDisabled();
+  await page.locator("#popular-next").click();
+  await expect.poll(() => list.evaluate(el => el.scrollLeft)).toBeGreaterThan(100);
+  await list.press("End");
+  await expect(cards.last()).toBeInViewport();
+  const left = await list.evaluate(el => el.scrollLeft);
+  await shelf.getByRole("link", { name: "View all" }).click();
+  await expect(page).toHaveURL("/discover/popular-albums");
+  const grid = page.locator("#popular");
+  await expect(grid.locator("article h3")).toHaveText(albums.map(item => item.name));
+  expect(reads).toBe(1);
+  await cards.last().locator(".recommendation-open").click();
+  await expect(page).toHaveURL("/albums/fixture-album");
+  await page.getByRole("button", { name: /Back to Popular albums right now/ }).click();
+  await expect(page).toHaveURL("/discover/popular-albums");
+  await expect(cards.last()).toBeInViewport();
+  await grid.getByRole("link", { name: "Back to Discover" }).click();
+  await expect(page).toHaveURL("/");
+  await expect.poll(() => list.evaluate(el => el.scrollLeft)).toBeCloseTo(left, 0);
+  await page.getByLabel("Chart country").selectOption("jp");
+  await expect(cards.locator("h3")).toHaveText(["Japan chart album"]);
+  await shelf.getByRole("link", { name: "View all" }).click();
+  await expect(page.getByLabel("Chart country")).toHaveValue("jp");
+  await expect(grid.locator("article h3")).toHaveText(["Japan chart album"]);
+  await page.getByLabel("Chart country").selectOption("us");
+  await page.setViewportSize({ width: 360, height: 740 });
+  const [a, b, c] = await cards.evaluateAll(nodes => nodes.slice(0, 3).map(el => el.getBoundingClientRect().top));
+  expect(a).toBe(b);
+  expect(c).toBeGreaterThan(b);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  await page.reload();
+  await expect(grid.locator("article")).toHaveCount(100);
+  await page.locator("#logout").click();
+  await expect(grid.locator("article")).toHaveCount(0);
+});
+
+test("all eight Discover rows can be independently sorted, hidden, and restored through Customize", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await fixture(page);
+  let layout = { order: ["followed", "upcoming", "pending", "recent", "weekly", "requests", "discovery", "charts"], hidden: [] as string[] };
+  await page.route("**/api/me/discover", route => route.fulfill({ json: { layout, pending: [], recent: [] } }));
+  await page.route("**/api/me/discover/layout", route => {
+    expect(route.request().method()).toBe("PUT");
+    expect(route.request().headers()["x-csrf-token"]).toBe("csrf-ada");
+    layout = route.request().postDataJSON();
+    return route.fulfill({ json: layout });
+  });
+  await page.route("**/api/discover/albums-of-the-week", route => route.fulfill({ json: {
+    items: [{ id: "weekly-album", name: "Weekly album", artist: "Artist", type: "Album", availability: "missing" }],
+  } }));
+  await page.goto("/");
+  const rows = ["weekly", "requests", "discovery", "charts"];
+  const names = ["Albums of the week", "Similar to artists you follow", "Try something new", "Popular albums right now"];
+  for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeVisible();
+  await expect(page.locator("[data-recommendation-row]").getByRole("button", { name: /^Hide/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Customize", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Customize Discover" });
+  const editor = dialog.locator("#layout-sections");
+  await expect(editor.getByRole("checkbox")).toHaveCount(8);
+  await expect(dialog.getByRole("checkbox", { name: "Recommended for you" })).toHaveCount(0);
+  for (const name of names) {
+    await expect(dialog.getByRole("button", { name: "Move " + name + " up" })).toBeVisible();
+    await expect(dialog.getByRole("button", { name: "Move " + name + " down" })).toBeVisible();
+  }
+  // Move the chart to the very top and weekly above pending. The original
+  // personal-row grouping no longer limits any of these moves.
+  for (let i = 0; i < 7; i++) await dialog.getByRole("button", { name: "Move Popular albums right now up" }).click();
+  for (let i = 0; i < 2; i++) await dialog.getByRole("button", { name: "Move Albums of the week up" }).click();
+  const expectedOrder = ["charts", "followed", "upcoming", "weekly", "pending", "recent", "requests", "discovery"];
+  for (const name of names) await dialog.getByRole("checkbox", { name, exact: true }).uncheck();
+  await dialog.getByRole("button", { name: "Save layout" }).click();
+  for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeHidden();
+  expect(layout.order).toEqual(expectedOrder);
+  expect(await page.locator("#discover-sections > [data-section]").evaluateAll(elements => elements.map(el => (el as HTMLElement).dataset.section))).toEqual(expectedOrder);
+  await page.reload();
+  for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeHidden();
+  expect(await page.locator("#discover-sections > [data-section]").evaluateAll(elements => elements.map(el => (el as HTMLElement).dataset.section))).toEqual(expectedOrder);
+  await page.getByRole("button", { name: "Customize", exact: true }).click();
+  for (const name of names) {
+    const checkbox = dialog.getByRole("checkbox", { name, exact: true });
+    await expect(checkbox).not.toBeChecked();
+    await checkbox.check();
+  }
+  await dialog.getByRole("button", { name: "Save layout" }).click();
+  for (const key of rows) await expect(page.locator('[data-recommendation-row="' + key + '"]')).toBeVisible();
+});
+
+for (const width of [320, 390, 1280]) {
+  test("weekly and popular View all align at " + width + "px", async ({ page, request }) => {
+    await request.post("/api/auth/login", { data: { username: "ada" } });
+    await fixture(page);
+    const albums = Array.from({ length: 88 }, (_, i) => ({
+      id: "album-" + i, name: "Album " + (i + 1), artist: "Artist", kind: "release-group",
+      type: "Album", availability: "missing", recentRelease: true,
+    }));
+    await page.route("**/api/discover/albums-of-the-week", route => route.fulfill({ json: { items: albums } }));
+    await page.route("**/api/discover", route => route.fulfill({ json: {
+      sections: [], popularChart: { status: "ok", updated: "2026-12-24" }, popularAlbums: albums,
+    } }));
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/");
+    const weekly = page.locator("#weekly-shelf");
+    const popular = page.locator(".popular-albums");
+    const source = popular.locator(".popular-albums-source");
+    await expect(source).toHaveText("Apple Music · 88 albums");
+    await expect(source.locator("img")).toHaveAttribute("src", "/icons/apple-music.svg");
+    await expect(source.locator("img")).toHaveAttribute("alt", "");
+    await expect.poll(() => source.locator("img").evaluate(img => (img as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+    expect((await source.locator("img").boundingBox())!.width).toBe(17);
+    for (const shelf of [weekly, popular]) {
+      const title = shelf.getByRole("heading", { level: 2 });
+      const all = shelf.getByRole("link", { name: "View all" });
+      await expect(title).toBeVisible();
+      await expect(all).toBeVisible();
+      const [t, a, next] = await Promise.all([title.boundingBox(), all.boundingBox(),
+        shelf.getByRole("button", { name: "Next albums" }).boundingBox()]);
+      expect(a!.x).toBeGreaterThanOrEqual(t!.x + t!.width - 1);
+      expect(a!.y).toBeLessThan(t!.y + t!.height);
+      expect(a!.y + a!.height).toBeGreaterThan(t!.y);
+      if (width <= 540) {
+        expect(next!.y).toBeGreaterThanOrEqual(a!.y + a!.height - 1);
+        expect(Math.abs((next!.x + next!.width) - (a!.x + a!.width))).toBeLessThanOrEqual(1);
+      }
+    }
+    const weeklyLink = (await weekly.getByRole("link", { name: "View all" }).boundingBox())!;
+    const popularLink = (await popular.getByRole("link", { name: "View all" }).boundingBox())!;
+    expect(weeklyLink.x + weeklyLink.width).toBeCloseTo(popularLink.x + popularLink.width, 0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    await popular.getByRole("link", { name: "View all" }).click();
+    await expect(page.locator("#popular .popular-albums-source")).toHaveText("Apple Music · 88 albums");
+    await expect(page.locator("#popular .popular-albums-source")).toBeVisible();
+    await expect(page.locator("#open-popular")).toBeHidden();
   });
 }

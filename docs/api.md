@@ -30,17 +30,28 @@ Plex albums without an addition timestamp stay out of the recent list.
 The browser uses the separate followed-artist endpoints for release dates.
 
 `PUT /api/me/discover/layout` saves a JSON object for the current account.
-Supply the session's `X-CSRF-Token`. Include each section exactly once in
-`order`. The `hidden` list can also contain recommendation rows named
-`requests`, `discovery` and `charts`. Hiding a row leaves the
-account's followed artists unchanged.
+Supply the session's `X-CSRF-Token`. Include each of the eight independent
+sections exactly once in `order`. The `hidden` list can contain any of these
+same section keys. Existing layouts with the former recommendations group are
+expanded in place, preserving hidden rows; legacy writes are normalized too.
+Hiding a row leaves the account's followed artists unchanged.
 
 ```json
 {
-  "order": ["followed", "upcoming", "pending", "recent", "recommendations"],
+  "order": ["followed", "upcoming", "pending", "recent", "weekly", "requests", "discovery", "charts"],
   "hidden": ["recent", "charts"]
 }
 ```
+
+`GET /api/discover/albums-of-the-week` returns the session-only selection for
+the Discover carousel and `/discover/albums-of-the-week` grid. The worker
+matches up to 100 albums from Deezer’s public US website against MusicBrainz.
+`items` preserves source order and distinct editions, with `id` set to the
+release-group MBID and `sourceId` to the Deezer album ID. Only unmatched albums
+are omitted. Each card gets the same cached availability and request status
+as followed releases. `updated` is the last successful refresh in Unix seconds.
+`stale` marks a saved selection past its 24-hour refresh interval. With no
+saved selection, `items` is empty and `pending` indicates a refresh in progress.
 
 ## Artist follows and new releases (browser session)
 
@@ -479,14 +490,18 @@ curl -X POST "http://localhost:5056/api/v1/animethemes/resolve" \
 
 ### Successful response
 
+Example (the series ID and poster URL are illustrative):
+
 ```json
 {
   "series": [
     {
-      "animeThemesSeriesId": 157,
+      "animeThemesSeriesId": 123,
       "matchedBy": "releaseGroup",
-      "name": "Sword Art Online",
-      "slug": "sword_art_online"
+      "name": "Kusuriya no Hitorigoto",
+      "englishName": "The Apothecary Diaries",
+      "posterUrl": "https://example.com/poster.jpg",
+      "slug": "kusuriya_no_hitorigoto"
     }
   ]
 }
@@ -494,6 +509,34 @@ curl -X POST "http://localhost:5056/api/v1/animethemes/resolve" \
 
 Each higher-level AnimeThemes series appears at most once. A release-group
 match takes priority when the same series also matches a recording.
+
+`name` remains the original AnimeThemes name. The additional `englishName`
+comes from a member anime whose Romaji title equals the series name after
+trimming and collapsing whitespace and ignoring case. It is `null` if no
+member matches or the matching anime has no English title. Melodarr does not
+guess from a sequel or translate the title.
+
+The nullable `posterUrl` comes from the same exact Romaji-matching anime.
+It uses the original AnimeThemes cover image URL, preferring the Large Cover
+facet (as on Discover) and falling back to Small Cover. Other image facets
+(such as banners or backgrounds) and another season's artwork are not used.
+A matching anime may have a poster even when its English title is unavailable.
+The series-wide result is shared by all seasons; ambiguous or unavailable
+artwork returns `null`.
+
+Melodarr checks its local cache before contacting AnimeThemes for metadata.
+It first looks for a cached result (including confirmed nulls); series
+results are keyed by AnimeThemes series ID. On a miss, it uses fresh, complete
+GraphQL series/member pages or the individual anime's cached detail for a
+fallback. Neither cache hit requires an extra API request. Missing, expired,
+incomplete or invalid data triggers a compact query for titles and covers
+together. A temporary failure does not drop the match or cache the failure
+as a confirmed miss; available English titles are preserved on artwork failure.
+
+Existing clients can continue to use `name`. For a Plex collection, use
+`item.get("englishName") or item["name"]` as the title and `item["name"]` as
+the sort title. Use `item.get("posterUrl")` to set collection artwork only
+when a URL is present; leave existing artwork untouched when it is null.
 
 Unknown MBIDs are valid and return an empty collection:
 
@@ -504,7 +547,9 @@ Unknown MBIDs are valid and return an empty collection:
 ```
 
 If AnimeThemes has not assigned an anime to a higher-level series, Melodarr
-returns the anime itself as an explicit fallback:
+returns the anime itself as an explicit fallback. Its `englishName` and
+`posterUrl` are that anime's own English title and cover respectively, or
+`null` when unavailable:
 
 ```json
 {
@@ -514,6 +559,8 @@ returns the anime itself as an explicit fallback:
       "animeThemesAnimeId": 1234,
       "matchedBy": "recording",
       "name": "Example Anime",
+      "englishName": null,
+      "posterUrl": null,
       "slug": "example_anime",
       "fallback": "anime"
     }

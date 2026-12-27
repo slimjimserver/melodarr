@@ -1,6 +1,7 @@
 """Privacy, outcome and timing checks for the administrator health dashboard."""
 
 import json
+import time
 from collections import deque
 from unittest.mock import Mock, patch
 
@@ -41,6 +42,63 @@ class MaintenanceHealthTests(DatabaseTestCase):
         with db() as connection:
             connection.execute("UPDATE users SET role='user'")
         self.assertEqual(self.client.get(PATH).status_code, 403)
+
+    def test_anime_artist_queue_tracks_shared_themes_refreshes_and_retries(self):
+        self.register()
+        now = time.time()
+        snapshot = json.dumps({"name": "AiNA THE END", "anime": [
+            {"slug": "moonrise", "performances": [
+                {"themeId": 1, "songId": 11}, {"themeId": 2, "songId": 22},
+                {"themeId": 3, "songId": 33}, {"themeId": 4, "songId": 44},
+            ]},
+        ]})
+        with db() as connection:
+            connection.executemany("""
+                INSERT INTO anime_artist_refresh_jobs (artist_id, artist_mbid, slug, snapshot, due_at)
+                VALUES (?, ?, ?, ?, ?)""", [
+                (1, "aina", "aina_the_end", snapshot, now + 500),
+                (2, "guest", "guest", json.dumps({"name": "Guest", "anime": [
+                    {"slug": "moonrise", "performances": [{"themeId": 2, "songId": 22}]}]}), now + 500),
+                (3, "new", "new_artist", None, 0),
+                (4, "done", "done", None, now + 500),
+            ])
+            connection.execute("""
+                INSERT INTO anime_artist_links (anime_slug, theme_id, artist_mbid, animethemes_artist_id,
+                    artist_slug, artist_name, credited_as, verified)
+                VALUES ('show', 5, 'new', 3, 'new_artist', 'New Artist', '', 1)""")
+            connection.executemany("""
+                INSERT INTO anime_performance_jobs
+                (anime_slug, theme_id, song_id, due_at, lease_until, failures)
+                VALUES ('moonrise', ?, ?, ?, ?, ?)""", [
+                (1, 11, 0, now + 100, 0), (2, 22, 0, now - 1, 0),
+                (3, 33, now + 200, 0, 1), (4, 44, now + 500, 0, 0),
+            ])
+
+        def matching():
+            return next(job for job in self.dashboard()["health"]["workers"] if job["id"] == "anime-artists")
+
+        job = matching()
+        self.assertTrue(job["running"])
+        self.assertEqual(job["queued"], 2)  # One shared theme and one first artist refresh.
+        self.assertEqual(job["retrying"], 1)
+        self.assertEqual(job["retryAt"], now + 200)
+        self.assertEqual([(a["name"], a["state"], a["pendingThemes"]) for a in job["artists"]], [
+            ("AiNA THE END", "matching", 2), ("New Artist", "queued", 0), ("Guest", "queued", 1),
+        ])
+        with db() as connection:
+            connection.execute("UPDATE anime_performance_jobs SET due_at=?, lease_until=0 WHERE failures=0",
+                               (now + 500,))
+            connection.execute("UPDATE anime_artist_refresh_jobs SET lease_until=? WHERE artist_id=3", (now + 100,))
+        artists = matching()["artists"]
+        self.assertEqual([(a["name"], a["state"]) for a in artists],
+                         [("New Artist", "refreshing"), ("AiNA THE END", "retrying")])
+        with db() as connection:
+            connection.execute("UPDATE anime_performance_jobs SET failures=0")
+            connection.execute("UPDATE anime_artist_refresh_jobs SET due_at=?, lease_until=0", (now + 500,))
+        idle = matching()
+        self.assertFalse(idle["running"])
+        self.assertEqual(idle["artists"], [])
+        self.assertEqual(idle["queued"], 0)
 
     def test_scan_failure_keeps_success_and_offers_safe_retry_information(self):
         self.register()

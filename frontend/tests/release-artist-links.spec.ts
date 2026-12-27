@@ -45,8 +45,11 @@ test("each release credit opens its own discography after MusicBrainz enriches t
   const links = subtitle.getByRole("link");
   await expect(links).toHaveText([credits[0].name]);
   await expect(links).toHaveAttribute("href", `/artists/${credits[0].id}`);
+  await expect(page.locator("#detail-message")).toContainText("Loading MusicBrainz releases");
   finish();
   await expect(links).toHaveText(credits.map(credit => credit.name));
+  await expect(page.locator("#detail-message")).toBeEmpty();
+  await expect(page.locator("#detail-message")).toBeHidden();
   await expect(subtitle).toHaveText(`${display} · Single · 2026-08-19`);
   for (const artist of credits) {
     const link = subtitle.getByRole("link", { name: artist.name, exact: true });

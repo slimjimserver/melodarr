@@ -170,6 +170,7 @@ class AnimeThemesServiceTests(unittest.TestCase):
             "series": [{"id": 118, "name": "Naruto", "slug": "naruto"}],
             "themes": [{
                 "id": 1477,
+                "animeYear": 2002,
                 "type": "OP",
                 "sequence": 2,
                 "label": "Opening 2",
