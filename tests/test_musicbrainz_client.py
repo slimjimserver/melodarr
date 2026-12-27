@@ -27,6 +27,9 @@ class MusicBrainzClientTests(unittest.TestCase):
             musicbrainz._background_failure_streak
         )
         self.original_background_resume_at = musicbrainz._background_resume_at
+        self.original_background_failure_generation = (
+            musicbrainz._background_failure_generation
+        )
         musicbrainz._next_request_at = 0.0
         musicbrainz._critical_waiters = 0
         musicbrainz._interactive_waiters = 0
@@ -36,6 +39,7 @@ class MusicBrainzClientTests(unittest.TestCase):
         musicbrainz._critical_operation_deadlines = {}
         musicbrainz._background_failure_streak = 0
         musicbrainz._background_resume_at = 0.0
+        musicbrainz._background_failure_generation = 0
         if hasattr(musicbrainz._session_state, "session"):
             del musicbrainz._session_state.session
 
@@ -51,6 +55,9 @@ class MusicBrainzClientTests(unittest.TestCase):
             self.original_background_failure_streak
         )
         musicbrainz._background_resume_at = self.original_background_resume_at
+        musicbrainz._background_failure_generation = (
+            self.original_background_failure_generation
+        )
         if hasattr(musicbrainz._session_state, "session"):
             del musicbrainz._session_state.session
 
@@ -223,9 +230,10 @@ class MusicBrainzClientTests(unittest.TestCase):
             musicbrainz._record_background_failure(
                 requests.exceptions.SSLError("upstream TLS closed")
             )
-        musicbrainz._wait_for_background_circuit()
+        generation = musicbrainz._wait_for_request_slot("background", 0)
 
         sleep.assert_called_once_with(30.0)
+        self.assertEqual(generation, 1)
         self.assertEqual(musicbrainz._background_failure_streak, 1)
 
     @patch("backend.services.musicbrainz.time.monotonic")
@@ -279,7 +287,9 @@ class MusicBrainzClientTests(unittest.TestCase):
 
         self.assertEqual(resume_times, [105.0, 110.0, 120.0])
 
-        musicbrainz._record_background_success()
+        musicbrainz._record_background_success(
+            musicbrainz._background_failure_generation
+        )
         self.assertEqual(musicbrainz._background_failure_streak, 0)
         self.assertEqual(musicbrainz._background_resume_at, 0.0)
 
@@ -291,34 +301,239 @@ class MusicBrainzClientTests(unittest.TestCase):
                 musicbrainz._background_http_get("https://musicbrainz.test")
                 self.assertEqual(musicbrainz._background_failure_streak, 0)
 
-    @patch("backend.api_cache.time.sleep")
-    @patch("backend.services.musicbrainz._wait_for_request_slot")
-    @patch("backend.services.musicbrainz._wait_for_background_circuit")
+    @patch("backend.services.musicbrainz.time.monotonic", return_value=100.0)
+    @patch("backend.services.musicbrainz._http_get", return_value=Response(503))
+    def test_sustained_throttling_saturates_without_losing_failure_generation(
+        self, _http_get, _monotonic
+    ):
+        resume_times = []
+        with self.assertLogs("backend.services.musicbrainz", level="WARNING"):
+            for _ in range(2048):
+                musicbrainz._background_http_get("https://musicbrainz.test")
+                resume_times.append(musicbrainz._background_resume_at)
+
+        self.assertEqual(resume_times[:6], [105, 110, 120, 140, 160, 160])
+        self.assertTrue(all(t == 160 for t in resume_times[4:]))
+        self.assertEqual(
+            musicbrainz._background_failure_streak,
+            musicbrainz._BACKGROUND_MAX_FAILURE_STREAK,
+        )
+        self.assertEqual(musicbrainz._background_failure_generation, 2048)
+
+        # The capped streak is not the generation; a success admitted before
+        # the most recent refusal must not close the circuit.
+        musicbrainz._record_background_success(2047)
+        self.assertEqual(musicbrainz._background_resume_at, 160)
+        musicbrainz._record_background_success(2048)
+        self.assertEqual(musicbrainz._background_resume_at, 0)
+        self.assertEqual(musicbrainz._background_failure_streak, 0)
+
+    @patch("backend.services.musicbrainz._http_get", return_value=Response(503))
+    def test_queued_background_slot_rechecks_circuit_opened_while_waiting(
+        self, _http_get
+    ):
+        now = [100.0]
+        sleeps = []
+        musicbrainz._next_request_at = 101.0
+
+        def sleep(delay):
+            sleeps.append(delay)
+            if len(sleeps) == 1:
+                # Another in-flight request gets throttled while this caller
+                # is waiting for its normal request interval to elapse.
+                musicbrainz._background_http_get("https://musicbrainz.test")
+            now[0] += delay
+
+        with (
+            patch.object(musicbrainz.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(musicbrainz.time, "sleep", side_effect=sleep),
+            self.assertLogs("backend.services.musicbrainz", level="WARNING"),
+        ):
+            generation = musicbrainz._wait_for_request_slot("background", 1)
+
+        self.assertEqual(sleeps, [1.0, 4.0])
+        self.assertEqual(now[0], 105.0)
+        self.assertEqual(musicbrainz._next_request_at, 106.0)
+        self.assertEqual(generation, 1)
+
+    @patch("backend.services.musicbrainz._http_get", return_value=Response(503))
+    @patch("backend.services.musicbrainz.cached_json_get")
+    def test_success_from_older_background_request_preserves_newer_cooldown(
+        self, cached_get, _http_get
+    ):
+        # Interleave independent cache owners at their actual admission and
+        # response callbacks without relying on thread timing.
+        now = [100.0]
+
+        def callbacks(url):
+            musicbrainz._cached_get(
+                url, priority="background", request_interval_seconds=0
+            )
+            return cached_get.call_args.kwargs
+
+        with (
+            patch.object(musicbrainz.time, "monotonic", side_effect=lambda: now[0]),
+            self.assertLogs("backend.services.musicbrainz", level="WARNING"),
+        ):
+            older, newer = callbacks("https://musicbrainz.test/a"), callbacks(
+                "https://musicbrainz.test/b"
+            )
+            older["before_request"]()
+            newer["before_request"]()
+            newer["request_get"]("https://musicbrainz.test/b")
+            older["after_response"](Response(200))
+            self.assertEqual(musicbrainz._background_resume_at, 105.0)
+            self.assertEqual(musicbrainz._background_failure_streak, 1)
+
+            # The next admitted request can establish that recovery happened.
+            now[0] = 105.0
+            newer["before_request"]()
+            newer["after_response"](Response(200))
+            self.assertEqual(musicbrainz._background_resume_at, 0.0)
+            self.assertEqual(musicbrainz._background_failure_streak, 0)
+
+    @patch("backend.services.musicbrainz.configuration")
     @patch("backend.services.musicbrainz._http_get")
     def test_only_background_searches_pause_after_throttling(
-        self, http_get, wait_for_circuit, _wait_for_slot, _sleep
+        self, http_get, configuration
     ):
         api_cache.init_cache_db()
-        for priority, pauses, circuit_waits in (
-            ("interactive", 0, 0),
-            ("background", 1, 2),
-        ):
+        configuration.return_value = {
+            "baseUrl": "https://musicbrainz.test/ws/2",
+            "userAgent": "Melodarr Test/1.0",
+            "requestIntervalMs": 0,
+        }
+        for priority in ("interactive", "critical", "prefetch", "background"):
             with self.subTest(priority=priority):
-                wait_for_circuit.reset_mock()
-                http_get.side_effect = [Response(503), Response(200, {"artists": []})]
-                with patch.object(
-                    musicbrainz,
-                    "_pause_background_requests",
-                    wraps=musicbrainz._pause_background_requests,
-                ) as pause:
+                now = [100.0]
+                send_times = []
+                musicbrainz._next_request_at = 0.0
+                responses = iter([Response(503), Response(200, {"artists": []})])
+
+                def request(*args, **kwargs):
+                    send_times.append(now[0])
+                    return next(responses)
+
+                def sleep(delay):
+                    now[0] += delay
+
+                http_get.side_effect = request
+                with (
+                    patch.object(musicbrainz.time, "monotonic", side_effect=lambda: now[0]),
+                    patch.object(musicbrainz.time, "sleep", side_effect=sleep),
+                    patch.object(
+                        musicbrainz,
+                        "_pause_background_requests",
+                        wraps=musicbrainz._pause_background_requests,
+                    ) as pause,
+                ):
                     result = musicbrainz.search(
                         f"throttle {priority}", "artist", priority=priority
                     )
 
                 self.assertEqual(result, {"artists": []})
-                self.assertEqual(pause.call_count, pauses)
-                self.assertEqual(wait_for_circuit.call_count, circuit_waits)
+                self.assertEqual(pause.call_count, int(priority == "background"))
+                self.assertEqual(
+                    send_times, [100.0, 105.0 if priority == "background" else 101.0]
+                )
                 self.assertEqual(musicbrainz._background_resume_at, 0.0)
+
+    @patch("backend.services.musicbrainz.time.sleep")
+    @patch("backend.services.musicbrainz.time.monotonic", return_value=100.0)
+    def test_active_background_cooldown_leaves_higher_priorities_available(
+        self, _monotonic, sleep
+    ):
+        with self.assertLogs("backend.services.musicbrainz", level="WARNING"):
+            musicbrainz._pause_background_requests(5.0, "HTTP 429")
+        for priority in ("critical", "interactive", "prefetch"):
+            with self.subTest(priority=priority):
+                self.assertIsNone(musicbrainz._wait_for_request_slot(priority, 0))
+        sleep.assert_not_called()
+        self.assertEqual(musicbrainz._background_failure_streak, 1)
+        self.assertEqual(musicbrainz._background_resume_at, 105)
+
+    @patch("backend.services.musicbrainz.configuration")
+    @patch("backend.services.musicbrainz._http_get")
+    def test_artist_counts_throttle_retries_wait_and_clear_on_recovery(
+        self, http_get, configuration,
+    ):
+        mbid = "11111111-1111-4111-8111-111111111111"
+        configuration.return_value = {
+            "baseUrl": "https://musicbrainz.test/ws/2",
+            "userAgent": "Melodarr Test/1.0",
+            "requestIntervalMs": 0,
+        }
+        now = [100.0]
+        send_times = []
+        responses = iter([
+            Response(429),
+            Response(content=(
+                f'<metadata xmlns="http://musicbrainz.org/ns/mmd-2.0#">'
+                f'<artist id="{mbid}">'
+                '<release-group-list count="57"/>'
+                '<release-list count="181"/>'
+                '<recording-list count="357"/>'
+                '</artist></metadata>'
+            ).encode()),
+        ])
+
+        def request(*args, **kwargs):
+            send_times.append(now[0])
+            return next(responses)
+
+        def sleep(delay):
+            now[0] += delay
+
+        http_get.side_effect = request
+        with (
+            patch.object(musicbrainz.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(musicbrainz.time, "sleep", side_effect=sleep),
+            self.assertLogs("backend.services.musicbrainz", level="WARNING"),
+        ):
+            result = musicbrainz.artist_entity_counts(mbid)
+
+        self.assertEqual(result, {
+            "releaseGroupCount": 57,
+            "releaseCount": 181,
+            "recordingCount": 357,
+        })
+        self.assertEqual(send_times, [100, 105])
+        self.assertEqual(musicbrainz._background_resume_at, 0)
+        self.assertEqual(musicbrainz._background_failure_streak, 0)
+
+    @patch("backend.services.musicbrainz.time.monotonic", return_value=100.0)
+    @patch("backend.services.musicbrainz.configuration")
+    @patch("backend.services.musicbrainz._http_get")
+    def test_artist_counts_older_success_preserves_newer_cooldown(
+        self, http_get, configuration, _monotonic,
+    ):
+        mbid = "11111111-1111-4111-8111-111111111111"
+        configuration.return_value = {
+            "baseUrl": "https://musicbrainz.test/ws/2",
+            "userAgent": "Melodarr Test/1.0",
+            "requestIntervalMs": 0,
+        }
+
+        def request(*args, **kwargs):
+            # A second background request completed with HTTP 503 while the
+            # XML probe was in flight. Its cooldown must survive our success.
+            musicbrainz._pause_background_requests(5.0, "HTTP 503")
+            return Response(content=(
+                f'<metadata xmlns="http://musicbrainz.org/ns/mmd-2.0#">'
+                f'<artist id="{mbid}">'
+                '<release-group-list count="57"/>'
+                '<release-list count="181"/>'
+                '<recording-list count="357"/>'
+                '</artist></metadata>'
+            ).encode())
+
+        http_get.side_effect = request
+        with self.assertLogs("backend.services.musicbrainz", level="WARNING"):
+            result = musicbrainz.artist_entity_counts(mbid)
+
+        self.assertEqual(result["releaseGroupCount"], 57)
+        self.assertEqual(musicbrainz._background_resume_at, 105)
+        self.assertEqual(musicbrainz._background_failure_streak, 1)
 
     @patch("backend.services.musicbrainz.time.sleep")
     @patch("backend.services.musicbrainz.time.monotonic")
