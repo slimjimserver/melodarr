@@ -1,4 +1,4 @@
-# CI overrides the registry to use Docker's official images on ECR Public.
+# CI can fall back to Docker's official images on ECR Public.
 ARG BASE_IMAGE_REGISTRY=docker.io/library
 FROM ${BASE_IMAGE_REGISTRY}/node:24-alpine AS frontend-build
 WORKDIR /app/frontend
