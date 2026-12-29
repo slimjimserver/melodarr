@@ -25,7 +25,8 @@ from ..artwork_cache import cached_artwork, serve_cached_artwork
 from ..responses import api_error
 from ..search import planning, service
 from ..security import current_user, login_required, valid_session_csrf
-from ..services import musicbrainz, plex_rooms, room_diagnostics, rooms
+from ..services import musicbrainz, plex_rooms, room_diagnostics, room_messages, rooms
+from ._safe_errors import public_exception_message
 
 blueprint = Blueprint("rooms", __name__)
 logger = logging.getLogger(__name__)
@@ -48,7 +49,10 @@ def boundary(view):
         try:
             return view(*args, **kwargs)
         except rooms.RoomError as exc:
-            return api_error(str(exc), exc.status)
+            return api_error(public_exception_message(
+                exc, room_messages.ROOM_MESSAGES, room_messages.ROOM_FAILED,
+                context="Room request",
+            ), exc.status)
         except plex_rooms.SessionSelectionError as exc:
             if exc.reason is plex_rooms.SessionSelectionReason.PLAYER_UNAVAILABLE:
                 message = (
@@ -64,7 +68,10 @@ def boundary(view):
                 {"error": message, "selectionRequired": True, "sessions": exc.sessions}
             ), 409
         except plex_rooms.QueueError as exc:
-            return api_error(str(exc), 502)
+            return api_error(public_exception_message(
+                exc, room_messages.QUEUE_MESSAGES, room_messages.QUEUE_FAILED,
+                context="Plex queue request",
+            ), 502)
         except TimeoutError:
             return api_error("The Room is busy. Retry shortly.", 503)
 

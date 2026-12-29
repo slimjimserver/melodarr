@@ -311,13 +311,11 @@ class RoomTestCase(DatabaseTestCase):
 class RoomTests(RoomTestCase):
     def test_no_active_playback_creates_no_room(self):
         self.pms.discover = Mock(
-            side_effect=plex_rooms.QueueError(
-                "No compatible active Plex music playback found. Start playback first."
-            )
+            side_effect=plex_rooms.QueueError(plex_rooms.NO_ACTIVE_PLAYBACK)
         )
         response = self.post("/api/rooms")
         self.assertEqual(response.status_code, 502)
-        self.assertIn("Start playback", response.get_json()["error"])
+        self.assertEqual(response.get_json()["error"], plex_rooms.NO_ACTIVE_PLAYBACK)
         self.assertIsNone(rooms.host_room(self.user["id"]))
 
     def test_start_imports_entire_queue_and_locks_immediate_next(self):

@@ -10,6 +10,9 @@ from . import local, planning, providers, ranking
 from .identity import artist_credit_name
 
 
+MUSICBRAINZ_UNREACHABLE = "MusicBrainz could not be reached. Try again shortly."
+
+
 class SearchUnavailable(Exception):
     """A required catalog request failed after any safe fallback."""
 
@@ -26,9 +29,7 @@ def _search(query, search_type, **options):
         return musicbrainz.search(query, search_type, **options)
     except requests.RequestException as exc:
         message = musicbrainz.search_error_message(exc)
-        raise SearchUnavailable(
-            message or "MusicBrainz could not be reached. Try again shortly."
-        ) from exc
+        raise SearchUnavailable(message or MUSICBRAINZ_UNREACHABLE) from exc
 
 
 def _plex_search_index(config):

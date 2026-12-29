@@ -12,7 +12,7 @@ from ..responses import api_error, request_json_object
 from ..search import planning, service
 from ..search.identity import normalize_text
 from ..security import current_user, login_or_api_key_required, login_required
-from ..services import animethemes, charts, lastfm, weekly_albums
+from ..services import animethemes, charts, lastfm, musicbrainz, weekly_albums
 from ..storage import get_lastfm_api_key
 from ..workers import recommendations as recommendation_worker
 from ._safe_errors import public_exception_message
@@ -291,7 +291,11 @@ def _search_response(*, include_album_links=False):
         else:
             payload = service.search_artists(query)
     except service.SearchUnavailable as exc:
-        return api_error(str(exc), 502)
+        return api_error(public_exception_message(
+            exc, (musicbrainz.SEARCH_UNAVAILABLE_MESSAGE, service.MUSICBRAINZ_UNREACHABLE),
+            "Catalog search could not be completed. Try again shortly.",
+            context="Catalog search",
+        ), 502)
     if include_album_links and search_type in {"album", "track"}:
         service.add_plex_album_links(payload)
     return jsonify(payload)
