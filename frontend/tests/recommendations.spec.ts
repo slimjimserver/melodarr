@@ -80,6 +80,44 @@ test("Discover shows the follow rows and chart when the weekly selection is empt
   await page.screenshot({ path: resolve(__dirname, "../../data/test-artifacts/playwright/homepage-desktop.jpg"), type: "jpeg", quality: 65 });
 });
 
+test("Discover keeps the daily shelves on revisit and refreshes both across midnight UTC", async ({ page, request }) => {
+  await request.post("/api/auth/login", { data: { username: "ada" } });
+  await page.clock.install({ time: new Date("2026-12-27T23:55:00Z") });
+  let reads = 0;
+  await page.route("**/api/discover", route => {
+    ++reads;
+    return route.fulfill({ json: {
+      sections: sections.map(([id, title]) => ({ id, title, items: [{
+        id: id + reads, name: id + " day " + reads, artist: "An artist", date: "2026-12-20",
+        type: "Album", kind: "release-group", availability: "missing",
+      }] })),
+      popularChart: { status: "ok" }, popularAlbums: [],
+    } });
+  });
+  await page.goto("/");
+  const go = (name: string) => page.getByRole("link", { name, exact: true }).click();
+  const expectDay = async (n: number) => {
+    for (const [lane] of sections) {
+      await expect(page.locator('[data-section="' + lane + '"] h3')).toHaveText(lane + " day " + n);
+    }
+    expect(reads).toBe(n);
+  };
+  await expectDay(1);
+  await go("Requests");
+  await go("Discover");
+  await expectDay(1);
+  await go("Requests");
+  await page.clock.fastForward(6 * 60_000);
+  expect(reads).toBe(1);
+  await go("Discover");
+  await expectDay(2);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expectDay(2);
+  // Remaining on a visible shelf across the following midnight also updates once.
+  await page.clock.fastForward(86_400_000);
+  await expectDay(3);
+});
+
 test("personal recommendation shelves have no explanatory subtitles on mobile", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await fixture(page);

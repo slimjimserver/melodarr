@@ -123,7 +123,7 @@ export function setupDiscovery(session: DiscoverySession) {
   const artistFollows = createArtistFollows(session, {
     releaseCard: followedReleaseCard, artistLink, findArtists,
     changed: () => {
-      recommendationsLoaded = false;
+      recommendationDay = undefined;
       home.refresh(true);
       syncSections();
     },
@@ -142,23 +142,35 @@ export function setupDiscovery(session: DiscoverySession) {
     if (history.state?.fromDiscover) history.back();
     else returnToDiscover();
   });
-  let recommendationsLoaded = false;
+  let recommendationDay: number | undefined;
+  let rolloverTimer: number | undefined;
+  const utcDay = () => Math.floor(Date.now() / 86_400_000);
 
   function syncSections() {
+    window.clearTimeout(rolloverTimer);
     weekly.onView();
     recommendations.onView(home.layout.hidden("charts"));
     if ($("#popular").classList.contains("active") && session.active) {
-      if (!recommendationsLoaded) { recommendationsLoaded = true; void loadRecommendations(); }
+      if (recommendationDay === undefined) { recommendationDay = utcDay(); void loadRecommendations(); }
       return;
     }
     if (!home.layout.ready()) return;
     artistFollows.onView();
     if (["requests", "discovery", "charts"].every(key => home.layout.hidden(key))) {
-      if (recommendationsLoaded) resetRecommendations();
-      recommendationsLoaded = false;
-    } else if (!recommendationsLoaded && session.active && $("#discover").classList.contains("active")) {
-      recommendationsLoaded = true;
-      void loadRecommendations();
+      if (recommendationDay !== undefined) resetRecommendations();
+      recommendationDay = undefined;
+    } else if (session.active && !document.hidden && $("#discover").classList.contains("active")) {
+      const day = utcDay();
+      const personalVisible = ["requests", "discovery"].some(key => !home.layout.hidden(key));
+      if (personalVisible) {
+        // One local timer, not a poll. Hidden/suspended tabs catch up when reopened.
+        rolloverTimer = window.setTimeout(syncSections, (day + 1) * 86_400_000 - Date.now() + 1);
+      }
+      // If only charts are visible, leave their existing polling cadence alone.
+      if (day === recommendationDay || (recommendationDay !== undefined && !personalVisible)) return;
+      const rollover = recommendationDay !== undefined;
+      recommendationDay = day;
+      void loadRecommendations(rollover);
     }
   }
 
@@ -719,7 +731,7 @@ export function setupDiscovery(session: DiscoverySession) {
       // Keep the clicked card's confirmation and refresh any duplicate pick.
       const picks = Array.from(document.querySelectorAll<HTMLElement>('#discover-sections > :is([data-section="requests"], [data-section="discovery"], [data-section="charts"])'));
       if (!picks.some(row => row.contains(button)) && picks.some(row => row.querySelector(`[data-item-id="${CSS.escape(releaseGroup.id)}"]`))) {
-        recommendationsLoaded = false;
+        recommendationDay = undefined;
         syncSections();
       }
       home.refresh();
@@ -1049,18 +1061,22 @@ export function setupDiscovery(session: DiscoverySession) {
     weekly.reset();
     following.reset();
     artistFollows.reset();
-    recommendationsLoaded = false;
+    recommendationDay = undefined;
     if (!window.location.pathname.startsWith("/discover/")) sectionsOnView();
   });
   window.addEventListener("melodarr-view-changed", sectionsOnView);
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) window.clearTimeout(rolloverTimer);
+    else if ($("#discover").classList.contains("active")) syncSections();
+  });
   window.addEventListener("melodarr-requests-deleted", () => {
-    recommendationsLoaded = false;
+    recommendationDay = undefined;
     weekly.invalidate();
     recommendations.invalidateChart();
     home.refresh();
   });
   window.addEventListener("melodarr-recommendations-changed", () => {
-    recommendationsLoaded = false;
+    recommendationDay = undefined;
     syncSections();
   });
   window.addEventListener("melodarr-lidarr-settings-changed", () => {
@@ -1069,6 +1085,7 @@ export function setupDiscovery(session: DiscoverySession) {
     lidarrExternalUrlRequest = undefined;
   });
   window.addEventListener("melodarr-signed-out", () => {
+    window.clearTimeout(rolloverTimer);
     home.reset();
     weekly.reset();
     following.reset();
