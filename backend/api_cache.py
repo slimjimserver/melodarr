@@ -15,6 +15,7 @@ import requests
 from .config import API_CACHE_CLEANUP_INTERVAL, CACHE_DATABASE, DATABASE
 from .health import timed_request
 from .http_security import request_without_redirects
+from .provider_limits import SCHEMA as PROVIDER_BUDGET_SCHEMA, ProviderDeferred
 from .storage.migrations import checked_version
 
 logger = logging.getLogger(__name__)
@@ -30,7 +31,7 @@ _CACHED_PROVIDERS = {
     "listenbrainz-similar-artists": "ListenBrainz",
     "listenbrainz-metadata": "ListenBrainz",
     "apple-album-chart": "Apple Music",
-    "lidarr-artist-metadata": "Lidarr",
+    "lidarr-artist-metadata": "Lidarr Metadata",
     "lidarr-options": "Lidarr",
 }
 
@@ -160,6 +161,7 @@ def init_cache_db():
         # WAL allows API requests to read cached metadata while a background
         # worker is replacing or enriching a different cache namespace.
         connection.execute("PRAGMA journal_mode = WAL")
+        connection.execute(PROVIDER_BUDGET_SCHEMA)
         connection.execute("""
             CREATE TABLE IF NOT EXISTS api_cache (
                 cache_key TEXT PRIMARY KEY,
@@ -552,6 +554,9 @@ def _fetch_json_response(
                 if reject_redirects
                 else request_get(url, **request_kwargs)
             )
+        except ProviderDeferred:
+            # No inline retry or sleep; all callers now share the provider deadline.
+            raise
         except tuple(retry_exceptions) as exc:
             if attempt + 1 >= attempts:
                 raise

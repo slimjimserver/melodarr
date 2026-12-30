@@ -176,8 +176,10 @@ class ArtistSummaryTests(DatabaseTestCase):
             with self.assertRaises(ValueError):
                 deezer.get(path)
         get.side_effect = requests.Timeout()
-        with self.assertRaises(requests.Timeout):
+        # The previous 200/quota error closes the entire Deezer budget.
+        with self.assertRaises(requests.RequestException):
             deezer.track(408766392)
+        self.assertEqual(get.call_count, 1)
 
     def test_unique_isrc_nothing_nice_to_say(self):
         self.assertEqual(summary.select_recording({"isrc": "USUM72608325"}, [recording(NICE, title="Nothing Nice to Say")], ARTIST), (NICE, "exact_isrc"))

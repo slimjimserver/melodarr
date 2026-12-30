@@ -8,6 +8,7 @@ from hashlib import sha256
 from io import BytesIO
 from tempfile import NamedTemporaryFile
 from threading import Lock
+from urllib.parse import urljoin, urlsplit
 
 import requests
 from flask import current_app, has_app_context, redirect, send_file
@@ -26,6 +27,7 @@ from .config import (
     ARTWORK_WEBP_QUALITY,
 )
 from .http_security import request_without_redirects
+from .provider_limits import ProviderDeferred, limited_request, stream_chunks
 
 _trim_lock = Lock()
 _size_lock = Lock()
@@ -449,6 +451,29 @@ def cached_artwork(cache_key, source_url, *, headers=None, size=None):
     return _cached_artwork(cache_key, source_url, headers=headers, size=size)
 
 
+def _artwork_provider(url):
+    return "Cover Art Archive" if urlsplit(url).hostname == "coverartarchive.org" else "Artist Artwork"
+
+
+def _public_artwork_get(url, **kwargs):
+    # CAA legitimately redirects to archive.org. Charge each hop to the same
+    # budget and never forward cookies or credentials between hosts.
+    provider = _artwork_provider(url)
+    for _ in range(8):
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname or parsed.username or parsed.password:
+            break
+        response = limited_request(provider, requests.get, url, allow_redirects=False, **kwargs)
+        if response.status_code not in (301, 302, 303, 307, 308):
+            return response
+        location = response.headers.get("Location")
+        response.close()
+        if not location:
+            break
+        url = urljoin(url, location)
+    raise requests.TooManyRedirects("Invalid artwork redirect chain")
+
+
 def _cached_artwork(cache_key, source_url, *, headers=None, size=None, warm=False):
     """Serve a cached image, downloading a safe provider URL on a miss.
 
@@ -502,7 +527,7 @@ def _cached_artwork(cache_key, source_url, *, headers=None, size=None, warm=Fals
                     **request_kwargs,
                 )
                 if headers
-                else requests.get(resolved_source_url, **request_kwargs)
+                else _public_artwork_get(resolved_source_url, **request_kwargs)
             )
             if provider_response.status_code == 404:
                 _record_artwork_miss(miss_file)
@@ -533,7 +558,9 @@ def _cached_artwork(cache_key, source_url, *, headers=None, size=None, warm=Fals
             ) as file:
                 temporary_path = file.name
                 downloaded = 0
-                for chunk in provider_response.iter_content(chunk_size=64 * 1024):
+                chunks = (provider_response.iter_content(chunk_size=64 * 1024) if headers else
+                          stream_chunks(_artwork_provider(resolved_source_url), provider_response, 64 * 1024))
+                for chunk in chunks:
                     downloaded += len(chunk)
                     if downloaded > ARTWORK_MAX_DOWNLOAD_BYTES:
                         raise ValueError("Artwork image is too large to cache")
@@ -544,6 +571,11 @@ def _cached_artwork(cache_key, source_url, *, headers=None, size=None, warm=Fals
             served_response = serve(final_path)
             maybe_trim_artwork_cache()
             return served_response
+        except requests.TooManyRedirects:
+            return None if warm else ("", 502, {"Cache-Control": "no-store"})
+        except ProviderDeferred as exc:
+            # Do not redirect every browser to a provider that asked us to stop.
+            return None if warm else ("", 503, {"Retry-After": str(exc.retry_after), "Cache-Control": "no-store"})
         except (OSError, ValueError, requests.RequestException) as exc:
             _logger().warning("Could not cache artwork %s: %s", cache_key, exc)
             if warm:

@@ -89,7 +89,7 @@ def popular_albums(country="us", *, force_refresh=False):
     previous = get_cache_document(namespace, "last-success", allow_expired=True)
     try:
         data = cached_json_get(chart_url, namespace="apple-album-chart", ttl=CHART_TTL,
-                               headers={"User-Agent": USER_AGENT}, request_timeout=15, cache_response=False)
+                               headers={"User-Agent": USER_AGENT}, request_timeout=15, cache_response=False, reject_redirects=True)
         feed = data.get("feed") if isinstance(data, dict) else None
         entries = feed.get("results") if isinstance(feed, dict) else None
         if not isinstance(entries, list) or not entries:

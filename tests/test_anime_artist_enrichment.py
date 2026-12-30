@@ -274,6 +274,16 @@ class EnrichmentTests(unittest.TestCase):
             {"animeSlug": ANIME["slug"], "themeId": theme()["id"], "songId": theme()["song"]["id"]}])
         self.assertEqual([group["id"] for group in next(iter(targets.values())) if group["preferred"]], ["single"])
 
+    def test_shared_cooldown_releases_lease_without_counting_job_as_failed(self):
+        self.seed()
+        with patch.object(worker, "cooldown", return_value=0), patch.object(
+                worker.animethemes, "artist_detail", side_effect=worker.ProviderDeferred("AnimeThemes", 497)):
+            self.assertTrue(worker.tick())
+        with storage.db() as connection:
+            row = connection.execute("SELECT * FROM anime_artist_refresh_jobs").fetchone()
+            self.assertEqual((row["lease_until"], row["failures"]), (0, 0))
+            self.assertGreater(row["due_at"], time.time() + 490)
+
     def test_provider_failure_backoff_keeps_job(self):
         self.seed()
         with patch.object(worker.animethemes, "artist_detail", side_effect=ValueError("offline")), patch.object(worker.logger, "exception"):

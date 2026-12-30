@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import requests
 from flask import Flask
 
-from backend import api_cache, storage
+from backend import api_cache, provider_limits, storage
 from backend.routes.anime import blueprint
 from backend.security import verify_csrf_token
 from backend.services import (
@@ -81,7 +81,7 @@ def series_page(*titles, series_id=123, next_cursor=None):
 def detail_series_page(*titles, next_cursor=None):
     """A full series-detail page, as opposed to a title-only response."""
     page = series_page(*titles, next_cursor=next_cursor)
-    page.update(slug="sword_art_online", name="Sword Art Online")
+    page.update(slug="sword_art_online", title={"romaji": "Sword Art Online"})
     for index, node in enumerate(page["anime"]["nodes"]):
         node.update(id=index + 1, slug=f"season_{index + 1}", animethemes=[])
     return page
@@ -98,6 +98,10 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
         self.addCleanup(patcher.stop)
         self.enterContext(patch.object(api_cache, "CACHE_DATABASE", os.path.join(directory.name, "metadata.sqlite")))
         api_cache.init_cache_db()
+        self.now = 1700000000.
+        for name in ("time", "monotonic"):
+            self.enterContext(patch.object(provider_limits, name, side_effect=lambda: self.now))
+        self.enterContext(patch.object(provider_limits, "sleep", side_effect=self.advance))
         self.upstream = self.enterContext(patch("backend.services._animethemes_graphql.requests.post"))
         self.upstream.return_value = provider_response(None)
         storage.init_db()
@@ -116,6 +120,9 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
         user = patch("backend.security.current_user", return_value={"id": 1})
         user.start()
         self.addCleanup(user.stop)
+
+    def advance(self, delay):
+        self.now += delay
 
     def seed(
         self,
@@ -182,7 +189,7 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
             },
         )
 
-    def test_series_english_name_uses_exact_romaji_across_pages_and_is_cached_by_id(self):
+    def test_series_english_name_uses_exact_romaji_across_all_members_and_is_cached_by_id(self):
         name = "Kusuriya no Hitorigoto"
         english = "The Apothecary Diaries"
         self.seed(source_anime=anime(series=[{"id": 123, "name": name, "slug": "kusuriya"}]))
@@ -192,14 +199,16 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
         second["anime"]["nodes"][0]["images"] = covers(
             ("Banner", BANNER), ("Small Cover", SMALL_POSTER), ("Large Cover", POSTER),
         )
-        self.upstream.side_effect = [provider_response(first), provider_response(second)]
+        first["anime"]["nodes"].extend(second["anime"]["nodes"])
+        first["anime"]["pageInfo"] = second["anime"]["pageInfo"]
+        self.upstream.return_value = provider_response(first)
         result = self.post({"releaseGroupId": GROUP}).get_json()["series"]
         self.assertEqual(result, [{
             "animeThemesSeriesId": 123, "name": name, "englishName": english, "posterUrl": POSTER,
             "slug": "kusuriya", "matchedBy": "releaseGroup",
         }])
-        self.assertEqual(self.upstream.call_count, 2)
-        self.assertEqual(self.upstream.call_args.kwargs["json"]["variables"]["after"], "page-two")
+        self.upstream.assert_called_once()
+        self.assertNotIn("after", self.upstream.call_args.kwargs["json"]["variables"])
         # Different snapshot slug and evidence, same franchise: use the ID cache.
         self.seed(
             source_anime=anime("other_season", 5678, [{"id": 123, "name": name, "slug": "other_slug"}]),
@@ -207,19 +216,21 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
         )
         row = self.post({"recordingIds": [RECORDING]}).get_json()["series"][0]
         self.assertEqual((row["englishName"], row["posterUrl"], row["slug"], row["matchedBy"]), (english, POSTER, "other_slug", "recording"))
-        self.assertEqual(self.upstream.call_count, 2)
+        self.upstream.assert_called_once()
 
-    def test_all_cached_series_detail_pages_resolve_without_another_provider_call(self):
+    def test_cached_complete_series_detail_resolve_without_another_provider_call(self):
         self.seed()
         first = detail_series_page(("Sword Art Online II", "Wrong season"), next_cursor="next")
         first["anime"]["nodes"][0]["images"] = covers(("Large Cover", SEQUEL_POSTER))
         second = detail_series_page(("  SWORD art  online", "Cached franchise"))
         second["anime"]["nodes"][0]["images"] = covers(("Small Cover", SMALL_POSTER), ("Large Cover", POSTER))
-        self.upstream.side_effect = [provider_response(first), provider_response(second)]
+        first["anime"]["nodes"].extend(second["anime"]["nodes"])
+        first["anime"]["pageInfo"] = second["anime"]["pageInfo"]
+        self.upstream.return_value = provider_response(first)
         detail = animethemes.series_detail("sword_art_online")
         self.assertEqual(len(detail["anime"]), 2)
         self.assertEqual(detail["anime"][1]["coverArt"], POSTER)
-        self.assertEqual(self.upstream.call_count, 2)
+        self.upstream.assert_called_once()
         self.upstream.reset_mock()
         self.upstream.side_effect = AssertionError("Unexpected provider request")
         row = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
@@ -245,13 +256,16 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
 
     def test_incomplete_cached_membership_uses_compact_query_not_just_a_cached_prefix(self):
         self.seed()
-        # The initial detail page was saved but the UI never received the continuation.
-        self.upstream.side_effect = [
-            provider_response(detail_series_page(("Sword Art Online", "Partial title"), next_cursor="not-cached")),
-            requests.Timeout(),
-        ]
-        with self.assertRaises(requests.Timeout):
-            animethemes.series_detail("sword_art_online")
+        # A persisted pre-migration detail prefix cannot establish full membership.
+        from backend.services import _animethemes_legacy_cache as old
+        import json
+        key = api_cache.cache_key("animethemes-series", old.URL, old._params(
+            old._entity_query("series", old._SERIES_DETAIL_FIELDS), {"slug": "sword_art_online"}))
+        row = detail_series_page(("Sword Art Online", "Partial title"), next_cursor="not-cached")
+        row["name"] = "Sword Art Online"
+        with api_cache.cache_db() as db:
+            db.execute("INSERT OR REPLACE INTO api_cache (cache_key,value,expires_at) VALUES (?,?,?)",
+                       (key, json.dumps({"data": {"entity": row}}), 9999999999))
         self.upstream.reset_mock()
         self.upstream.side_effect = [provider_response(series_page(("Sword Art Online", "Complete lookup")))]
         for _ in range(2):
@@ -352,6 +366,7 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
         self.upstream.side_effect = [requests.Timeout(), provider_response(page)]
         first = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
         self.assertEqual((first["englishName"], first["posterUrl"]), ("Previously cached title", None))
+        self.advance(16)
         for _ in range(2):
             row = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
             self.assertEqual((row["englishName"], row["posterUrl"]), ("Previously cached title", POSTER))
@@ -367,6 +382,7 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
         for _ in range(2):
             row = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
             self.assertEqual((row["englishName"], row["posterUrl"]), ("English", None))
+        self.advance(16)
         for _ in range(2):
             row = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
             self.assertEqual((row["englishName"], row["posterUrl"]), ("English", POSTER))
@@ -422,6 +438,7 @@ class AnimeThemesSeriesResolverTests(unittest.TestCase):
                     "animeThemesSeriesId": 123, "name": "Sword Art Online", "slug": "sword_art_online",
                     "matchedBy": "releaseGroup", "englishName": None, "posterUrl": None,
                 })
+                self.advance(61)
         row = self.post({"releaseGroupId": GROUP}).get_json()["series"][0]
         self.assertEqual((row["englishName"], row["posterUrl"]), ("English Series Title", POSTER))
         self.assertEqual(self.upstream.call_count, 4)

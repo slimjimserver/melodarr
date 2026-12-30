@@ -7,10 +7,13 @@ arguments, user IDs, provider responses, exceptions or named queue items.
 from collections import deque
 from threading import Lock
 from time import perf_counter, time
+from urllib.parse import urlsplit
+
+from . import provider_limits
 
 PROVIDERS = (
     "MusicBrainz", "Lidarr", "Plex", "ListenBrainz", "Last.fm", "Deezer",
-    "Apple Music", "AnimeThemes", "Wikipedia",
+    "Apple Music", "AnimeThemes", "Wikipedia", "Lidarr Metadata", "Plex Cloud",
 )
 _lock = Lock()
 _jobs = {}
@@ -32,6 +35,16 @@ def job_result(job, *, failed=False, retry_after=None):
 
 def timed_request(provider, send, *args, **kwargs):
     """Measure one upstream attempt, excluding local cache hits and pacing."""
+    budget = provider
+    if provider == "MusicBrainz" and (not args or urlsplit(args[0]).hostname not in
+                                      {"musicbrainz.org", "www.musicbrainz.org"}):
+        budget = None  # Private mirrors retain the administrator's chosen pacing.
+    if budget in provider_limits.INTERVAL:
+        return provider_limits.limited_request(budget, _measured, provider, send, *args, **kwargs)
+    return _measured(provider, send, *args, **kwargs)
+
+
+def _measured(provider, send, *args, **kwargs):
     started = perf_counter()
     status = None
     try:

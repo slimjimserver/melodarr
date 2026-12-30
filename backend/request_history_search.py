@@ -324,7 +324,7 @@ def capture(connection, request_id, *, metadata=(), row=None, strict=False, cach
                         includes = ("", "aliases", "aliases+url-rels+genres", "aliases+artist-credits+url-rels")
                         cache_keys.update(cached.metadata_keys(kind, entity_id, includes))
                     else:
-                        cache_keys.add(animethemes.graphql.anime_cache_key(entity_id))
+                        cache_keys.update(animethemes.graphql.anime_cache_keys(entity_id))
                         cache_keys.add(cache_key(
                             "animethemes-detail", f"{animethemes._ANIMETHEMES_URL}/anime/{quote(entity_id, safe='')}",
                             {"include": animethemes._DETAIL_INCLUDE},

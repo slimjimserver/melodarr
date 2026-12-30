@@ -1,11 +1,13 @@
 """Plex PIN authentication and plex.tv resource discovery."""
 
 import xml.etree.ElementTree as ET
+from functools import partial
 from datetime import datetime
 from urllib.parse import urlencode
 
 import requests
 
+from ..health import timed_request
 from ..http_security import request_without_redirects
 
 PLEX_TV_URL = "https://plex.tv"
@@ -42,7 +44,7 @@ def _expires_at(value):
 def create_pin(client_identifier):
     """Create a short-lived Plex PIN and return its browser authorization URL."""
     response = request_without_redirects(
-        requests.post,
+        partial(timed_request, "Plex Cloud", requests.post),
         f"{PLEX_TV_URL}/api/v2/pins",
         params={"strong": "true"},
         headers=_headers(client_identifier),
@@ -76,7 +78,7 @@ def create_pin(client_identifier):
 def poll_pin(pin_id, client_identifier):
     """Return the Plex token for an authorized PIN, or an empty string."""
     response = request_without_redirects(
-        requests.get,
+        partial(timed_request, "Plex Cloud", requests.get),
         f"{PLEX_TV_URL}/api/v2/pins/{int(pin_id)}",
         headers=_headers(client_identifier),
         timeout=REQUEST_TIMEOUT,
@@ -89,7 +91,7 @@ def poll_pin(pin_id, client_identifier):
 def get_account(token, client_identifier):
     """Return the stable identity fields for the authenticated Plex account."""
     response = request_without_redirects(
-        requests.get,
+        partial(timed_request, "Plex Cloud", requests.get),
         f"{PLEX_TV_URL}/users/account.json",
         headers=_headers(client_identifier, token),
         timeout=REQUEST_TIMEOUT,
@@ -193,7 +195,7 @@ def _xml_resources(content):
 def get_resources(token, client_identifier):
     """Return Plex Media Server resources and their advertised connections."""
     response = request_without_redirects(
-        requests.get,
+        partial(timed_request, "Plex Cloud", requests.get),
         f"{PLEX_TV_URL}/api/resources",
         params={"includeHttps": "1"},
         headers=_headers(client_identifier, token),

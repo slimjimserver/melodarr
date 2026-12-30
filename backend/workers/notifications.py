@@ -23,6 +23,7 @@ import requests
 from ..artist_follows import ALERT_GRACE_DAYS
 from ..config import VAPID_PRIVATE_KEY_FILE
 from ..health import job_result
+from ..provider_limits import ProviderDeferred, limited_request
 from ..notifications import (
     delivery_email,
     global_channels,
@@ -46,7 +47,7 @@ class NoRedirectSession(requests.Session):
 
     def post(self, url, *args, **kwargs):
         kwargs["allow_redirects"] = False
-        return super().post(url, *args, **kwargs)
+        return limited_request("Web Push", super().post, url, *args, **kwargs)
 
 
 def claim_due_delivery():
@@ -146,6 +147,10 @@ def build_email_message(delivery, *, test=False):
 
 
 def _email(delivery, *, test=False):
+    return limited_request("SMTP", _send_email, delivery, test=test)
+
+
+def _send_email(delivery, *, test=False):
     config = notification_config().get("email") or {}
     message = build_email_message(delivery, test=test)
     cls = smtplib.SMTP_SSL if config.get("encryption") == "tls" else smtplib.SMTP
@@ -197,10 +202,11 @@ def _channel_enabled(channel):
     return master and (email_enabled if channel == "email" else push_enabled)
 
 
-def pause_delivery(delivery):
+def pause_delivery(delivery, delay=0):
     with db() as connection:
         connection.execute("""UPDATE notification_deliveries SET status='pending', attempts=MAX(attempts-1, 0),
-            lease_token=NULL, lease_until=NULL, updated_at=? WHERE id=? AND lease_token=?""", (time.time(), delivery["id"], delivery["lease_token"]))
+            lease_token=NULL, lease_until=NULL, next_attempt_at=?, updated_at=? WHERE id=? AND lease_token=?""",
+            (time.time() + delay, time.time(), delivery["id"], delivery["lease_token"]))
 
 
 def complete_delivery(delivery, *, error=None, expired_subscription=False):
@@ -211,6 +217,8 @@ def complete_delivery(delivery, *, error=None, expired_subscription=False):
             return
         terminal = expired_subscription or delivery["attempts"] >= MAX_ATTEMPTS
         delay = min(30 * (2 ** min(max(delivery["attempts"] - 1, 0), 6)), 3600)
+        if isinstance(error, ProviderDeferred):
+            delay = max(delay, error.retry_after)
         updated = connection.execute("""UPDATE notification_deliveries SET status=?, lease_token=NULL, lease_until=NULL,
             next_attempt_at=?, last_error=?, updated_at=? WHERE id=? AND lease_token=?""",
             ("dead" if terminal else "pending", now if terminal else now + delay, type(error).__name__[:120], now, delivery["id"], delivery["lease_token"]))
@@ -289,6 +297,12 @@ def process_one():
             _email(delivery)
         else:
             _push(delivery)
+    except ProviderDeferred as exc:
+        if exc.attempted:
+            complete_delivery(delivery, error=exc)
+        else:
+            pause_delivery(delivery, delay=exc.retry_after)
+        return False
     except Exception as exc:  # provider errors are intentionally reduced before persisting
         complete_delivery(delivery, error=exc, expired_subscription=bool(getattr(exc, "expired_subscription", False)))
     else:

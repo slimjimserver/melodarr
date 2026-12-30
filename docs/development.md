@@ -2,6 +2,8 @@
 
 Follow the [local development instructions](../README.md#local-development) to install dependencies and build the browser assets.
 
+Outbound integrations: see [provider budgets](provider-budgets.md) for pacing, shared cooldowns and the client inventory.
+
 ## Where changes belong
 
 | Area | Entry point and responsibilities |

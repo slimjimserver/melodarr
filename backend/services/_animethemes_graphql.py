@@ -11,54 +11,45 @@ import requests
 from ..api_cache import cache_key, cached_json_get
 from ..config import USER_AGENT
 from ..health import timed_request
+from . import _animethemes_legacy_cache as legacy
 
 URL = "https://graphql.animethemes.moe/"
-PAGE_SIZE = 100
 _PAGE_INFO = "pageInfo { hasNextPage endCursor }"
 _IMAGE_FIELDS = "facet: facetLocalized link"
 _RESOURCE_FIELDS = "id site: siteLocalized link external_id: externalId"
-_SERIES_FIELDS = "id name slug"
+_SERIES_FIELDS = "id slug title { romaji }"
 _SUMMARY_FIELDS = f"""
     id slug title {{ romaji english native }} year
     season: seasonLocalized media_format: formatLocalized synopsis
-    images(first: {PAGE_SIZE}) {{ nodes {{ {_IMAGE_FIELDS} }} }}
+    images {{ nodes {{ {_IMAGE_FIELDS} }} }}
 """
-_PERFORMANCE_FIELDS = "alias as artist { id slug name { main native } }"
+_PERSON_FIELDS = "id slug name { main native }"
+_PERFORMANCE_FIELDS = f"role alias as memberAlias memberAs artist {{ {_PERSON_FIELDS} }} member {{ {_PERSON_FIELDS} }}"
 _ENTRY_FIELDS = "id episodes notes"
-_SONG_FIELDS = f"""
-    id title {{ romaji native }}
-    performances(first: {PAGE_SIZE}) {{ {_PERFORMANCE_FIELDS} }}
-"""
+_SONG_FIELDS = f"id title {{ romaji native }} performances: staff {{ {_PERFORMANCE_FIELDS} }}"
 _THEME_FIELDS = f"""
     id type sequence slug song {{ {_SONG_FIELDS} }}
-    animethemeentries(first: {PAGE_SIZE}, sort: [ID]) {{ {_ENTRY_FIELDS} }}
+    animethemeentries: entries {{ {_ENTRY_FIELDS} }}
 """
 _DETAIL_FIELDS = f"""
     {_SUMMARY_FIELDS}
-    resources(first: {PAGE_SIZE}) {{ nodes {{ {_RESOURCE_FIELDS} }} {_PAGE_INFO} }}
-    series(first: {PAGE_SIZE}) {{ nodes {{ {_SERIES_FIELDS} }} {_PAGE_INFO} }}
-    animethemes(first: {PAGE_SIZE}, sort: [ID]) {{ {_THEME_FIELDS} }}
+    resources {{ nodes {{ {_RESOURCE_FIELDS} }} {_PAGE_INFO} }}
+    series {{ nodes {{ {_SERIES_FIELDS} }} {_PAGE_INFO} }}
+    animethemes: themes {{ {_THEME_FIELDS} }}
 """
 _APPEARANCE_FIELDS = f"id type sequence anime {{ {_SUMMARY_FIELDS} }}"
-_ARTIST_SONG_FIELDS = f"""
-    id title {{ romaji native }}
-    animethemes(first: {PAGE_SIZE}, sort: [ID]) {{ {_APPEARANCE_FIELDS} }}
-"""
-_ARTIST_PERFORMANCE_FIELDS = f"song {{ {_ARTIST_SONG_FIELDS} }}"
+_ARTIST_SONG_FIELDS = f"id title {{ romaji native }} animethemes: themes {{ {_APPEARANCE_FIELDS} }}"
+_ARTIST_STAFF_FIELDS = f"role song {{ {_ARTIST_SONG_FIELDS} }}"
 _ARTIST_FIELDS = f"""
-    id slug name {{ main native }}
-    performances(first: {PAGE_SIZE}) {{ {_ARTIST_PERFORMANCE_FIELDS} }}
+    {_PERSON_FIELDS}
+    performances: songStaff {{ {_ARTIST_STAFF_FIELDS} }}
+    memberPerformances: memberSongStaff {{ {_ARTIST_STAFF_FIELDS} }}
 """
-_SERIES_ANIME_FIELDS = f"""
-    {_SUMMARY_FIELDS} animethemes(first: {PAGE_SIZE}, sort: [ID]) {{ id }}
-"""
-_SERIES_DETAIL_FIELDS = f"""
-    {_SERIES_FIELDS}
-    anime(first: {PAGE_SIZE}) {{ nodes {{ {_SERIES_ANIME_FIELDS} }} {_PAGE_INFO} }}
-"""
+_SERIES_ANIME_FIELDS = f"{_SUMMARY_FIELDS} animethemes: themes {{ id }}"
+_SERIES_DETAIL_FIELDS = f"{_SERIES_FIELDS} anime {{ nodes {{ {_SERIES_ANIME_FIELDS} }} {_PAGE_INFO} }}"
 _SEARCH_QUERY = f"""
 query MelodarrAnimeSearch($query: String!, $limit: Int!) {{
-    search(search: $query, first: $limit) {{ anime {{ {_SUMMARY_FIELDS} }} }}
+    search(search: $query, first: $limit) {{ anime {{ data {{ {_SUMMARY_FIELDS} }} }} }}
 }}
 """
 
@@ -72,7 +63,7 @@ def _post_query(url, *, params, headers, timeout):
     return timed_request(
         "AnimeThemes", requests.post,
         url, json={"query": params["query"], "variables": json.loads(params["variables"])},
-        headers=headers, timeout=timeout,
+        headers=headers, timeout=timeout, allow_redirects=False,
     )
 
 
@@ -88,88 +79,85 @@ def _validate_response(response):
     ):
         # Partial data is unsafe for song mappings and must not be cached.
         raise requests.RequestException("AnimeThemes GraphQL request failed.")
-
-
-def _graphql(query, variables, *, namespace, ttl, force_refresh=False, cache_only=False):
-    payload = cached_json_get(
-        URL, params=_params(query, variables),
-        headers={"User-Agent": USER_AGENT}, namespace=namespace, ttl=ttl,
-        force_refresh=force_refresh, request_get=_post_query,
-        after_response=_validate_response, cache_response=ttl > 0, cache_only=cache_only,
-    )
-    if cache_only and (not isinstance(payload, dict) or payload.get("errors")):
-        return None
     return payload["data"]
 
 
-def _entity_query(kind, fields, extra_definitions=()):
-    if kind in {"anime", "artist", "series"}:
-        definition = "$slug: String!"
-        selection = f"entity: {kind}(slug: $slug) {{ {fields} }}"
-    else:
-        definition = "$id: Int!"
-        selection = f"entity: {kind}Pagination(id: $id, first: 1) {{ data {{ {fields} }} }}"
-    definitions = ", ".join((definition, *extra_definitions))
-    return f"query Melodarr{kind.title()}({definitions}) {{ {selection} }}"
+def _check_connections(obj):
+    # Rust's nested connections are complete, not paginated: they take no
+    # first/after args. Never mistake a partial page for a complete relation.
+    if isinstance(obj, dict):
+        if "pageInfo" in obj and (not isinstance(obj["pageInfo"], dict)
+                                  or obj["pageInfo"].get("hasNextPage") is not False):
+            raise requests.RequestException("Incomplete AnimeThemes relationship.")
+        for value in obj.values():
+            _check_connections(value)
+    elif isinstance(obj, list):
+        for value in obj:
+            _check_connections(value)
 
 
-def _entity(kind, identifier, fields, *, namespace, ttl, force_refresh=False, cache_only=False,
-            extra_definitions=(), extra_variables=None):
-    variables = {"slug" if kind in {"anime", "artist", "series"} else "id": identifier}
-    variables.update(extra_variables or {})
-    data = _graphql(
-        _entity_query(kind, fields, extra_definitions), variables,
-        namespace=namespace, ttl=ttl, force_refresh=force_refresh, cache_only=cache_only,
-    )
-    if data is None and cache_only:
+def _graphql(query, variables, *, namespace, ttl, force_refresh=False, cache_only=False,
+             legacy_kind=None, metadata=False):
+    params = _params(query, variables)
+    if not force_refresh:
+        doc = cached_json_get(URL, params=params, namespace=namespace, ttl=ttl, cache_only=True)
+        if isinstance(doc, dict) and isinstance(doc.get("data"), dict) and not doc.get("errors"):
+            return doc["data"]
+        if legacy_kind:
+            previous = legacy.read(legacy_kind, variables, namespace, metadata=metadata)
+            if previous is not None:
+                return previous
+    if cache_only:
         return None
-    result = data["entity"]
-    if kind not in {"anime", "artist", "series"}:
-        result = next(iter(result["data"]), None)
-    return result
+
+    def validate(response):
+        data = _validate_response(response)
+        _check_connections(data)
+        if query == _SEARCH_QUERY:
+            section = data.get("search")
+            anime = section.get("anime") if isinstance(section, dict) else None
+            if not isinstance(anime, dict) or not isinstance(anime.get("data"), list):
+                raise requests.RequestException("Invalid AnimeThemes search response.")
+        elif "entity" not in data or (data["entity"] is not None and not isinstance(data["entity"], dict)):
+            raise requests.RequestException("Invalid AnimeThemes entity response.")
+        elif data["entity"] is not None and not metadata:
+            # Do not persist broken relations as confirmed empty performer lists.
+            entity = data["entity"]
+            try:
+                if legacy_kind == "artist":
+                    for credit in (*entity["performances"], *entity["memberPerformances"]):
+                        if not isinstance(credit["role"], str) or not isinstance(credit["song"]["animethemes"], list):
+                            raise ValueError
+                elif legacy_kind == "anime":
+                    for theme in entity["animethemes"]:
+                        if not isinstance(theme["animethemeentries"], list):
+                            raise ValueError
+                        if theme["song"]:
+                            for credit in theme["song"]["performances"]:
+                                if not isinstance(credit["role"], str) or not isinstance(credit["artist"], dict):
+                                    raise ValueError
+                    if not all(isinstance(entity[k]["nodes"], list) for k in ("resources", "series")):
+                        raise ValueError
+                elif legacy_kind == "series" and not isinstance(entity["anime"]["nodes"], list):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError) as exc:
+                raise requests.RequestException("Invalid AnimeThemes relationship.") from exc
+
+    payload = cached_json_get(
+        URL, params=params, headers={"User-Agent": USER_AGENT}, namespace=namespace, ttl=ttl,
+        force_refresh=force_refresh, request_get=_post_query,
+        after_response=validate, cache_response=ttl > 0,
+    )
+    return payload["data"]
 
 
-def _collect(entity, kind, identifier, field, fields, *, namespace, ttl,
-             connection=False, force_refresh=False, cache_only=False):
-    """Complete cursor connections and page-based lists without truncating them."""
-    page = entity[field]
-    items = []
-    seen_pages = set()
-    page_number = 1
-    while True:
-        batch = page["nodes"] if connection else page
-        if not isinstance(batch, list):
-            raise requests.RequestException("Invalid AnimeThemes relationship.")
-        marker = json.dumps(page, sort_keys=True)
-        if marker in seen_pages:
-            raise requests.RequestException("AnimeThemes pagination did not advance.")
-        seen_pages.add(marker)
-        items.extend(batch)
-        if connection:
-            has_next = page["pageInfo"]["hasNextPage"]
-            if has_next is False:
-                return items
-            cursor = page["pageInfo"]["endCursor"]
-            if has_next is not True or not isinstance(cursor, str) or not cursor:
-                raise requests.RequestException("Invalid AnimeThemes pagination cursor.")
-            selection = f"{field}(first: {PAGE_SIZE}, after: $after) {{ nodes {{ {fields} }} {_PAGE_INFO} }}"
-            definitions, variables = ("$after: String!",), {"after": cursor}
-        else:
-            if len(batch) < PAGE_SIZE:
-                return items
-            page_number += 1
-            # Performance pivots do not support a usable ID on all upstream rows.
-            sort = "" if field == "performances" else ", sort: [ID]"
-            selection = f"{field}(first: {PAGE_SIZE}, page: $page{sort}) {{ {fields} }}"
-            definitions, variables = ("$page: Int!",), {"page": page_number}
-        parent = _entity(
-            kind, identifier, selection, namespace=namespace, ttl=ttl,
-            force_refresh=force_refresh, cache_only=cache_only,
-            extra_definitions=definitions, extra_variables=variables,
-        )
-        if parent is None:
-            raise requests.RequestException("AnimeThemes entity disappeared during pagination.")
-        page = parent[field]
+def _entity_query(kind, fields):
+    return f"query Melodarr{kind.title()}($slug: String!) {{ entity: {kind}(slug: $slug) {{ {fields} }} }}"
+
+
+def _entity(kind, slug, fields, **options):
+    doc = _graphql(_entity_query(kind, fields), {"slug": slug}, **options)
+    return doc["entity"] if doc else None
 
 
 def _summary(anime):
@@ -201,14 +189,15 @@ def anime_cache_key(slug):
     ))
 
 
+def anime_cache_keys(slug):
+    return anime_cache_key(slug), legacy.anime_cache_key(slug)
+
+
 def search(query, limit, *, ttl):
-    result = _graphql(
-        _SEARCH_QUERY, {"query": query, "limit": limit}, namespace="animethemes-search", ttl=ttl,
-    )
-    return {"search": {"anime": [
-        _summary(anime) for anime in result["search"]["anime"]
-        if isinstance(anime, dict) and anime.get("slug")
-    ]}}
+    data = _graphql(_SEARCH_QUERY, {"query": query, "limit": limit}, namespace="animethemes-search",
+                    ttl=ttl, legacy_kind="search")
+    return {"search": {"anime": [_summary(a) for a in data["search"]["anime"]["data"]
+                                if isinstance(a, dict) and a.get("slug")]}}
 
 
 def _song_titles(song):
@@ -220,77 +209,77 @@ def _artist_names(artist):
     return {"name": artist["name"]["main"], "nativeName": artist["name"].get("native")}
 
 
+def _performer(row):
+    # The upstream site's own Performances component uses these roles, not
+    # composition, lyrics, or arrangement. Never guess a missing role.
+    role = (row.get("role") or "").strip().casefold()
+    return role == "performance" or "feat" in role
+
+
+def _series(series):
+    return {**series, "name": series["title"]["romaji"]}
+
+
+def _artists(staff):
+    artists, seen = [], set()
+    for credit in staff:
+        if not _performer(credit):
+            continue
+        for key, as_key, alias_key in (("artist", "as", "alias"), ("member", "memberAs", "memberAlias")):
+            person = credit.get(key)
+            if not person:
+                continue
+            alias, credited_as = credit.get(alias_key), credit.get(as_key)
+            identity = (person["id"], credited_as, alias)
+            if identity in seen:
+                continue
+            seen.add(identity)
+            artists.append({**person, **_artist_names(person), "alias": alias,
+                            "artistsong": {"as": credited_as or alias}})
+    return artists
+
+
 def detail(slug, *, ttl):
-    options = {"namespace": "animethemes-detail", "ttl": ttl}
-    anime = _entity("anime", slug, _DETAIL_FIELDS, **options)
+    anime = _entity("anime", slug, _DETAIL_FIELDS, namespace="animethemes-detail", ttl=ttl, legacy_kind="anime")
     if anime is None:
         return {"anime": None}
-    themes = _collect(anime, "anime", slug, "animethemes", _THEME_FIELDS, **options)
-    normalized_themes = []
-    for theme in themes:
+    themes = []
+    for theme in anime["animethemes"]:
         song = theme.get("song")
         if song:
-            performances = _collect(song, "song", song["id"], "performances", _PERFORMANCE_FIELDS, **options)
-            song = {
-                "id": song["id"],
-                **_song_titles(song),
-                "artists": [{
-                    **performance["artist"], **_artist_names(performance["artist"]),
-                    "alias": performance.get("alias"),
-                    "artistsong": {"as": performance.get("as") or performance.get("alias")},
-                } for performance in performances],
-            }
-        normalized_themes.append({
-            **theme, "song": song,
-            "animethemeentries": _collect(
-                theme, "animetheme", theme["id"], "animethemeentries", _ENTRY_FIELDS, **options,
-            ),
-        })
-    return {"anime": {
-        **_summary(anime), "animethemes": normalized_themes,
-        "resources": _collect(anime, "anime", slug, "resources", _RESOURCE_FIELDS, connection=True, **options),
-        "series": _collect(anime, "anime", slug, "series", _SERIES_FIELDS, connection=True, **options),
-    }}
+            song = {"id": song["id"], **_song_titles(song), "artists": _artists(song["performances"])}
+        themes.append({**theme, "song": song})
+    return {"anime": {**_summary(anime), "animethemes": themes, "resources": anime["resources"]["nodes"],
+                      "series": [_series(row) for row in anime["series"]["nodes"]]}}
 
 
 def series_detail(slug, *, ttl):
-    options = {"namespace": "animethemes-series", "ttl": ttl}
-    series = _entity("series", slug, _SERIES_DETAIL_FIELDS, **options)
+    series = _entity("series", slug, _SERIES_DETAIL_FIELDS, namespace="animethemes-series", ttl=ttl,
+                     legacy_kind="series")
     if series is None:
         return {"series": None}
-    anime = _collect(series, "series", slug, "anime", _SERIES_ANIME_FIELDS, connection=True, **options)
-    summaries = []
-    for item in anime:
-        summaries.append({
-            **_summary(item),
-            "animethemes": _collect(item, "anime", item["slug"], "animethemes", "id", **options),
-        })
-    return {"series": {**series, "anime": summaries}}
+    return {"series": {**_series(series), "anime": [_summary(node) for node in series["anime"]["nodes"]]}}
 
 
 def _read_resolver_metadata(kind, slug, entity_id, *, cache_only):
-    """Read complete detail pages from cache, or the equivalent compact live query."""
+    """Read complete cached membership, or one equivalent compact live query."""
     if cache_only:
         namespace = "animethemes-series" if kind == "series" else "animethemes-detail"
         fields = _SERIES_DETAIL_FIELDS if kind == "series" else _DETAIL_FIELDS
-        member_fields = _SERIES_ANIME_FIELDS
     else:
         namespace = "animethemes-resolver-metadata"
-        member_fields = f"title {{ romaji english }} images(first: {PAGE_SIZE}) {{ nodes {{ {_IMAGE_FIELDS} }} }}"
+        member_fields = f"title {{ romaji english }} images {{ nodes {{ {_IMAGE_FIELDS} }} }}"
         fields = (
-            f"id anime(first: {PAGE_SIZE}) {{ nodes {{ {member_fields} }} {_PAGE_INFO} }}"
+            f"id anime {{ nodes {{ {member_fields} }} {_PAGE_INFO} }}"
             if kind == "series" else f"id {member_fields}"
         )
-    # The caller caches the completed lookup by ID, not individual live pages.
-    options = {"namespace": namespace, "ttl": 0, "cache_only": cache_only}
-    entity = _entity(kind, slug, fields, **options)
+    # The caller caches the completed lookup by ID.
+    entity = _entity(kind, slug, fields, namespace=namespace, ttl=0, cache_only=cache_only,
+                     legacy_kind=kind if cache_only else None, metadata=True)
     # A missing or recycled slug must not supply a name for the wrong ID.
     if entity is None or (entity_id is not None and str(entity["id"]) != str(entity_id)):
         return None
-    nodes = (
-        _collect(entity, kind, slug, "anime", member_fields, connection=True, **options)
-        if kind == "series" else [entity]
-    )
+    nodes = entity["anime"]["nodes"] if kind == "series" else [entity]
     result = []
     for node in nodes:
         title = node["title"]
@@ -334,19 +323,18 @@ def resolver_metadata(kind, slug, entity_id):
 
 
 def artist_detail(slug, *, ttl, force_refresh=False):
-    options = {"namespace": "animethemes-artist", "ttl": ttl, "force_refresh": force_refresh}
-    artist = _entity("artist", slug, _ARTIST_FIELDS, **options)
+    artist = _entity("artist", slug, _ARTIST_FIELDS, namespace="animethemes-artist", ttl=ttl,
+                     force_refresh=force_refresh, legacy_kind="artist")
     if artist is None:
         return {"artist": None}
-    performances = _collect(artist, "artist", slug, "performances", _ARTIST_PERFORMANCE_FIELDS, **options)
     songs = {}
-    for performance in performances:
-        song = performance["song"]
-        if song["id"] in songs:
+    for credit in (*artist["performances"], *artist["memberPerformances"]):
+        if not _performer(credit):
             continue
-        themes = _collect(song, "song", song["id"], "animethemes", _APPEARANCE_FIELDS, **options)
-        songs[song["id"]] = {
-            "id": song["id"], **_song_titles(song),
-            "animethemes": [{**theme, "anime": _summary(theme["anime"])} for theme in themes],
-        }
+        song = credit["song"]
+        if song["id"] not in songs:
+            songs[song["id"]] = {
+                "id": song["id"], **_song_titles(song),
+                "animethemes": [{**theme, "anime": _summary(theme["anime"])} for theme in song["animethemes"]],
+            }
     return {"artist": {**artist, **_artist_names(artist), "songs": list(songs.values())}}

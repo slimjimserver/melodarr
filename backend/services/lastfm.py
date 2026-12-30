@@ -69,6 +69,13 @@ def _request_lock(namespace, method, api_key, extra):
                 del _request_locks[key]
 
 
+def _validate_response(response):
+    # Failed API-level responses can arrive with HTTP 200. Never cache them.
+    data = response.json()
+    if isinstance(data, dict) and data.get("error"):
+        raise ValueError(data.get("message", "Last.fm rejected the request."))
+
+
 def _get(
     method, api_key, *, username=None, force_refresh=False, cache_response=True, **extra
 ):
@@ -96,6 +103,7 @@ def _get(
             ttl=LASTFM_CACHE_TTL,
             force_refresh=force_refresh,
             cache_response=cache_response,
+            after_response=_validate_response,
         )
     if data.get("error"):
         raise ValueError(data.get("message", "Last.fm rejected the request."))
