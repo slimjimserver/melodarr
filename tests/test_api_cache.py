@@ -505,7 +505,7 @@ class ApiCacheTests(DatabaseTestCase):
     ):
         api_key = "sentinel-lastfm-api-key"
         username = "sentinel-linked-username"
-        private_scope = "lastfm:user:sentinel-pseudonymous-handle-hash"
+        private_scope = "fixture:user:sentinel-pseudonymous-handle-hash"  # Exercise generic retry, not a guarded service.
         cache_url = "https://example.test/private"
         secret_url = (
             f"{cache_url}?api_key={api_key}&user={username}"

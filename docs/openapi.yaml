@@ -20,8 +20,8 @@ paths:
         nullable englishName and posterUrl. Both use the same exact Romaji
         match, or the individual anime for a fallback. Melodarr first checks
         the resolved-metadata cache (keyed by series ID for a series), then
-        fresh, complete cached GraphQL series/member pages or individual anime
-        details. Either hit avoids an upstream request. Missing or unusable
+        fresh, complete cached GraphQL series membership or individual anime
+        details (including complete legacy cache entries). Either hit avoids an upstream request. Missing or unusable
         data triggers a compact title-and-cover query. Temporary errors do not
         drop the match or cache the failure as a confirmed miss.
         API-key requests need no cookie or CSRF token.

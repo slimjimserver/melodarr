@@ -10,6 +10,7 @@ from .. import health
 from ..api_cache import get_cache_document, set_cache_document
 from ..config import DEEZER_EDITORIAL_REFRESH_INTERVAL, USER_AGENT
 from ..media_urls import release_group_cover_art
+from ..provider_limits import stream_chunks
 from .album_matching import Album, match_albums
 
 PAGE = "https://www.deezer.com/us/channels/module/64ac680b-7c84-49a3-9077-38e9b653332e"
@@ -63,7 +64,7 @@ def _fetch():
         if response.status_code != 200:
             raise requests.RequestException("Deezer album page unavailable")
         html = bytearray()
-        for block in response.iter_content(65536):
+        for block in stream_chunks("Deezer", response, 65536):
             html.extend(block)
             if len(html) > PAGE_LIMIT:
                 raise ValueError("Oversized Deezer album page")

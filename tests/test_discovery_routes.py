@@ -7,6 +7,7 @@ from unittest.mock import patch
 import requests
 
 from backend import api_cache
+from backend.search import service
 from backend.services import (
     musicbrainz,
 )
@@ -78,6 +79,21 @@ class LastFmDiscoveryTests(DatabaseTestCase):
 
 
 class DiscoveryRoutesTests(DatabaseTestCase):
+    @patch("backend.routes.discovery.service.search_artists")
+    def test_catalog_search_returns_only_approved_unavailable_messages(self, search):
+        self.register()
+        sentinel = "internal-catalog-detail-for-test"
+        for detail, expected in (
+            (service.MUSICBRAINZ_UNREACHABLE, service.MUSICBRAINZ_UNREACHABLE),
+            (sentinel, "Catalog search could not be completed. Try again shortly."),
+        ):
+            for route in ("/api/search", "/api/v1/search"):
+                with self.subTest(route=route, detail=detail):
+                    search.side_effect = service.SearchUnavailable(detail)
+                    response = self.client.get(route, query_string={"q": "test", "type": "artist"})
+                    self.assertEqual(response.status_code, 502)
+                    self.assertEqual(response.get_json(), {"error": expected})
+
     @patch("backend.services.musicbrainz.search")
     def test_musicbrainz_503_reports_an_unavailable_search_service(self, search):
         failure_response = Response(503, {

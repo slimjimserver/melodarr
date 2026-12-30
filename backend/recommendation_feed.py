@@ -1,5 +1,6 @@
 """Follow-based Discover rows. Provider work runs only in the refresh worker."""
 
+import hashlib
 import json
 import logging
 import sqlite3
@@ -25,7 +26,7 @@ logger = logging.getLogger(__name__)
 DAY = 86400
 FEED_VERSION = 8
 ROW_SIZE = 12
-POOL_SIZE = ROW_SIZE * 3
+POOL_SIZE = ROW_SIZE * 6
 SIMILAR_LIMIT = 3
 # Keep the existing layout keys so saved visibility settings continue to work.
 ROWS = {
@@ -129,27 +130,70 @@ def _order(item):
     return item.get("fans", 0), item.get("date", ""), item["id"]
 
 
-def select_sections(items, *, size=ROW_SIZE):
-    """Take one album per artist per round, most Deezer fans first."""
+def _rotation_day():
+    return datetime.now(timezone.utc).date().toordinal()
+
+
+def _rank_pool(items, lane, user_id, day, size, *, caching=False):
+    """A stable personal catalog ring, advanced only when the UTC date changes."""
+    hits = sorted(items, key=_order, reverse=True)
+    if len(hits) <= size:
+        return hits
+    seed = f"{user_id}:{lane}:".encode()
+    ring = sorted(hits, key=lambda item: hashlib.blake2b(seed + item["id"].encode(), digest_size=8).digest())
+    step = min(max(1, size // 2), len(ring) - size)
+    start = day * step % len(ring)
+    rotate = iter(ring[start:] + ring[:start])
+    newest = iter(sorted(hits, key=lambda item: item.get("date", ""), reverse=True))
+    # The worker keeps hits and new releases even when the full catalogs are
+    # much larger than our cache. On reads, give most slots to the rotating
+    # catalog, with a regular slot for a recent eligible release.
+    sources = (iter(hits), newest, rotate, rotate) if caching else (newest, rotate, rotate, rotate)
+    result, seen = [], set()
+    while len(seen) < len(hits):
+        before = len(seen)
+        for source in sources:
+            for item in source:
+                if item["id"] not in seen:
+                    seen.add(item["id"])
+                    result.append(item)
+                    break
+        if len(seen) == before:
+            break
+    return result
+
+
+def select_sections(items, *, user_id, day, size=ROW_SIZE):
+    """Round-robin eligible artists and share overlapping albums between lanes."""
     pools = {lane: [] for lane in ROWS}
-    for item in sorted(items, key=_order, reverse=True):
+    for item in items:
         if item.get("lane") in pools:
             pools[item["lane"]].append(item)
+    pools = {lane: _rank_pool(pool, lane, user_id, day, size) for lane, pool in pools.items()}
     picks = {lane: [] for lane in ROWS}
     used = set()
-    # Alternate passes because both rows may share the same three artists.
-    for _ in range(size):
+    # Give a short lane first choice so the larger one cannot consume its
+    # only eligible album when it has alternatives of its own.
+    lane_order = sorted(pools, key=lambda lane: min(size, len(pools[lane])))
+    while True:
         count = len(used)
-        for lane, pool in pools.items():
-            remaining = size - len(picks[lane])
-            picks[lane].extend(islice(_take_round(pool, used), remaining))
+        rounds = {lane: _take_round(pools[lane], used) for lane in lane_order if len(picks[lane]) < size}
+        # Alternate individual picks, not whole shelves: even a short shared
+        # catalog gets represented in both rows when there are two releases.
+        while rounds:
+            for lane, turn in list(rounds.items()):
+                item = next(turn, None)
+                if item is not None:
+                    picks[lane].append(item)
+                if item is None or len(picks[lane]) == size:
+                    del rounds[lane]
         if len(used) == count:
             break
     return [{"id": lane, "title": title, "description": description, "items": picks[lane]}
             for lane, (title, description) in ROWS.items() if picks[lane]]
 
 
-def _candidate_pool(catalogs, closest, discoveries, follows):
+def _candidate_pool(catalogs, closest, discoveries, follows, *, user_id, day):
     pools = {lane: [] for lane in ROWS}
     for mbid, albums in catalogs.items():
         if mbid in closest:
@@ -163,9 +207,14 @@ def _candidate_pool(catalogs, closest, discoveries, follows):
     # Keep alternates for read-time changes. An album can still qualify for
     # both related rows until the final availability and deduplication pass.
     candidates = []
-    for items in pools.values():
-        for section in select_sections(items, size=POOL_SIZE):
-            candidates.extend(section["items"])
+    for lane, items in pools.items():
+        ranked = _rank_pool(items, lane, user_id, day, POOL_SIZE, caching=True)
+        used = set()
+        while len(used) < POOL_SIZE:
+            before = len(used)
+            candidates.extend(islice(_take_round(ranked, used), POOL_SIZE - before))
+            if len(used) == before:
+                break
     return candidates
 
 
@@ -199,7 +248,7 @@ def build_personal_feed(user, *, shared_exclusions):
     excluded_ids = {key.casefold() for key in shared_exclusions["album_ids"]}
     excluded_ids.update(requested_album_ids(user_id))
     excluded_names = {(a.casefold(), b.casefold()) for a, b in shared_exclusions["album_names"]}
-    today = datetime.now(timezone.utc).date().isoformat()
+    today = datetime.now(timezone.utc).date()
     catalogs, closest, discoveries = {}, {}, set()
     failed = False
     preview_due = time.monotonic() + 15
@@ -210,7 +259,7 @@ def build_personal_feed(user, *, shared_exclusions):
             return
         catalogs[mbid] = []
         try:
-            albums, partial = _artist_albums(mbid, follows.get(mbid, name), today)
+            albums, partial = _artist_albums(mbid, follows.get(mbid, name), today.isoformat())
             failed |= partial
         except LOOKUP_ERRORS as exc:
             logger.warning("Artist album lookup failed (%s)", type(exc).__name__)
@@ -246,10 +295,10 @@ def build_personal_feed(user, *, shared_exclusions):
             if not cached or not matches_follows(json.loads(cached["value"]), follows):
                 save_recommendation_cache(user_id, {
                     **base, "catalogStatus": "building",
-                    "candidates": _candidate_pool(catalogs, closest, discoveries, follows),
+                    "candidates": _candidate_pool(catalogs, closest, discoveries, follows, user_id=user_id, day=today.toordinal()),
                 })
 
-    candidates = _candidate_pool(catalogs, closest, discoveries, follows)
+    candidates = _candidate_pool(catalogs, closest, discoveries, follows, user_id=user_id, day=today.toordinal())
     return {**base, "candidates": candidates,
             "catalogStatus": ("partial" if candidates else "unavailable") if failed else "ok"}
 
@@ -282,7 +331,7 @@ def current_feed(user_id, payload, *, chart_trace=None):
         ):
             continue
         result.append({**item, "availability": "partial" if status.get("trackFileCount") else "missing"})
-    sections = select_sections(item for item in result if item.get("lane") != "popular")
+    sections = select_sections(result, user_id=user_id, day=_rotation_day())
 
     # Like the editorial selection, chart membership is determined by provider
     # rank and matching, not by this listener's library or request history.

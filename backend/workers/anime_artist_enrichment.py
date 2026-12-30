@@ -9,6 +9,7 @@ import time
 
 from .. import detail_cache
 from ..health import job_result
+from ..provider_limits import ProviderDeferred, cooldown
 from ..services import (
     anime_artist_links,
     anime_artist_queue,
@@ -119,6 +120,9 @@ def match_performance(job):
 
 def tick():
     """Process at most one artist refresh or one performance per iteration."""
+    # Do not claim or penalize unrelated queued rows during a provider outage.
+    if cooldown("AnimeThemes"):
+        return False
     discover()
     for table, initial_only, job_ids in anime_artist_queue.claim_order():
         job = _claim(table, initial_only=initial_only, job_ids=job_ids)
@@ -128,6 +132,11 @@ def tick():
             handler = refresh_artist if table == "anime_artist_refresh_jobs" else match_performance
             handler(job)
             job_result("anime-artists")
+        except ProviderDeferred as exc:
+            job_result("anime-artists", failed=True, retry_after=exc.retry_after)
+            with db() as connection:
+                connection.execute(f"UPDATE {table} SET due_at=?, lease_until=0 WHERE rowid=?",
+                                   (time.time() + exc.retry_after, job["job_id"]))
         except Exception:
             logger.exception("Anime artist enrichment failed (%s, job %s)", table, job["job_id"])
             delay = min(REFRESH_INTERVAL, 300 * 2 ** min(job["failures"], 8))

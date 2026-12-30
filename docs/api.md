@@ -527,8 +527,9 @@ artwork returns `null`.
 Melodarr checks its local cache before contacting AnimeThemes for metadata.
 It first looks for a cached result (including confirmed nulls); series
 results are keyed by AnimeThemes series ID. On a miss, it uses fresh, complete
-GraphQL series/member pages or the individual anime's cached detail for a
-fallback. Neither cache hit requires an extra API request. Missing, expired,
+GraphQL series membership or the individual anime's cached detail for a
+fallback. Previously cached responses from the older schema are usable until
+expiry if all required pages are present. Neither cache hit requires an extra API request. Missing, expired,
 incomplete or invalid data triggers a compact query for titles and covers
 together. A temporary failure does not drop the match or cache the failure
 as a confirmed miss; available English titles are preserved on artwork failure.

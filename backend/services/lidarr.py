@@ -533,7 +533,7 @@ def _metadata_artist(mbid):
     return cached_json_get(
         f"{LIDARR_METADATA_URL.rstrip('/')}/artist/{quote(mbid)}",
         headers={"User-Agent": USER_AGENT},
-        namespace="lidarr-artist-metadata",
+        namespace="lidarr-artist-metadata", reject_redirects=True,
         ttl=LIDARR_METADATA_CACHE_TTL,
         request_timeout=15,
     )

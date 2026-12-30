@@ -21,6 +21,52 @@ from backend.workers import rooms as worker
 
 
 class RoomHardeningTests(RoomTestCase):
+    def test_room_and_queue_errors_expose_only_fixed_messages(self):
+        sentinel = "internal-room-detail-for-test"
+        for failure, status, expected in (
+            (rooms.RoomError(sentinel, 403), 403, "The Room request could not be completed. Retry shortly."),
+            (plex_rooms.QueueError(sentinel), 502, "The Plex queue request could not be completed. Retry shortly."),
+        ):
+            with self.subTest(failure=type(failure).__name__):
+                with patch.object(rooms, "host_room", side_effect=failure):
+                    with self.assertLogs(self.app.logger, "WARNING") as captured:
+                        response = self.client.get("/api/rooms/active")
+                self.assertEqual(response.status_code, status)
+                self.assertEqual(response.get_json(), {"error": expected})
+                self.assertNotIn(sentinel, "".join(captured.output))
+
+    def test_sync_errors_are_safe_before_storage_and_in_legacy_json_and_events(self):
+        room = self.start()
+        self.assertIsNone(room["syncError"])
+        guest, _, _ = self.guest(room)
+        base = f"/api/rooms/{room['code']}"
+        sentinel = "internal-sync-detail-for-test"
+        expected = "Room synchronization failed. Retry shortly."
+
+        with patch.object(rooms, "_sync", side_effect=plex_rooms.QueueError(sentinel)):
+            with self.assertLogs(rooms.logger, "WARNING") as captured:
+                response = self.post(f"{base}/sync")
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.get_json(), {"error": expected})
+        self.assertNotIn(sentinel, "".join(captured.output))
+        self.assertEqual(rooms.room_by_code(room["code"])["sync_error"], expected)
+
+        # Model a row from an older version, without touching any real user data.
+        with storage.db() as connection:
+            connection.execute("UPDATE rooms SET sync_error=? WHERE code=?", (sentinel, room["code"]))
+        for label, client in (("host", self.client), ("guest", guest)):
+            with self.subTest(viewer=label):
+                response = client.get(base)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.get_json()["room"]["syncError"], expected)
+                self.assertNotIn(sentinel, response.get_data(as_text=True))
+                with client.get(f"{base}/events", buffered=False) as stream:
+                    self.assertEqual(stream.status_code, 200)
+                    frame = next(iter(stream.response)).decode()
+                    self.assertTrue(frame.startswith("event: room\ndata: "))
+                    self.assertEqual(json.loads(frame.splitlines()[1][6:])["syncError"], expected)
+                    self.assertNotIn(sentinel, frame)
+
     def clone_closed(self, original, *, closed_at, status="closed"):
         room_id, code = str(uuid4()), str(uuid4())[:10].upper()
         with storage.db() as connection:

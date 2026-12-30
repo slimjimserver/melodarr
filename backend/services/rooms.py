@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 from .. import storage, track_search_index
 from ..request_locks import request_lock
-from . import plex_rooms, recording_requests, room_artwork, room_invites
+from . import plex_rooms, recording_requests, room_artwork, room_invites, room_messages
 
 logger = logging.getLogger(__name__)
 CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
@@ -116,7 +116,7 @@ def snapshot(code, *, room_id=None):
             "upNext": room_artwork.public_track(room, up_next, artwork),
             "playbackState": room["playback_state"],
             "queueWarning": bool(room["warning"]),
-            "syncError": room["sync_error"],
+            "syncError": room_messages.public_sync_error(room["sync_error"]),
             "queue": [
                 {
                     "id": row["id"],
@@ -1025,9 +1025,9 @@ def sync_locked(room, adapter=None, *, initiate=False):
 
 def _sync_error(room, exc):
     message = (
-        str(exc)
+        room_messages.public_sync_error(str(exc))
         if isinstance(exc, plex_rooms.QueueError)
-        else "Room synchronization is busy. Retry shortly."
+        else room_messages.SYNC_BUSY
     )
     with storage.db() as connection:
         changed = connection.execute(

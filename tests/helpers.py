@@ -144,6 +144,7 @@ class DatabaseTestCase(unittest.TestCase):
         write_settings_file({})
         with cache_db() as connection:
             connection.execute("DELETE FROM api_cache")
+            connection.execute("DELETE FROM provider_budgets")
             connection.execute("DELETE FROM track_search_artist_snapshot_tracks")
             connection.execute("DELETE FROM track_search_artist_snapshot_meta")
 

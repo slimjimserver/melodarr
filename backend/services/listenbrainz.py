@@ -85,7 +85,7 @@ def user_listen_count(username):
         "ListenBrainz", requests.get,
         f"{LISTENBRAINZ_URL}/user/{quote(username, safe='')}/listen-count",
         headers={"User-Agent": USER_AGENT},
-        timeout=12,
+        timeout=12, allow_redirects=False,
     )
 
 
@@ -96,7 +96,7 @@ def recording_recommendations(username, count=50):
         f"{LISTENBRAINZ_URL}/cf/recommendation/user/{quote(username, safe='')}/recording",
         params={"count": count},
         headers={"User-Agent": USER_AGENT},
-        timeout=15,
+        timeout=15, allow_redirects=False,
     )
     if response.status_code == 204:
         return []
@@ -110,6 +110,6 @@ def recording_metadata(recording_mbids):
         f"{LISTENBRAINZ_URL}/metadata/recording/",
         params={"recording_mbids": ",".join(recording_mbids), "inc": "artist release"},
         headers={"User-Agent": USER_AGENT},
-        namespace="listenbrainz-metadata",
+        namespace="listenbrainz-metadata", reject_redirects=True,
         ttl=LISTENBRAINZ_METADATA_CACHE_TTL,
     )

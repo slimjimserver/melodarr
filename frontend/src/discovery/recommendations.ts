@@ -388,7 +388,7 @@ export function createRecommendations(
   }
   document.addEventListener("visibilitychange", () => onView(chartHidden));
 
-  async function loadRecommendations() {
+  async function loadRecommendations(keepShelves = false) {
     const version = ++recommendationRequestVersion;
     recommendationAbort?.abort();
     const controller = new AbortController();
@@ -403,12 +403,12 @@ export function createRecommendations(
     placeholder.append(skeletonBlock("skeleton-art", 8));
     // A single loading shelf follows the first enabled feed section in the
     // user's chosen order; independent hosts never change that order.
-    for (const key of personalKeys) host(key).replaceChildren();
+    if (!keepShelves) for (const key of personalKeys) host(key).replaceChildren();
     if (!chartView) chartHost.replaceChildren();
     const loadingHost = Array.from($("#discover-sections").children)
       .find(el => el instanceof HTMLElement && feedKeys.includes(el.dataset.section || "")
         && !el.hidden && !(chartView && el === chartHost));
-    loadingHost?.append(placeholder);
+    if (!keepShelves) loadingHost?.append(placeholder);
     hosts.forEach(el => el.setAttribute("aria-busy", "true"));
 
     async function readFeed() {
@@ -430,7 +430,11 @@ export function createRecommendations(
         }
         for (const key of personalKeys) {
           const row = data.sections?.find(section => section.id === key);
-          host(key).replaceChildren(...(row?.items.length ? [albumRow(row)] : []));
+          const shelf = host(key);
+          const left = keepShelves ? shelf.querySelector(".recommendation-carousel")?.scrollLeft : 0;
+          shelf.replaceChildren(...(row?.items.length ? [albumRow(row)] : []));
+          const list = shelf.querySelector(".recommendation-carousel");
+          if (left && list) list.scrollLeft = left;
         }
         // The chart is mounted separately and can remain open in its grid
         // while the personal recommendations are being refreshed.

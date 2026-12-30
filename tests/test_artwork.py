@@ -345,6 +345,7 @@ class ArtworkCacheTests(DatabaseTestCase):
             get.assert_called_once_with(
                 "https://images.example/renewed.jpg",
                 headers=None,
+                allow_redirects=False,
                 stream=True,
                 timeout=20,
             )

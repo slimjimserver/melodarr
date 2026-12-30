@@ -35,6 +35,12 @@ def artist_data(mbid=KANYE, ids=KANYE_IDS):
 
 
 class DeezerArtistClientTests(unittest.TestCase):
+    def setUp(self):
+        # Quota signals survive independent processes in production, not unrelated tests.
+        api_cache.init_cache_db()
+        with api_cache.cache_db() as db:
+            db.execute("DELETE FROM provider_budgets WHERE provider='Deezer'")
+
     def test_validated_country_urls_deduplicate_without_touching_album_selection(self):
         urls = ["https://www.deezer.com/artist/230", "https://www.deezer.com/us/artist/230",
                 "http://deezer.com/artist/230/", "https://www.deezer.com:443/fr/artist/230?utm=test"]

@@ -33,17 +33,50 @@ class RankingTests(unittest.TestCase):
         items = [album(f"{artist}-{fans}", artist=artist, artistId=artist, lane=lane, fans=fans)
                  for lane in ("requests", "discovery")
                  for artist in ("A", "B", "C") for fans in range(5)]
-        related, discovery = feed.select_sections(items, size=6)
-        self.assertEqual([item["fans"] for item in related["items"]], [4, 4, 4, 2, 2, 2])
-        self.assertEqual([item["fans"] for item in discovery["items"]], [3, 3, 3, 1, 1, 1])
+        related, discovery = feed.select_sections(items, user_id=1, day=10, size=6)
+        for row in (related, discovery):
+            self.assertEqual(len(row["items"]), 6)
+            self.assertEqual({i["artistId"] for i in row["items"][:3]}, {"A", "B", "C"})
         self.assertEqual(len({item["id"] for row in (related, discovery) for item in row["items"]}), 12)
 
     def test_popularity_then_newest_with_stable_ties(self):
         items = [album("second", artist="B", fans=2, date="2020"), album("first", artist="A", fans=3),
                  album("third", artist="C", fans=2, date="2020"), album("fourth", artist="D", fans=2, date="2010")]
-        row = feed.select_sections(items)[0]
-        self.assertEqual(row, feed.select_sections(reversed(items))[0])
+        row = feed.select_sections(items, user_id=1, day=10)[0]
+        self.assertEqual(row, feed.select_sections(reversed(items), user_id=1, day=10)[0])
         self.assertEqual([item["id"] for item in row["items"]], ["first", "third", "second", "fourth"])
+
+    def test_small_shared_catalog_does_not_starve_second_row_or_create_duplicates(self):
+        items = [album(str(i), artist=str(i), lane=lane) for lane in feed.ROWS for i in range(3)]
+        today = feed.select_sections(items, user_id=1, day=10)
+        self.assertEqual(today, feed.select_sections(reversed(items), user_id=1, day=11))
+        self.assertEqual([len(row["items"]) for row in today], [2, 1])
+        self.assertEqual({i["id"] for row in today for i in row["items"]}, {"0", "1", "2"})
+
+    def test_short_lane_keeps_its_only_eligible_album(self):
+        items = [album("shared", fans=100, lane=lane) for lane in feed.ROWS]
+        items.extend(album(str(i), fans=i) for i in range(20))
+        related, discovery = feed.select_sections(items, user_id=1, day=10)
+        self.assertEqual([item["id"] for item in discovery["items"]], ["shared"])
+        self.assertEqual(len(related["items"]), feed.ROW_SIZE)
+        self.assertNotIn("shared", [item["id"] for item in related["items"]])
+
+    def test_worker_keeps_recent_underheard_hits_and_rotating_alternates_in_bounded_pool(self):
+        catalogs = {f"a{n}": [album(f"{n}-{j}", artistId=f"a{n}", artist=f"A{n}", fans=100-j,
+                                     date=f"{2000+j}-01-01") for j in range(28)] for n in range(9)}
+        closest = {artist: (0, "follow") for artist in catalogs}
+
+        def ids(day):
+            pool = feed._candidate_pool(catalogs, closest, set(catalogs), {"follow": "Follow"},
+                                        user_id=7, day=day)
+            return {lane: {i["id"] for i in pool if i["lane"] == lane} for lane in feed.ROWS}
+
+        current, tomorrow = ids(23), ids(24)
+        self.assertEqual(current, ids(23))
+        for lane, selected in current.items():
+            self.assertEqual(len(selected), feed.POOL_SIZE)
+            self.assertTrue(all(f"{n}-27" in selected and f"{n}-0" in selected for n in range(9)))
+            self.assertGreater(len(tomorrow[lane] - selected), 4)
 
 
 class PersonalFeedTests(DatabaseTestCase):
@@ -63,6 +96,43 @@ class PersonalFeedTests(DatabaseTestCase):
                    "followedIds": list(artist_follows.recommendation_artists(self.user_id))}
         save_recommendation_cache(self.user_id, payload)
         return payload
+
+    def test_daily_endpoint_rotates_existing_cache_after_exclusions_without_fetching(self):
+        # This is the v8 payload format already persisted before daily rotation.
+        items = [album(f"{lane}-{n}", artistId=f"{lane}-{n}", artist=f"{lane}-{n}", lane=lane,
+                       fans=100-n, date="2026-12-01" if n == 35 else "2020-01-01")
+                 for lane in feed.ROWS for n in range(36)]
+        self.cache(*items)
+        record_request(self.user_id, "release-group", "requests-33", "Requested")
+        enqueue_lidarr_search(self.user_id, "requests-34", 1, 1, "Pending")
+
+        def read(day):
+            with (patch.object(feed, "_rotation_day", return_value=day),
+                  patch.object(feed.lidarr, "cached_artist_availability", return_value={"discovery-34": {}})):
+                response = self.client.get("/api/discover")
+            self.assertEqual(response.status_code, 200)
+            return {row["id"]: [i["id"] for i in row["items"]] for row in response.get_json()["sections"]}
+
+        first = read(741000)
+        self.assertEqual(first, read(741000))
+        self.assertEqual(set(first), set(feed.ROWS))
+        next_week = [read(741000+day) for day in range(1, 8)]
+        tomorrow = next_week[0]
+        for lane, ids in first.items():
+            self.assertEqual(len(set(ids)), feed.ROW_SIZE)
+            self.assertIn(f"{lane}-35", ids)
+            self.assertGreaterEqual(len(set(tomorrow[lane]) - set(ids)), 4)
+            for daily in [first, *next_week]:
+                self.assertTrue({"requests-33", "requests-34", "discovery-34"}.isdisjoint(daily[lane]))
+
+    def test_daily_personal_order_is_independent_of_input_order_and_varies_by_listener(self):
+        items = [album(str(i), artist=str(i), fans=i) for i in range(48)]
+
+        def selection(items, who):
+            return [i["id"] for i in feed.select_sections(items, user_id=who, day=101)[0]["items"]]
+
+        self.assertEqual(selection(items, 1), selection(reversed(items), 1))
+        self.assertNotEqual(set(selection(items, 1)), set(selection(items, 2)))
 
     def test_no_follows_no_personal_picks_despite_requests_and_linked_accounts(self):
         record_request(self.user_id, "artist", "request", "Requested Artist")
@@ -143,9 +213,9 @@ class PersonalFeedTests(DatabaseTestCase):
         self.assertEqual([row["title"] for row in data["sections"]],
                          ["Similar to artists you follow", "Try something new"])
         related, discovery = [row["items"] for row in data["sections"]]
-        self.assertEqual([item["id"] for item in related], ["4-0", "3-0", "2-0"])
-        self.assertEqual(related[-1]["availability"], "partial")
-        self.assertEqual([item["id"] for item in discovery], ["5-0", "6-0", "3-1"])
+        self.assertEqual([item["id"] for item in related], ["4-0", "2-0", "3-1"])
+        self.assertEqual(related[1]["availability"], "partial")
+        self.assertEqual([item["id"] for item in discovery], ["3-0", "5-0", "6-0"])
         self.assertEqual([item["similarTo"] for item in related], ["Beta", "Alpha", "Alpha"])
         self.assertTrue(all("similarTo" not in item for item in discovery))
         self.assertTrue(all("reason" not in item for item in related + discovery))

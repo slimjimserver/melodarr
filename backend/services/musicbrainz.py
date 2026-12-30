@@ -25,6 +25,8 @@ from ..config import (
     USER_AGENT,
 )
 from ..health import timed_request
+from ..http_security import request_without_redirects
+from ..provider_limits import ProviderDeferred
 from ..storage import get_service
 
 TEST_RECORDING_ID = "5f396c8b-ae2e-48de-afbc-904f4f0d66fc"
@@ -187,6 +189,13 @@ def _http_get(*args, **kwargs):
     if session is None:
         session = requests.Session()
         _session_state.session = session
+    # A private mirror may use its own routing; public requests must not follow
+    # unbudgeted redirect chains. Keep connection pooling and priority admission.
+    if urlsplit(args[0]).hostname in {"musicbrainz.org", "www.musicbrainz.org"}:
+        return request_without_redirects(
+            lambda url, **opts: timed_request("MusicBrainz", session.get, url, **opts),
+            *args, **kwargs,
+        )
     return timed_request("MusicBrainz", session.get, *args, **kwargs)
 
 
@@ -223,7 +232,12 @@ def _record_background_failure(exc):
 
 def _background_http_get(*args, **kwargs):
     """Slow all background work down when MusicBrainz says it is overloaded."""
-    response = _http_get(*args, **kwargs)
+    try:
+        response = _http_get(*args, **kwargs)
+    except ProviderDeferred as exc:
+        if exc.attempted:
+            _pause_background_requests(_BACKGROUND_THROTTLE_COOLDOWN_INITIAL_SECONDS, "provider refusal")
+        raise
     if response.status_code in _THROTTLE_STATUSES:
         _pause_background_requests(
             _BACKGROUND_THROTTLE_COOLDOWN_INITIAL_SECONDS,
@@ -379,6 +393,9 @@ def _cached_get(
             coalescing_scope=priority,
             **kwargs,
         )
+    except ProviderDeferred:
+        # Already handled at the public wire boundary, including typed timeouts.
+        raise
     except (requests.Timeout, requests.ConnectionError) as exc:
         if priority == "background":
             _record_background_failure(exc)
@@ -652,6 +669,8 @@ def artist_entity_counts(mbid, priority="background"):
             if priority == "background":
                 _record_background_success(failure_generation)
             return counts
+        except ProviderDeferred:
+            raise
         except (requests.Timeout, requests.ConnectionError) as exc:
             if attempt + 1 >= attempts:
                 if priority == "background":
